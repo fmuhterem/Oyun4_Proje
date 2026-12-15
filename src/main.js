@@ -132,7 +132,7 @@ function fitToScreen(dur = 0.01){
   // Measure actual top HUD (including notch / safe-area inset) & bottom booster dock heights
   const barRect = $("hud")?.querySelector(".bar")?.getBoundingClientRect();
   const topPx = Math.max(54, barRect ? barRect.bottom + 4 : 54);
-  const botPx = (camMode === "game") ? Math.max(82, ($("boosterDock")?.getBoundingClientRect().height || 76) + 18) : 96;
+  const botPx = 96; // booster buttons live inside the 3D console bounds now
   const usableHFrac = Math.max(0.45, (h - topPx - botPx) / Math.max(1, h));
   const usableCenterFrac = (topPx + (h - topPx - botPx) * 0.5) / Math.max(1, h); // 0=top, 1=bottom
   const ndcShiftY = (0.5 - usableCenterFrac) * 2; // positive when usable center is above screen center
@@ -155,6 +155,7 @@ function fitToScreen(dur = 0.01){
   _fitTgt.set(0, 0, zMid + worldShiftZ);
   _fitPos.copy(CAM_DIR).multiplyScalar(dist).add(_fitTgt);
   camTo(_fitPos, _fitTgt, dur);
+  layoutBoosters();
 }
 function applyCamMode(){ fitToScreen(0.01); }
 
@@ -310,7 +311,7 @@ function syncBoardBridges(){
       if(col < 0) continue;
       const sc = cellAnimScale[r][c];
       const wx = (c - (SIZE - 1) / 2) * CELL;
-      const wy = BOARD_Y - 0.04;
+      const wy = BOARD_Y - 0.12; // block bottoms rest on the recessed pit floor (local y=-0.12)
       const wz = (r - (SIZE - 1) / 2) * CELL + BOARD_Z;
       _bCol.setHex(useTint ? BLOCK_COLORS[col % BLOCK_COLORS.length] : 0xffffff);
 
@@ -471,7 +472,7 @@ function spawnRocket(c, r, colorIdx, delay = 0, isCombo = false, popPts = 0){
   } else {
     setRocketBlockSkin(grp, colorIdx, skinId);
   }
-  const p = cellWorld(c, r, BOARD_Y - 0.02);
+  const p = cellWorld(c, r, BOARD_Y - 0.10);
   grp.position.set(p.x, p.y, p.z);
   grp.rotation.set(0, 0, 0);
   grp.scale.setScalar(1);
@@ -819,14 +820,14 @@ function showGhost(cells, ox, oy, ok){
     if(cx < 0 || cy < 0 || cx >= SIZE || cy >= SIZE) continue;
     const wx = (cx - (SIZE - 1) / 2) * CELL;
     const wz = (cy - (SIZE - 1) / 2) * CELL + BOARD_Z;
-    _bDummy.position.set(wx, BOARD_Y - 0.025, wz);
+    _bDummy.position.set(wx, BOARD_Y - 0.10, wz);
     _bDummy.rotation.set(0, 0, 0);
     _bDummy.scale.setScalar(1);
     _bDummy.updateMatrix();
     ghostInst.setMatrixAt(k++, _bDummy.matrix);
 
     // Crisp bright border outline on every ghost cell
-    _bDummy.position.set(wx, BOARD_Y - 0.012, wz);
+    _bDummy.position.set(wx, BOARD_Y - 0.085, wz);
     _bDummy.updateMatrix();
     _bCol.setHex(ok ? 0xb8ffe0 : 0xff6b7a);
     ghostEdgeInst.setMatrixAt(e, _bDummy.matrix);
@@ -860,7 +861,7 @@ function showGhost(cells, ox, oy, ok){
         if (_cellMark[r * SIZE + c] || e >= 64) continue;
         const wx = (c - (SIZE - 1) / 2) * CELL;
         const wz = (r - (SIZE - 1) / 2) * CELL + BOARD_Z;
-        _bDummy.position.set(wx, BOARD_Y + (grid[r][c] !== -1 ? CELL * 0.84 : -0.010), wz);
+        _bDummy.position.set(wx, BOARD_Y + (grid[r][c] !== -1 ? CELL * 0.84 - 0.08 : -0.085), wz);
         _bDummy.rotation.set(0, 0, 0);
         _bDummy.scale.setScalar(1.01);
         _bDummy.updateMatrix();
@@ -1037,7 +1038,7 @@ const dragMesh = new THREE.Mesh(BLOCK_GEO, blockMat("classic", 0));
 dragMesh.castShadow = dragMesh.receiveShadow = false;
 dragMesh.matrixAutoUpdate = false; // only dragGroup moves; child matrix is static
 const dragShadow = new THREE.Mesh(CONTACT_SHADOW_GEO, CONTACT_SHADOW_MAT);
-dragShadow.position.y = -(1.05 - BOARD_Y + 0.02);
+dragShadow.position.y = -(1.05 - (BOARD_Y - 0.10) + 0.02);
 dragShadow.scale.setScalar(1.6);
 dragGroup.add(dragMesh, dragShadow);
 dragGroup.visible = false;
@@ -1138,7 +1139,7 @@ function processDragInFrame(){
   } else {
     _dragTarget.set(p.x, 1.05, liftZ);
   }
-  dragShadow.position.y = -(dragGroup.position.y - BOARD_Y + 0.02);
+  dragShadow.position.y = -(dragGroup.position.y - (BOARD_Y - 0.10) + 0.02);
   showGhost(drag.piece.cells, ox, oy, ok);
 }
 
@@ -1225,6 +1226,31 @@ function refreshBoosterStates(){
   });
 }
 function boosterCount(i){ return save.boosters[BOOSTER_NAMES[i]] || 0; }
+
+// Project the 5 3D console sockets onto the screen and park each HTML booster
+// button exactly inside its carved socket. Re-runs on resize/orientation and
+// the 1s timer; DOM writes only happen when the projected px actually changes.
+const boostBtns = [...document.querySelectorAll("#boosterDock [data-boost-idx]")];
+const _sockV = new THREE.Vector3();
+function layoutBoosters(){
+  const socks = boardAPI.sockets;
+  if(!socks || !socks.length || !boostBtns.length) return;
+  const w = innerWidth, h = innerHeight;
+  const size = Math.max(46, Math.min(w * 0.135, 62));
+  for(let i=0;i<5 && i<boostBtns.length;i++){
+    const s = socks[i], b = boostBtns[i];
+    _sockV.set(s.x, BOARD_Y + s.y, s.z + BOARD_Z).project(camera);
+    if(_sockV.z > 1) continue;
+    const x = (_sockV.x * 0.5 + 0.5) * w, y = (-_sockV.y * 0.5 + 0.5) * h;
+    const key = `${Math.round(x)},${Math.round(y)}`;
+    if(b._lk === key) continue;
+    b._lk = key;
+    b.style.left = x + "px";
+    b.style.top = y + "px";
+    b.style.width = size + "px";
+    b.style.height = size + "px";
+  }
+}
 
 async function handleBooster(i){
   const name = BOOSTER_NAMES[i];
@@ -1385,7 +1411,7 @@ function doFire(){
     if(col < 0) continue;
     grid[y][x] = -1;
     removeCellMesh(x, y);
-    const p = cellWorld(x, y, BOARD_Y - 0.04);
+    const p = cellWorld(x, y, BOARD_Y - 0.12);
     meltItems.push({ x: p.x, y: p.y, z: p.z, colorHex: BLOCK_COLORS[col % BLOCK_COLORS.length] });
   }
   syncBoardBridges();
@@ -2176,6 +2202,7 @@ function loop(){
     camera.position.y += (Math.random() - 0.5) * 0.1 * shakeT * 3;
   }
   camera.lookAt(camRig.tgt);
+  if (!drag) layoutBoosters(); // keep buttons glued to 3D sockets while the camera eases (no DOM writes mid-drag)
   const _renT0 = drag ? performance.now() : 0;
   if (composer) composer.render(dt);
   else renderer.render(scene, camera);

@@ -840,46 +840,169 @@ export function buildBoard(scene){
   const g = new THREE.Group();
   scene.add(g);
 
-  const slate   = new THREE.MeshStandardMaterial({ color: 0x1e2a45, roughness: 0.52, metalness: 0.22 });
-  const slateDk = new THREE.MeshStandardMaterial({ color: 0x0e1526, roughness: 0.72, metalness: 0.20 });
-  const gold    = new THREE.MeshStandardMaterial({ color: 0xd49d35, roughness: 0.35, metalness: 0.60 });
-  const goldHi  = new THREE.MeshStandardMaterial({ color: 0xf7d26a, roughness: 0.25, metalness: 0.65, emissive: 0x261700, emissiveIntensity: 0.18 });
   const W = BOARD_W;
 
   // Slimmer, sleeker royal gold-bronze frame (rail ≈ 0.68*CELL) -> LARGER playable 8x8 cells (~95% mobile width!)
   const rail = CELL * 0.68;
   const outerW = W + rail * 1.55;
-  const base = box(outerW, 0.56, outerW, slateDk, 0, -0.45, 0);
-  g.add(base);
   const railOff = W / 2 + rail * 0.40;
-  const railH = rbox(outerW, 0.42, rail, 0.09, gold, 0, 0.03, -railOff);
-  const railF = rbox(outerW, 0.42, rail, 0.09, gold, 0, 0.03,  railOff);
-  const railL = rbox(rail, 0.42, outerW, 0.09, gold, -railOff, 0.03, 0);
-  const railR = rbox(rail, 0.42, outerW, 0.09, gold,  railOff, 0.03, 0);
-  g.add(railH, railF, railL, railR);
-
-  // Raised bright gold top bevel crown
   const trim = 0.08;
   const trimOff = W / 2 + rail * 0.36;
-  g.add(
-    rbox(outerW - 0.24, 0.07, trim, 0.025, goldHi, 0, 0.235, -trimOff),
-    rbox(outerW - 0.24, 0.07, trim, 0.025, goldHi, 0, 0.235,  trimOff),
-    rbox(trim, 0.07, outerW - 0.24, 0.025, goldHi, -trimOff, 0.235, 0),
-    rbox(trim, 0.07, outerW - 0.24, 0.025, goldHi,  trimOff, 0.235, 0)
-  );
-  // Sloped inner chamfer lip descending into the 8x8 pit (low profile so front rail NEVER covers row 7!)
-  const innerBevelMat = new THREE.MeshStandardMaterial({ color: 0x996b1c, roughness: 0.38, metalness: 0.55 });
-  const innerWallH = box(W + 0.12, 0.24, 0.12, innerBevelMat, 0, 0.04, -(W / 2 + 0.04));
-  innerWallH.rotation.x = 0.32;
-  const innerWallF = box(W + 0.12, 0.24, 0.12, innerBevelMat, 0, 0.04,  (W / 2 + 0.04));
-  innerWallF.rotation.x = -0.32;
-  const innerWallL = box(0.12, 0.24, W + 0.12, innerBevelMat, -(W / 2 + 0.04), 0.04, 0);
-  innerWallL.rotation.z = -0.32;
-  const innerWallR = box(0.12, 0.24, W + 0.12, innerBevelMat,  (W / 2 + 0.04), 0.04, 0);
-  innerWallR.rotation.z = 0.32;
-  g.add(innerWallH, innerWallF, innerWallL, innerWallR);
+  const padZ = W / 2 + 1.24;
+  const padSpacing = 1.84;
+  const consoleZ = padZ + 1.62;   // booster console (taban blok) in front of the 3 pads
+  const consoleD = 1.35;
 
-  // 4 faceted ice-diamond corner ornaments seated in gold bezels
+  // ---------- Merged static board: gold frame + dark pit/tray/console ----------
+  // TWO draw calls total (gold textured mesh + dark vertex-colored mesh) replace ~30 old meshes.
+  const goldParts = [], darkParts = [];
+  const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
+  const _pv = new THREE.Vector3(), _pq = new THREE.Quaternion(), _ps = new THREE.Vector3(1, 1, 1);
+  const _pCol = new THREE.Color();
+  function paintBoardPart(geo, tintHex, o = {}){
+    const pos = geo.attributes.position, norm = geo.attributes.normal;
+    let yMin = Infinity, yMax = -Infinity;
+    for (let i = 0; i < pos.count; i++) { const y = pos.getY(i); if (y < yMin) yMin = y; if (y > yMax) yMax = y; }
+    const span = Math.max(1e-4, yMax - yMin);
+    const tint = _pCol.setHex(tintHex);
+    const cols = new Float32Array(pos.count * 3);
+    const topK = o.topK ?? 1.10, sideK = o.sideK ?? 0.80, botK = o.botK ?? 0.52;
+    const ao = o.ao ?? 0.30;
+    for (let i = 0; i < pos.count; i++) {
+      const ny = norm ? norm.getY(i) : 1;
+      let s = ny > 0.6 ? topK : (ny < -0.6 ? botK : sideK);
+      if (ao > 0) { // baked AO: darker toward the bottom of each part
+        const t = (pos.getY(i) - yMin) / span;
+        s *= 1 - ao * (1 - t) * (1 - t);
+      }
+      cols[i * 3] = tint.r * s; cols[i * 3 + 1] = tint.g * s; cols[i * 3 + 2] = tint.b * s;
+    }
+    geo.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+  }
+  function tileBoardUV(geo, worldPerTile = 1.15){
+    const uv = geo.attributes.uv; if (!uv) return;
+    geo.computeBoundingBox();
+    const b = geo.boundingBox, sx = Math.max(0.4, (b.max.x - b.min.x + b.max.z - b.min.z) * 0.5 / worldPerTile);
+    const sy = Math.max(0.4, (b.max.y - b.min.y + b.max.z - b.min.z) * 0.5 / worldPerTile);
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * sx, uv.getY(i) * sy);
+  }
+  function addPart(list, geo, x, y, z, o = {}){
+    let g = geo.index ? geo.toNonIndexed() : geo;
+    if (g !== geo) geo.dispose();
+    _e.set(o.rx || 0, o.ry || 0, o.rz || 0); _q.setFromEuler(_e);
+    _pv.set(x, y, z); _ps.set(o.sx ?? 1, o.sy ?? 1, o.sz ?? 1);
+    _m4.compose(_pv, _q, _ps);
+    g.applyMatrix4(_m4);
+    paintBoardPart(g, o.tint ?? 0xffffff, o);
+    if (o.tileUV) tileBoardUV(g, o.tileUV);
+    list.push(g);
+    return g;
+  }
+  const RB = (w, h, d, r) => new RoundedBoxGeometry(w, h, d, 2, r);
+  const BG = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+  // --- base slab + 4 gold rails + top trim crown (gold mesh) ---
+  addPart(darkParts, BG(outerW, 0.56, outerW), 0, -0.45, 0, { tint: 0x101a30, ao: 0.35 });
+  const railParts = [
+    [outerW, 0.42, rail, 0, 0.03, -railOff], [outerW, 0.42, rail, 0, 0.03,  railOff],
+    [rail, 0.42, outerW, -railOff, 0.03, 0], [rail, 0.42, outerW,  railOff, 0.03, 0]
+  ];
+  railParts.forEach(([w, h, d, x, y, z]) =>
+    addPart(goldParts, RB(w, h, d, 0.09), x, y, z, { tint: 0xffffff, tileUV: true, ao: 0.22 }));
+  // raised bright gold trim crown
+  [
+    [outerW - 0.24, 0.07, trim, 0, 0.235, -trimOff], [outerW - 0.24, 0.07, trim, 0, 0.235,  trimOff],
+    [trim, 0.07, outerW - 0.24, -trimOff, 0.235, 0], [trim, 0.07, outerW - 0.24,  trimOff, 0.235, 0]
+  ].forEach(([w, h, d, x, y, z]) =>
+    addPart(goldParts, RB(w, h, d, 0.025), x, y, z, { tint: 0xffedb8, tileUV: true, topK: 1.22, ao: 0.1 }));
+  // raised corner bezels the crystal gems sit on
+  for (const sx of [-1, 1]) for (const sz of [-1, 1])
+    addPart(goldParts, RB(0.44, 0.16, 0.44, 0.05), sx * (W / 2 + rail * 0.44), 0.16, sz * (W / 2 + rail * 0.44), { tint: 0xffe9a8, tileUV: true, topK: 1.18, ao: 0.15 });
+  // --- REAL inset pit: sloped dark inner walls dropping to the recessed floor ---
+  const wallL = 0.30, wallT = 0.34; // length along slope / thickness
+  const wallAng = 0.62;
+  const wallDefs = [
+    { x: 0, z: -(W / 2 + 0.03), rz: 0, rx: -wallAng },
+    { x: 0, z:  (W / 2 + 0.03), rz: 0, rx:  wallAng },
+    { x: -(W / 2 + 0.03), z: 0, rz: -wallAng, rx: 0 },
+    { x:  (W / 2 + 0.03), z: 0, rz:  wallAng, rx: 0 }
+  ];
+  for (const wd of wallDefs) {
+    const horiz = wd.rx !== 0;
+    addPart(darkParts, horiz ? BG(W + 0.30, wallL, wallT) : BG(wallT, wallL, W + 0.30),
+      wd.x, -0.045, wd.z, { rx: wd.rx, rz: wd.rz, tint: 0x0d1526, ao: 0.5, sideK: 0.9 });
+  }
+  // soft dark apron ring under the frame edge (fake AO onto the table)
+  addPart(darkParts, BG(outerW + 0.7, 0.05, outerW + 0.7), 0, -0.74, 0, { tint: 0x0a0f1e, ao: 0 });
+  // --- tray base + plate (gold) ---
+  addPart(darkParts, BG(outerW - 0.28, 0.22, 1.62), 0, -0.40, padZ - 0.06, { tint: 0x131d33, ao: 0.4 });
+  addPart(goldParts, RB(outerW - 0.16, 0.30, 1.72, 0.08), 0, -0.20, padZ - 0.06, { tint: 0xffffff, tileUV: true, ao: 0.25 });
+  // --- 3 pad static trims + dark shafts (doors & hit-boxes stay dynamic meshes) ---
+  const _noRay = () => {};
+  for (let i = 0; i < 3; i++) {
+    const px = (i - 1) * padSpacing;
+    addPart(goldParts, RB(1.44, 0.07, 1.44, 0.04), px, -0.06, padZ, { tint: 0xffedb8, tileUV: true, ao: 0.15 });
+    addPart(darkParts, BG(1.26, 0.22, 1.26), px, -0.19, padZ, { tint: 0x0a1020, ao: 0.3 });
+  }
+  // --- booster console: thick gold base block continuing the tray body ---
+  addPart(goldParts, RB(outerW - 0.5, 0.55, consoleD, 0.08), 0, -0.45, consoleZ, { tint: 0xe8b84a, tileUV: true, ao: 0.3 });
+  addPart(goldParts, RB(outerW - 0.66, 0.07, consoleD - 0.14, 0.03), 0, -0.155, consoleZ, { tint: 0xffedb8, tileUV: true, topK: 1.2, ao: 0.1 });
+  // 5 recessed socket pits with gold rims (HTML buttons sit inside via projection)
+  const sockets = [];
+  const sockSpacing = 1.04;
+  for (let i = 0; i < 5; i++) {
+    const sx = (i - 2) * sockSpacing;
+    addPart(goldParts, RB(1.10, 0.07, 1.10, 0.05), sx, -0.15, consoleZ, { tint: 0xffedb8, tileUV: true, ao: 0.15 });
+    addPart(darkParts, BG(0.92, 0.42, 0.92), sx, -0.45, consoleZ, { tint: 0x05080f, ao: 0.2, sideK: 0.85 });
+    sockets.push({ x: sx, y: -0.235, z: consoleZ });
+  }
+  // tiny gold rivets on console corners
+  const rivetGeo = new THREE.SphereGeometry(0.05, 8, 6);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1])
+    addPart(goldParts, rivetGeo.clone(), sx * (outerW / 2 - 0.55), -0.16, consoleZ + sz * (consoleD / 2 - 0.18), { tint: 0xfff0b8, ao: 0.1 });
+  rivetGeo.dispose();
+
+  // merge the two static meshes (1 draw call each)
+  const goldGeo = mergeGeometries(goldParts, false);
+  goldParts.forEach(p => p.dispose());
+  const darkGeo = mergeGeometries(darkParts, false);
+  darkParts.forEach(p => p.dispose());
+  const frameTex = (() => {
+    const cv = document.createElement("canvas"); cv.width = cv.height = 256;
+    const x = cv.getContext("2d");
+    x.fillStyle = "#d9a83f"; x.fillRect(0, 0, 256, 256);
+    // fine engraved diagonal hatch
+    x.strokeStyle = "rgba(122,84,20,0.35)"; x.lineWidth = 1.4;
+    for (let i = -256; i < 512; i += 18) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i + 256, 256); x.stroke(); }
+    // damask diamond motifs on a 64px grid
+    x.strokeStyle = "rgba(255,236,170,0.5)"; x.lineWidth = 2;
+    for (let gy = 32; gy < 256; gy += 64) for (let gx = 32; gx < 256; gx += 64) {
+      x.beginPath(); x.moveTo(gx, gy - 12); x.lineTo(gx + 12, gy); x.lineTo(gx, gy + 12); x.lineTo(gx - 12, gy); x.closePath(); x.stroke();
+      x.fillStyle = "rgba(122,84,20,0.4)"; x.beginPath(); x.arc(gx, gy, 3, 0, 6.283); x.fill();
+    }
+    // subtle noise speckle
+    for (let i = 0; i < 900; i++) {
+      x.fillStyle = `rgba(${Math.random() > 0.5 ? "255,240,190" : "90,60,10"},${0.05 + Math.random() * 0.08})`;
+      x.fillRect(Math.random() * 256, Math.random() * 256, 1.6, 1.6);
+    }
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 4;
+    return t;
+  })();
+  const goldMat = new THREE.MeshStandardMaterial({
+    map: frameTex, vertexColors: true, metalness: 0.6, roughness: 0.3, envMapIntensity: 1.0
+  });
+  const darkMat = new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.62, metalness: 0.28, envMapIntensity: 0.7
+  });
+  const goldMesh = new THREE.Mesh(goldGeo, goldMat);
+  const darkMesh = new THREE.Mesh(darkGeo, darkMat);
+  goldMesh.castShadow = goldMesh.receiveShadow = true;
+  darkMesh.castShadow = darkMesh.receiveShadow = true;
+  g.add(goldMesh, darkMesh);
+
+  // 4 faceted ice-diamond corner ornaments (bezel merged above; gems stay dynamic for spin)
   const crystalMat = new THREE.MeshStandardMaterial({
     color: 0x80e5ff, roughness: 0.12, metalness: 0.25,
     emissive: 0x2299dd, emissiveIntensity: 0.45
@@ -887,11 +1010,10 @@ export function buildBoard(scene){
   const crystals = [];
   [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([sx,sz])=>{
     const cx = sx * (W / 2 + rail * 0.44), cz = sz * (W / 2 + rail * 0.44);
-    const bezel = rbox(0.32, 0.12, 0.32, 0.04, goldHi, cx, 0.22, cz);
     const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), crystalMat);
     gem.position.set(cx, 0.34, cz);
     gem.scale.set(1, 1.15, 1);
-    g.add(bezel, gem);
+    g.add(gem);
     crystals.push(gem);
   });
 
@@ -933,20 +1055,30 @@ export function buildBoard(scene){
         x.strokeStyle = "#4A50A8";
         x.lineWidth = 2.5;
         x.stroke();
+        // faint cool top-edge catch-light on each recessed cell rim
+        x.strokeStyle = "rgba(160,170,255,0.20)";
+        x.lineWidth = 1.6;
+        x.strokeRect(px + 3.5, py + 3.5, w - 7, w - 7);
       }
     }
-    const shN = x.createLinearGradient(0, 0, 0, 52);
-    shN.addColorStop(0, "rgba(8,10,30,0.58)"); shN.addColorStop(1, "rgba(8,10,30,0)");
-    x.fillStyle = shN; x.fillRect(0, 0, sz, 52);
-    const shS = x.createLinearGradient(0, sz, 0, sz - 38);
-    shS.addColorStop(0, "rgba(8,10,30,0.46)"); shS.addColorStop(1, "rgba(8,10,30,0)");
-    x.fillStyle = shS; x.fillRect(0, sz - 38, sz, 38);
-    const shW = x.createLinearGradient(0, 0, 44, 0);
-    shW.addColorStop(0, "rgba(8,10,30,0.48)"); shW.addColorStop(1, "rgba(8,10,30,0)");
-    x.fillStyle = shW; x.fillRect(0, 0, 44, sz);
-    const shE = x.createLinearGradient(sz, 0, sz - 44, 0);
-    shE.addColorStop(0, "rgba(8,10,30,0.48)"); shE.addColorStop(1, "rgba(8,10,30,0)");
-    x.fillStyle = shE; x.fillRect(sz - 44, 0, 44, sz);
+    // Deep baked AO: darkening gradient toward every pit edge (frame shadow feel)
+    const shN = x.createLinearGradient(0, 0, 0, 120);
+    shN.addColorStop(0, "rgba(6,8,26,0.72)"); shN.addColorStop(1, "rgba(6,8,26,0)");
+    x.fillStyle = shN; x.fillRect(0, 0, sz, 120);
+    const shS = x.createLinearGradient(0, sz, 0, sz - 120);
+    shS.addColorStop(0, "rgba(6,8,26,0.62)"); shS.addColorStop(1, "rgba(6,8,26,0)");
+    x.fillStyle = shS; x.fillRect(0, sz - 120, sz, 120);
+    const shW = x.createLinearGradient(0, 0, 120, 0);
+    shW.addColorStop(0, "rgba(6,8,26,0.62)"); shW.addColorStop(1, "rgba(6,8,26,0)");
+    x.fillStyle = shW; x.fillRect(0, 0, 120, sz);
+    const shE = x.createLinearGradient(sz, 0, sz - 120, 0);
+    shE.addColorStop(0, "rgba(6,8,26,0.62)"); shE.addColorStop(1, "rgba(6,8,26,0)");
+    x.fillStyle = shE; x.fillRect(sz - 120, 0, 120, sz);
+    // faint leather/cloth noise over the whole floor
+    for (let i = 0; i < 2600; i++) {
+      x.fillStyle = `rgba(${Math.random() > 0.5 ? "140,150,220" : "8,10,30"},${0.03 + Math.random() * 0.05})`;
+      x.fillRect(Math.random() * sz, Math.random() * sz, 2, 2);
+    }
 
     const t = new THREE.CanvasTexture(cv);
     t.colorSpace = THREE.SRGBColorSpace;
@@ -963,7 +1095,7 @@ export function buildBoard(scene){
   });
   const gridPlane = new THREE.Mesh(new THREE.PlaneGeometry(W + 0.04, W + 0.04), gridMat);
   gridPlane.rotation.x = -Math.PI / 2;
-  gridPlane.position.y = -0.045;
+  gridPlane.position.y = -0.12; // recessed pit floor (~0.17 cell deep)
   gridPlane.receiveShadow = true;
   g.add(gridPlane);
 
@@ -980,34 +1112,25 @@ export function buildBoard(scene){
   const cellPos = (c, r) => new THREE.Vector3((c - (SIZE-1)/2) * CELL, 0, (r - (SIZE-1)/2) * CELL);
   const cellToLocal = (c, r) => ({ x: (c - (SIZE-1)/2) * CELL, z: (r - (SIZE-1)/2) * CELL });
 
-  // ---- Attached Unified Royal Gold 3-Slot Block Tray (snug beneath slimmer board!) ----
+  // ---- Attached Unified Royal Gold 3-Slot Block Tray (static trim/plate merged above!) ----
   const pads = [];
-  const padZ = W / 2 + 1.24;
-  const padSpacing = 1.84;
-  const trayPlate = rbox(outerW - 0.16, 0.30, 1.72, 0.08, gold, 0, -0.20, padZ - 0.06);
-  const trayBase  = box(outerW - 0.28, 0.22, 1.62, slateDk, 0, -0.40, padZ - 0.06);
-  g.add(trayBase, trayPlate);
   const hitMat = new THREE.MeshBasicMaterial({ visible: false });
-  // Solid matte dark-navy lid material & dark pit interior (NO white spotlight/beam/glow effects!)
+  // Solid matte dark-navy lid material for the sliding doors (NO white spotlight/beam/glow effects!)
   const padLidMat = new THREE.MeshLambertMaterial({ color: 0x182542 });
-  const padPitMat = new THREE.MeshBasicMaterial({ color: 0x090e20 });
-  const _noRay = () => {};
   for(let i=0;i<3;i++){
     const px = (i - 1) * padSpacing;
     const pad = new THREE.Group();
     pad.position.set(px, -0.10, padZ);
 
-    const trimP = rbox(1.44, 0.07, 1.44, 0.04, goldHi, 0, 0.04, 0);
-    const shaft = box(1.26, 0.22, 1.26, padPitMat, 0, -0.09, 0);
     const doorL = box(0.63, 0.06, 1.26, padLidMat, -0.315, 0.068, 0);
     const doorR = box(0.63, 0.06, 1.26, padLidMat,  0.315, 0.068, 0);
     doorL.receiveShadow = doorR.receiveShadow = false;
     // Decorative pad parts NEVER intercept raycast — only the generous invisible hit-box does!
-    trimP.raycast = shaft.raycast = doorL.raycast = doorR.raycast = _noRay;
+    doorL.raycast = doorR.raycast = _noRay;
     const hit = box(1.86, 1.35, 1.86, hitMat, 0, 0.52, 0);
     hit.userData.padIndex = i;
 
-    pad.add(trimP, shaft, doorL, doorR, hit);
+    pad.add(doorL, doorR, hit);
     pad.userData = { index: i, doorL, doorR, hit };
     g.add(pad); pads.push(pad);
   }
@@ -1026,13 +1149,13 @@ export function buildBoard(scene){
   const boosters = [];
 
   return {
-    group: g, cellPos, cellToLocal, pads, boosters, surf, gridTex,
-    padZ, padSpacing, outerW,
-    // Exact combined world bounding box of board + attached 3-slot tray for responsive fit-to-screen!
+    group: g, cellPos, cellToLocal, pads, boosters, surf, gridTex, sockets,
+    padZ, padSpacing, outerW, consoleZ, consoleD,
+    // Exact combined world bounding box of board + tray + booster console for responsive fit-to-screen!
     bounds: {
       halfW: outerW / 2,
       minZ: -(outerW / 2),
-      maxZ: padZ + 0.84
+      maxZ: consoleZ + consoleD / 2 + 0.12
     },
     update(t){
       for (let i = 0; i < crystals.length; i++) {

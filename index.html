@@ -142,18 +142,15 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     text-shadow:0 1px 0 rgba(0,0,0,.6);
     box-shadow:0 3px 0 #7a4b08; }
   .pill-stat b { color:#ffe45e; font-size:15px; }
-  /* Single Royal Gold-Framed Booster Tray with recessed carved sockets (lightweight shadows for 60 FPS!) */
-  #boosterDock { position:fixed; bottom:calc(12px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
-    display:flex; align-items:center; justify-content:space-between; gap:8px; width:min(90vw,410px);
-    padding:9px 10px 11px; border-radius:20px; pointer-events:auto; z-index:20;
-    background:linear-gradient(180deg,#f7d46a 0%,#d49d35 48%,#9c6912 100%);
-    border:2.5px solid #fff0a8;
-    box-shadow:0 5px 0 #6b4306; }
-  .boost-btn { position:relative; flex:1; height:56px; border-radius:13px; border:3px solid #6b4508;
+  /* Boosters are HTML/CSS buttons projected onto the 3D console sockets (positions set in JS) */
+  #boosterDock { position:fixed; inset:0; pointer-events:none; z-index:20; }
+  .boost-btn { position:absolute; transform:translate(-50%,-50%); border-radius:22%; border:2px solid rgba(255,255,255,.20);
     color:#fff; font-size:24px; font-weight:900;
-    display:flex; align-items:center; justify-content:center; cursor:pointer;
+    display:flex; align-items:center; justify-content:center; cursor:pointer; pointer-events:auto;
     text-shadow:0 1px 2px rgba(0,0,0,.45);
-    transition:transform .08s, opacity .12s; }
+    box-shadow:inset 0 -7px 12px rgba(0,0,0,.5), inset 0 4px 8px rgba(255,255,255,.30), 0 4px 0 rgba(0,0,0,.35), 0 6px 14px rgba(0,0,0,.35);
+    transition:transform .06s ease-out, box-shadow .06s ease-out; }
+  .boost-btn:active { transform:translate(-50%,-50%) scale(.94) translateY(2px); box-shadow:inset 0 -3px 8px rgba(0,0,0,.55), inset 0 2px 5px rgba(255,255,255,.2), 0 2px 0 rgba(0,0,0,.35); }
   #perfHud { position:fixed; top:calc(52px + env(safe-area-inset-top)); left:8px; z-index:90;
     display:none; pointer-events:none; padding:5px 9px; border-radius:8px;
     background:rgba(8,12,28,.82); border:1px solid rgba(77,255,158,.6); color:#4dff9e;
@@ -164,8 +161,7 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   .boost-btn[data-boost-idx="2"] { background:linear-gradient(180deg,#c084fc 0%,#7e22ce 100%); }
   .boost-btn[data-boost-idx="3"] { background:linear-gradient(180deg,#fbbf24 0%,#d97706 100%); }
   .boost-btn[data-boost-idx="4"] { background:linear-gradient(180deg,#ff6b6b 0%,#dc2626 100%); }
-  .boost-btn:active { transform:translateY(2px); box-shadow:0 2px 0 rgba(0,0,0,.35); }
-  .boost-btn.active-mode { border-color:#4dff9e; box-shadow:0 0 16px rgba(77,255,158,.85), 0 4px 0 rgba(0,0,0,.35); }
+  .boost-btn.active-mode { border-color:#4dff9e; box-shadow:inset 0 -7px 12px rgba(0,0,0,.5), inset 0 4px 8px rgba(255,255,255,.30), 0 0 16px rgba(77,255,158,.85), 0 4px 0 rgba(0,0,0,.35); }
   .boost-badge { position:absolute; top:-6px; right:-5px; min-width:24px; height:20px; padding:0 6px;
     border-radius:999px; font-size:11px; font-weight:900; line-height:17px; text-align:center;
     background:linear-gradient(180deg,#fff07a,#ffc400); color:#4a2600; border:1.5px solid #fff8cc;
