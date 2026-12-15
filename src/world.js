@@ -552,12 +552,12 @@ function rbox(w, h, d, r, mat, x = 0, y = 0, z = 0){
   return m;
 }
 
-// ---------- Pooled Rocket Smoke & Flame Particle Engine (ZERO per-frame allocations) ----------
-const R_MAX = 360;
+// ---------- Pooled Rocket Smoke (dark-gray, growing/fading) & Flame (orange-yellow, additive, shrinking) Engine (max 150 total, ZERO allocations) ----------
+const R_MAX = 75; // 75 smoke + 75 flame = 150 max total
 const _rDummy = new THREE.Object3D();
 const _rCol = new THREE.Color();
-const FLAME_COLS = [0xfff59d, 0xffd54f, 0xff9800, 0xff5722, 0xff2a00];
-const SMOKE_COLS = [0xffffff, 0xe8edf5, 0xd0d8e6, 0xbcc6d8];
+const FLAME_COLS = [0xfff59d, 0xffd54f, 0xff9800, 0xff5722, 0xff3d00];
+const SMOKE_COLS = [0x58627a, 0x485168, 0x6c7791, 0x3a4256];
 
 export class RocketParticlePool {
   constructor(scene){
@@ -572,15 +572,18 @@ export class RocketParticlePool {
     this.fvx = new Float32Array(R_MAX); this.fvy = new Float32Array(R_MAX); this.fvz = new Float32Array(R_MAX);
     this.flife = new Float32Array(R_MAX); this.fmax = new Float32Array(R_MAX); this.fscale = new Float32Array(R_MAX);
 
-    const sGeo = new THREE.DodecahedronGeometry(0.19, 1);
-    const sMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.78, depthWrite: false });
+    const sGeo = new THREE.DodecahedronGeometry(0.17, 0);
+    const sMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.62, depthWrite: false });
     this.smokeMesh = new THREE.InstancedMesh(sGeo, sMat, R_MAX);
     this.smokeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.smokeMesh.frustumCulled = false;
     this.smokeMesh.count = 0;
 
     const fGeo = new THREE.OctahedronGeometry(0.15, 0);
-    const fMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+    const fMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.92,
+      depthWrite: false, blending: THREE.AdditiveBlending
+    });
     this.flameMesh = new THREE.InstancedMesh(fGeo, fMat, R_MAX);
     this.flameMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.flameMesh.frustumCulled = false;
@@ -629,19 +632,34 @@ export class RocketParticlePool {
     }
   }
 
-  emitRocketTrail(x, y, z){
-    // Thick white-gray smoke puff trailing downward & billowing outward
+  emitRocketTrail(x, y, z, isLow = false){
+    // Dark-gray smoke puff growing & fading behind rocket (normal blending)
     this.emitSmoke(
-      x + (Math.random() - 0.5) * 0.22, y - 0.18, z + (Math.random() - 0.5) * 0.22,
-      (Math.random() - 0.5) * 1.3, -1.2 - Math.random() * 1.1, (Math.random() - 0.5) * 1.3,
-      0.85 + Math.random() * 0.55, 0.55 + Math.random() * 0.32, SMOKE_COLS[(Math.random() * SMOKE_COLS.length) | 0]
+      x + (Math.random() - 0.5) * 0.18, y - 0.16, z + (Math.random() - 0.5) * 0.18,
+      (Math.random() - 0.5) * 0.9, -1.1 - Math.random() * 0.8, (Math.random() - 0.5) * 0.9,
+      0.75 + Math.random() * 0.45, 0.42 + Math.random() * 0.22, SMOKE_COLS[(Math.random() * SMOKE_COLS.length) | 0]
     );
-    // Bright orange-yellow rocket exhaust sparks
-    for (let k = 0; k < 2; k++) {
+    // Bright orange-yellow additive fire particle shrinking & fading
+    const n = isLow ? 1 : 2;
+    for (let k = 0; k < n; k++) {
       this.emitFlame(
-        x + (Math.random() - 0.5) * 0.18, y - 0.12, z + (Math.random() - 0.5) * 0.18,
-        (Math.random() - 0.5) * 1.1, -3.2 - Math.random() * 2.4, (Math.random() - 0.5) * 1.1,
-        0.75 + Math.random() * 0.55, 0.22 + Math.random() * 0.16, FLAME_COLS[(Math.random() * FLAME_COLS.length) | 0]
+        x + (Math.random() - 0.5) * 0.16, y - 0.12, z + (Math.random() - 0.5) * 0.16,
+        (Math.random() - 0.5) * 0.8, -1.6 - Math.random() * 1.1, (Math.random() - 0.5) * 0.8,
+        0.75 + Math.random() * 0.45, 0.22 + Math.random() * 0.12, FLAME_COLS[(Math.random() * FLAME_COLS.length) | 0]
+      );
+    }
+  }
+
+  emitFireball(x, y, z, isCombo = false){
+    // Small expanding-and-fading fiery core at peak burst (reuses existing flameMesh -> 0 extra draw calls!)
+    const n = isCombo ? 4 : 3;
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * 6.283;
+      this.emitFlame(
+        x + Math.cos(a) * 0.10, y + (Math.random() - 0.5) * 0.10, z + Math.sin(a) * 0.10,
+        Math.cos(a) * 0.9, 0.4 + Math.random() * 0.6, Math.sin(a) * 0.9,
+        (isCombo ? 1.85 : 1.45) + Math.random() * 0.35, 0.22 + Math.random() * 0.08,
+        k === 0 ? 0xffffff : FLAME_COLS[k % FLAME_COLS.length]
       );
     }
   }
@@ -988,6 +1006,16 @@ export function buildBoard(scene){
     pad.userData = { index: i, doorL, doorR, hit };
     g.add(pad); pads.push(pad);
   }
+
+  // Freeze static board & tray meshes so Three.js never recomputes ~35 static matrices per frame!
+  const dynamicSet = new Set([...crystals, ...pads.flatMap(p => [p.userData.doorL, p.userData.doorR])]);
+  g.updateMatrixWorld(true);
+  g.traverse(o => {
+    if (o !== g && o.isMesh && !dynamicSet.has(o)) {
+      o.updateMatrix();
+      o.matrixAutoUpdate = false;
+    }
+  });
 
   // Boosters are rendered as razor-sharp HTML/CSS buttons in #boosterDock (zero blurry 3D sprites!)
   const boosters = [];
@@ -1439,6 +1467,8 @@ export class HammerSmash {
     this.avx = new Float32Array(this.MAX); this.avy = new Float32Array(this.MAX);
     this.life = new Float32Array(this.MAX); this.maxLife = new Float32Array(this.MAX);
     this.sc0 = new Float32Array(this.MAX);
+    this.scX = new Float32Array(this.MAX); this.scY = new Float32Array(this.MAX); this.scZ = new Float32Array(this.MAX);
+    this.bounced = new Uint8Array(this.MAX);
     this.isDust = new Uint8Array(this.MAX);
     this.floorY = 0.12;
 
@@ -1468,53 +1498,56 @@ export class HammerSmash {
     this.avy[i] = (Math.random() - 0.5) * 14;
     this.life[i] = dur; this.maxLife[i] = dur;
     this.sc0[i] = sc; this.isDust[i] = dust ? 1 : 0;
+    this.bounced[i] = 0;
+    this.scX[i] = dust ? 1.0 : (0.65 + Math.random() * 0.75);
+    this.scY[i] = dust ? 0.45 : (0.55 + Math.random() * 0.70);
+    this.scZ[i] = dust ? 1.0 : (0.65 + Math.random() * 0.75);
     _hCol.setHex(hex);
     this.crumbs.setColorAt(i, _hCol);
     if (this.crumbs.instanceColor) this.crumbs.instanceColor.needsUpdate = true;
   }
 
-  spawnCrumbs(x, y, z, colorHex){
-    // 10-12 colored brick crumbs popping sideways & slightly up (max ~1 cell height), tumbling back to board!
-    const n = 10 + (Math.random() > 0.5 ? 2 : 0);
+  spawnCrumbs(x, y, z, colorHex, isLow = false){
+    // 12-16 varied-size brick shards popping outward & up (max ~1.5 cells high), tumbling, bouncing ONCE on board, vanishing in 0.8s!
+    const n = isLow ? 8 : (12 + ((Math.random() * 5) | 0));
     for (let i = 0; i < n; i++) {
-      const a = (i / n) * 6.283 + (Math.random() - 0.5) * 0.45;
-      const spd = 1.6 + Math.random() * 1.9;
-      const vy = 2.4 + Math.random() * 1.3; // peak height ~vy^2/(2*14.5) <= 0.47 <= 1 cell!
+      const a = (i / n) * 6.283 + (Math.random() - 0.5) * 0.55;
+      const spd = 1.7 + Math.random() * 2.4;
+      const vy = 2.8 + Math.random() * 1.9; // peak ~vy^2/(2*14.5) <= 0.76 (~1.05..1.45 cells)
       this._emit(
-        x + (Math.random() - 0.5) * CELL * 0.45,
+        x + (Math.random() - 0.5) * CELL * 0.48,
         y + 0.08,
-        z + (Math.random() - 0.5) * CELL * 0.45,
+        z + (Math.random() - 0.5) * CELL * 0.48,
         Math.cos(a) * spd, vy, Math.sin(a) * spd,
-        colorHex, 0.82 + Math.random() * 0.45, 0.56 + Math.random() * 0.14, false
+        colorHex, 0.85 + Math.random() * 0.45, 0.74 + Math.random() * 0.12, false
       );
     }
   }
 
   spawnDustRing(x, y, z){
-    // 10 pale dust ring puffs expanding outward around impact point
+    // Short dust cloud puff around impact point
     const n = 10;
     for (let i = 0; i < n; i++) {
       const a = (i / n) * 6.283;
-      const spd = 2.2 + Math.random() * 0.6;
+      const spd = 2.0 + Math.random() * 0.8;
       this._emit(
-        x + Math.cos(a) * CELL * 0.25,
+        x + Math.cos(a) * CELL * 0.22,
         y + 0.05,
-        z + Math.sin(a) * CELL * 0.25,
-        Math.cos(a) * spd, 0.45 + Math.random() * 0.25, Math.sin(a) * spd,
-        i % 2 === 0 ? 0xf2f6ff : 0xdbe6ff, 0.75, 0.34, true
+        z + Math.sin(a) * CELL * 0.22,
+        Math.cos(a) * spd, 0.55 + Math.random() * 0.35, Math.sin(a) * spd,
+        i % 2 === 0 ? 0xf2f6ff : 0xd0dbf2, 0.85, 0.34, true
       );
     }
   }
 
-  trigger(wx, wy, wz, colorHex, onImpact, onSquash, onShatter, onDone){
-    // Position hammer pivot to the right-front of the target block so the head slams cleanly onto (wx, wy, wz) facing camera
+  trigger(wx, wy, wz, colorHex, onImpact, onSquash, onShatter, onDone, isLow = false){
     this.floorY = wy + 0.06;
     this.hammer.visible = true;
     this.hammer.position.set(wx + CELL * 1.75, wy + 1.05, wz + CELL * 0.35);
     this.hammer.rotation.set(0.18, -0.15, 0.35);
     this.hammer.scale.setScalar(0.01);
     this.anim = {
-      wx, wy, wz, colorHex, age: 0,
+      wx, wy, wz, colorHex, isLow, age: 0,
       impacted: false, shattered: false,
       onImpact, onSquash, onShatter, onDone
     };
@@ -1555,15 +1588,16 @@ export class HammerSmash {
         const sy = Math.max(0.15, 1.0 - p * 0.85);
         const sxz = 1.0 + p * 0.15;
         if (a.onSquash) a.onSquash(sxz, sy);
-        // Hammer holds firm on crushed block with tiny recoil
-        this.hammer.position.set(a.wx + CELL * 1.75, a.wy + 0.38 - Math.sin(p * Math.PI) * 0.08, a.wz + CELL * 0.35);
-        this.hammer.rotation.set(0.18, -0.15, 1.34 + p * 0.12);
+        // Crisp tactile hammer recoil kickback on impact!
+        const recoil = Math.sin(p * Math.PI);
+        this.hammer.position.set(a.wx + CELL * 1.75, a.wy + 0.38 + recoil * 0.22, a.wz + CELL * 0.35);
+        this.hammer.rotation.set(0.18, -0.15, 1.34 - recoil * 0.28);
       } else if (t < 0.90) {
-        // Phase 4 (320..900ms): Shatter into crumbs + hammer lifts up & disappears
+        // Phase 4 (320..900ms): Shatter into 12-16 varied brick shards + hammer lifts up & disappears
         if (!a.shattered) {
           a.shattered = true;
           if (a.onShatter) a.onShatter();
-          this.spawnCrumbs(a.wx, a.wy + 0.10, a.wz, a.colorHex);
+          this.spawnCrumbs(a.wx, a.wy + 0.10, a.wz, a.colorHex, a.isLow);
         }
         const p = (t - 0.32) / 0.58;
         const lift = p < 0.45 ? (p / 0.45) : 1.0;
@@ -1592,6 +1626,8 @@ export class HammerSmash {
           this.avx[i] = this.avx[last]; this.avy[i] = this.avy[last];
           this.life[i] = this.life[last]; this.maxLife[i] = this.maxLife[last];
           this.sc0[i] = this.sc0[last]; this.isDust[i] = this.isDust[last];
+          this.scX[i] = this.scX[last]; this.scY[i] = this.scY[last]; this.scZ[i] = this.scZ[last];
+          this.bounced[i] = this.bounced[last];
           this.crumbs.getColorAt(last, _hCol);
           this.crumbs.setColorAt(i, _hCol);
           if (this.crumbs.instanceColor) this.crumbs.instanceColor.needsUpdate = true;
@@ -1611,17 +1647,23 @@ export class HammerSmash {
         this.pz[i] += this.vz[i] * dt;
         if (this.py[i] < this.floorY) {
           this.py[i] = this.floorY;
-          this.vy[i] = Math.abs(this.vy[i]) * 0.34;
-          this.vx[i] *= 0.72; this.vz[i] *= 0.72;
+          if (!this.bounced[i]) {
+            this.bounced[i] = 1;
+            this.vy[i] = Math.abs(this.vy[i]) * 0.42; // 1 clean bounce on board!
+            this.vx[i] *= 0.72; this.vz[i] *= 0.72;
+          } else {
+            this.vy[i] = 0;
+            this.vx[i] *= 0.60; this.vz[i] *= 0.60;
+          }
         }
       }
       this.rx[i] += this.avx[i] * dt;
       this.ry[i] += this.avy[i] * dt;
       const r = lf / this.maxLife[i];
-      const sc = this.sc0[i] * (this.isDust[i] ? (1.15 - r * 0.4) * r : Math.min(1, r * 2.2));
+      const sc = this.sc0[i] * (this.isDust[i] ? (1.15 - r * 0.4) * r : Math.min(1, r * 2.1));
       _hDummy.position.set(this.px[i], this.py[i], this.pz[i]);
       _hDummy.rotation.set(this.rx[i], this.ry[i], this.rz[i]);
-      _hDummy.scale.set(sc, this.isDust[i] ? sc * 0.45 : sc, sc);
+      _hDummy.scale.set(sc * this.scX[i], sc * this.scY[i], sc * this.scZ[i]);
       _hDummy.updateMatrix();
       this.crumbs.setMatrixAt(i, _hDummy.matrix);
       i--;
@@ -1637,17 +1679,18 @@ const _bCol2 = new THREE.Color();
 
 export class LineClearBurstPool {
   constructor(scene){
-    this.C_MAX = 150;
-    this.S_MAX = 100;
+    this.C_MAX = 180;
+    this.S_MAX = 120;
     this.R_MAX = 16;
 
-    // 1) Brick Crumbs (max 150)
+    // 1) Varied-size Brick Shards (max 180)
     this.cCount = 0;
     this.cpx = new Float32Array(this.C_MAX); this.cpy = new Float32Array(this.C_MAX); this.cpz = new Float32Array(this.C_MAX);
     this.cvx = new Float32Array(this.C_MAX); this.cvy = new Float32Array(this.C_MAX); this.cvz = new Float32Array(this.C_MAX);
     this.crx = new Float32Array(this.C_MAX); this.cry = new Float32Array(this.C_MAX);
     this.cavx = new Float32Array(this.C_MAX); this.cavy = new Float32Array(this.C_MAX);
     this.clife = new Float32Array(this.C_MAX); this.cmax = new Float32Array(this.C_MAX); this.csc = new Float32Array(this.C_MAX);
+    this.csx = new Float32Array(this.C_MAX); this.csy = new Float32Array(this.C_MAX); this.csz = new Float32Array(this.C_MAX);
     const cGeo = new THREE.BoxGeometry(CELL * 0.22, CELL * 0.18, CELL * 0.22);
     const cMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.24, metalness: 0.05, envMapIntensity: 0.75 });
     this.crumbMesh = new THREE.InstancedMesh(cGeo, cMat, this.C_MAX);
@@ -1655,13 +1698,16 @@ export class LineClearBurstPool {
     this.crumbMesh.frustumCulled = false;
     this.crumbMesh.count = 0;
 
-    // 2) White-Yellow Sparks (max 100)
+    // 2) Additive White-Yellow Sparks (max 120)
     this.sCount = 0;
     this.spx = new Float32Array(this.S_MAX); this.spy = new Float32Array(this.S_MAX); this.spz = new Float32Array(this.S_MAX);
     this.svx = new Float32Array(this.S_MAX); this.svy = new Float32Array(this.S_MAX); this.svz = new Float32Array(this.S_MAX);
     this.slife = new Float32Array(this.S_MAX); this.smax = new Float32Array(this.S_MAX); this.ssc = new Float32Array(this.S_MAX);
     const sGeo = new THREE.OctahedronGeometry(CELL * 0.11, 0);
-    const sMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+    const sMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.95,
+      depthWrite: false, blending: THREE.AdditiveBlending
+    });
     this.sparkMesh = new THREE.InstancedMesh(sGeo, sMat, this.S_MAX);
     this.sparkMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.sparkMesh.frustumCulled = false;
@@ -1692,53 +1738,85 @@ export class LineClearBurstPool {
     scene.add(this.crumbMesh, this.sparkMesh, this.ringMesh);
   }
 
+  spawnImpactEffects(x, y, z, isLow = false){
+    // Shared sparks (6-8) + ground shockwave ring for Hammer Smash (0 extra draw calls!)
+    const sparkN = isLow ? 4 : 7;
+    for (let k = 0; k < sparkN && this.sCount < this.S_MAX; k++) {
+      const i = this.sCount++;
+      const a = Math.random() * 6.283;
+      const spd = 2.0 + Math.random() * 2.4;
+      this.spx[i] = x; this.spy[i] = y + 0.08; this.spz[i] = z;
+      this.svx[i] = Math.cos(a) * spd;
+      this.svy[i] = 1.6 + Math.random() * 2.0;
+      this.svz[i] = Math.sin(a) * spd;
+      const dur = 0.34 + Math.random() * 0.16;
+      this.slife[i] = dur; this.smax[i] = dur;
+      this.ssc[i] = 0.85 + Math.random() * 0.5;
+      _bCol2.setHex(k % 2 === 0 ? 0xffffff : 0xffe066);
+      this.sparkMesh.setColorAt(i, _bCol2);
+    }
+    if (this.sparkMesh.instanceColor) this.sparkMesh.instanceColor.needsUpdate = true;
+    if (this.rCount < this.R_MAX) {
+      const i = this.rCount++;
+      this.rpx[i] = x; this.rpy[i] = y + 0.04; this.rpz[i] = z;
+      this.rlife[i] = 0.25; this.rmax[i] = 0.25;
+      this.rsc[i] = 1.85;
+      _bCol2.setHex(0xffe97a);
+      this.ringMesh.setColorAt(i, _bCol2);
+      if (this.ringMesh.instanceColor) this.ringMesh.instanceColor.needsUpdate = true;
+    }
+  }
+
   spawnBurst(x, y, z, colorHex, isCombo = false, isLow = false){
-    const crumbN = isLow ? 4 : (isCombo ? 10 : 8);
-    const sparkN = isLow ? 3 : (isCombo ? 8 : 6);
-    // Brick crumbs radially outward + gentle upward arc (~600ms)
+    const crumbN = isLow ? 6 : (isCombo ? 14 : 11);
+    const sparkN = isLow ? 5 : (isCombo ? 10 : 8);
+    // 10-14 varied-size colored brick shards bursting radially & tumbling down (~0.7s)
     for (let k = 0; k < crumbN && this.cCount < this.C_MAX; k++) {
       const i = this.cCount++;
-      const a = (k / crumbN) * 6.283 + (Math.random() - 0.5) * 0.5;
-      const spd = 1.7 + Math.random() * 2.3;
-      this.cpx[i] = x + (Math.random() - 0.5) * 0.25;
-      this.cpy[i] = y + (Math.random() - 0.5) * 0.2;
-      this.cpz[i] = z + (Math.random() - 0.5) * 0.25;
+      const a = (k / crumbN) * 6.283 + (Math.random() - 0.5) * 0.55;
+      const spd = 1.8 + Math.random() * 2.6;
+      this.cpx[i] = x + (Math.random() - 0.5) * 0.28;
+      this.cpy[i] = y + (Math.random() - 0.5) * 0.22;
+      this.cpz[i] = z + (Math.random() - 0.5) * 0.28;
       this.cvx[i] = Math.cos(a) * spd;
-      this.cvy[i] = 1.4 + Math.random() * 1.9;
+      this.cvy[i] = 1.5 + Math.random() * 2.2;
       this.cvz[i] = Math.sin(a) * spd;
       this.crx[i] = Math.random() * 6.28; this.cry[i] = Math.random() * 6.28;
-      this.cavx[i] = (Math.random() - 0.5) * 14; this.cavy[i] = (Math.random() - 0.5) * 14;
-      const dur = 0.56 + Math.random() * 0.12;
+      this.cavx[i] = (Math.random() - 0.5) * 15; this.cavy[i] = (Math.random() - 0.5) * 15;
+      const dur = 0.64 + Math.random() * 0.14;
       this.clife[i] = dur; this.cmax[i] = dur;
-      this.csc[i] = 0.85 + Math.random() * 0.45;
+      this.csc[i] = 0.8 + Math.random() * 0.45;
+      this.csx[i] = 0.65 + Math.random() * 0.75;
+      this.csy[i] = 0.55 + Math.random() * 0.70;
+      this.csz[i] = 0.65 + Math.random() * 0.75;
       _bCol2.setHex(colorHex);
       this.crumbMesh.setColorAt(i, _bCol2);
     }
     if (this.crumbMesh.instanceColor) this.crumbMesh.instanceColor.needsUpdate = true;
 
-    // Bright white-yellow radial sparks + short center flash
+    // 8-10 additive white-yellow sparks + brief subtle flash at center
     for (let k = 0; k < sparkN && this.sCount < this.S_MAX; k++) {
       const i = this.sCount++;
       const a = Math.random() * 6.283;
-      const spd = k === 0 ? 0.2 : (2.4 + Math.random() * 2.8);
+      const spd = k === 0 ? 0.15 : (2.6 + Math.random() * 3.0);
       this.spx[i] = x; this.spy[i] = y; this.spz[i] = z;
       this.svx[i] = Math.cos(a) * spd;
-      this.svy[i] = k === 0 ? 0.2 : (1.5 + Math.random() * 2.4);
+      this.svy[i] = k === 0 ? 0.15 : (1.6 + Math.random() * 2.6);
       this.svz[i] = Math.sin(a) * spd;
-      const dur = k === 0 ? 0.14 : (0.38 + Math.random() * 0.20);
+      const dur = k === 0 ? 0.12 : (0.40 + Math.random() * 0.22);
       this.slife[i] = dur; this.smax[i] = dur;
-      this.ssc[i] = k === 0 ? 2.4 : (0.85 + Math.random() * 0.55);
+      this.ssc[i] = k === 0 ? 2.5 : (0.85 + Math.random() * 0.55);
       _bCol2.setHex(k % 2 === 0 ? 0xffffff : 0xffe066);
       this.sparkMesh.setColorAt(i, _bCol2);
     }
     if (this.sparkMesh.instanceColor) this.sparkMesh.instanceColor.needsUpdate = true;
 
-    // Expanding shockwave ring (~250ms, capped at R_MAX=16)
+    // Expanding thin shockwave ring (~250ms)
     if (this.rCount < this.R_MAX) {
       const i = this.rCount++;
       this.rpx[i] = x; this.rpy[i] = y; this.rpz[i] = z;
       this.rlife[i] = 0.25; this.rmax[i] = 0.25;
-      this.rsc[i] = isCombo ? 2.2 : 1.65;
+      this.rsc[i] = isCombo ? 2.3 : 1.7;
       _bCol2.setHex(isCombo ? 0xffe97a : 0xdff6ff);
       this.ringMesh.setColorAt(i, _bCol2);
       if (this.ringMesh.instanceColor) this.ringMesh.instanceColor.needsUpdate = true;
@@ -1761,6 +1839,7 @@ export class LineClearBurstPool {
           this.crx[i] = this.crx[last]; this.cry[i] = this.cry[last];
           this.cavx[i] = this.cavx[last]; this.cavy[i] = this.cavy[last];
           this.clife[i] = this.clife[last]; this.cmax[i] = this.cmax[last]; this.csc[i] = this.csc[last];
+          this.csx[i] = this.csx[last]; this.csy[i] = this.csy[last]; this.csz[i] = this.csz[last];
           this.crumbMesh.getColorAt(last, _bCol2); this.crumbMesh.setColorAt(i, _bCol2);
           if (this.crumbMesh.instanceColor) this.crumbMesh.instanceColor.needsUpdate = true;
         }
@@ -1777,7 +1856,7 @@ export class LineClearBurstPool {
       const sc = this.csc[i] * Math.min(1, r * 1.8);
       _bDummy2.position.set(this.cpx[i], this.cpy[i], this.cpz[i]);
       _bDummy2.rotation.set(this.crx[i], this.cry[i], 0);
-      _bDummy2.scale.setScalar(sc);
+      _bDummy2.scale.set(sc * this.csx[i], sc * this.csy[i], sc * this.csz[i]);
       _bDummy2.updateMatrix();
       this.crumbMesh.setMatrixAt(i, _bDummy2.matrix);
       i--;

@@ -104,8 +104,11 @@ let camGoal = { pos: camRig.pos.clone(), tgt: MENU_TGT_V.clone() };
 
 let renderDirty = true;
 function markDirty(){ renderDirty = true; }
+const _fitTgt = new THREE.Vector3();
+const _fitPos = new THREE.Vector3();
 function camTo(pos, tgt, dur = 0.7){
-  camGoal = { pos: pos.clone(), tgt: tgt.clone() };
+  camGoal.pos.copy(pos);
+  camGoal.tgt.copy(tgt);
   markDirty();
   gsap.to(camRig.pos, { x: pos.x, y: pos.y, z: pos.z, duration: dur, ease: "power2.inOut", onUpdate: markDirty });
 }
@@ -141,9 +144,9 @@ function fitToScreen(dur = 0.01){
 
   // Shift target Z slightly so the board+tray center lands precisely in the usable vertical zone between HUD & dock!
   const worldShiftZ = (ndcShiftY * dist * tanHalfFov) / CAM_DIR.y;
-  const tgt = new THREE.Vector3(0, 0, zMid + worldShiftZ);
-  const pos = tgt.clone().add(CAM_DIR.clone().multiplyScalar(dist));
-  camTo(pos, tgt, dur);
+  _fitTgt.set(0, 0, zMid + worldShiftZ);
+  _fitPos.copy(CAM_DIR).multiplyScalar(dist).add(_fitTgt);
+  camTo(_fitPos, _fitTgt, dur);
 }
 function applyCamMode(){ fitToScreen(0.01); }
 
@@ -357,6 +360,7 @@ function syncBoardBridges(){
   // Static shadow map: re-bake ONLY when board blocks actually change!
   renderer.shadowMap.needsUpdate = true;
   markDirty();
+  updateBgDanger(nCell);
 }
 function clearBoardMeshes(){
   for(let r = 0; r < SIZE; r++) cellAnimScale[r].fill(1);
@@ -437,8 +441,9 @@ function spawnRocket(c, r, colorIdx, delay = 0, isCombo = false, popPts = 0){
   grp.position.set(p.x, p.y, p.z);
   grp.rotation.set(0, 0, 0);
   grp.scale.setScalar(1);
-  if (grp.userData.flameOuter) grp.userData.flameOuter.visible = false;
-  if (grp.userData.flameInner) grp.userData.flameInner.visible = false;
+  // Restore rocket flame cones underneath for fiery upward rocket blast!
+  if (grp.userData.flameOuter) grp.userData.flameOuter.visible = true;
+  if (grp.userData.flameInner) grp.userData.flameInner.visible = true;
   scene.add(grp);
   markDirty();
   activeRockets.push({
@@ -446,40 +451,55 @@ function spawnRocket(c, r, colorIdx, delay = 0, isCombo = false, popPts = 0){
     baseX: p.x,
     baseY: p.y,
     baseZ: p.z,
-    peakH: CELL * (2.85 + Math.random() * 0.30), // ~3 cells high, clearly visible in frame!
+    peakH: CELL * (3.35 + Math.random() * 0.35), // ~3.5 cells up, fully visible!
     colorHex: BLOCK_COLORS[colorIdx % BLOCK_COLORS.length],
     age: -delay,
+    emitAcc: 0,
     isCombo,
     popPts,
-    spin: (Math.random() - 0.5) * 2.6
+    spin: (Math.random() - 0.5) * 2.8
   });
 }
 function updateActiveRockets(dt){
   if (!activeRockets.length) return;
+  const isLow = qualityProfile === "low";
   for(let i = activeRockets.length - 1; i >= 0; i--){
     const rk = activeRockets[i];
     rk.age += dt;
     if(rk.age < 0) continue;
     const g = rk.grp;
     const t = rk.age;
-    if(t < 0.35){
-      // Phase 1 (0..350ms): Fast ease-out upward flight (~3 cells) with gentle spin — stays bright & colorful!
-      const p = t / 0.35;
-      const ep = 1 - (1 - p) * (1 - p) * (1 - p);
+    const fOut = g.userData.flameOuter;
+    const fIn = g.userData.flameInner;
+    if(t < 0.40){
+      // Phase 1 (0..400ms): Ease-in accelerating rocket launch (~3.5 cells up) with live fire & dark-gray smoke trail!
+      const p = t / 0.40;
+      const ep = p * p * 0.72 + p * 0.28; // punchy accelerating ease-in
       g.position.set(rk.baseX, rk.baseY + ep * rk.peakH, rk.baseZ);
       g.rotation.y += rk.spin * dt;
       g.scale.setScalar(1.0);
-    } else if(t < 0.41){
-      // Phase 2 (350..410ms): Peak anticipation swell (1.0 -> 1.25) right before burst!
-      const p = (t - 0.35) / 0.06;
+      const flick = 0.85 + Math.random() * 0.65;
+      if (fOut) fOut.scale.set(0.95 + Math.random() * 0.2, flick * 1.15, 0.95 + Math.random() * 0.2);
+      if (fIn) fIn.scale.set(0.9, flick, 0.9);
+      rk.emitAcc += dt;
+      if (rk.emitAcc >= (isLow ? 0.045 : 0.025)) {
+        rk.emitAcc = 0;
+        rocketParticles.emitRocketTrail(g.position.x, g.position.y, g.position.z, isLow);
+      }
+    } else if(t < 0.46){
+      // Phase 2 (400..460ms): Peak 60ms anticipation swell (1.0 -> 1.25) right before shatter!
+      const p = (t - 0.40) / 0.06;
       const sc = 1.0 + p * 0.25;
       g.position.set(rk.baseX, rk.baseY + rk.peakH, rk.baseZ);
       g.scale.setScalar(sc);
+      if (fOut) fOut.visible = false;
+      if (fIn) fIn.visible = false;
     } else {
-      // PEAK BURST: brief white-yellow flash + 8-10 crumbs + 6-8 sparks + 250ms shockwave ring + "+pts"!
+      // Phase 3 (PEAK SHATTER): 10-14 varied brick shards + 8-10 additive sparks + expanding fireball + 250ms shockwave ring + "+pts"!
       const py = rk.baseY + rk.peakH;
-      lineBurst.spawnBurst(rk.baseX, py, rk.baseZ, rk.colorHex, rk.isCombo, qualityProfile === "low");
-      if (rk.popPts > 0) spawnScorePop(rk.baseX, py + 0.3, rk.baseZ, `+${rk.popPts}`);
+      lineBurst.spawnBurst(rk.baseX, py, rk.baseZ, rk.colorHex, rk.isCombo, isLow);
+      rocketParticles.emitFireball(rk.baseX, py, rk.baseZ, rk.isCombo);
+      if (rk.popPts > 0) spawnScorePop(rk.baseX, py + 0.32, rk.baseZ, `+${rk.popPts}`);
       scene.remove(g);
       rocketPool.push(g);
       activeRockets.splice(i, 1);
@@ -514,6 +534,7 @@ function afterPlacement(placedCount){
     const isCombo = (combo >= 2 || linesCleared >= 2);
     score += pts;
     rocketCells(clr.cells, isCombo, pts);
+    triggerBgPulse(isCombo);
     sfx.rocket();
     if(isCombo){
       const mult = Math.max(combo, linesCleared);
@@ -800,8 +821,11 @@ function onPointerDown(e){
           wp.x, wp.y, wp.z, colorHex,
           () => {
             sfx.bomb();
-            cameraShake(0.32);
-            try { if (navigator.vibrate) navigator.vibrate(30); } catch (_) {}
+            cameraShake(0.29); // ~100ms gentle shake
+            lineBurst.spawnImpactEffects(wp.x, wp.y, wp.z, qualityProfile === "low");
+            if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) {
+              try { navigator.vibrate(30); } catch (_) {}
+            }
           },
           (sxz, sy) => {
             hammerSquash.sxz = sxz;
@@ -817,7 +841,8 @@ function onPointerDown(e){
             hammerBusy = false;
             score += 30; updateHUD();
             if(!hasAnyMove(grid, tray)) gameOver();
-          }
+          },
+          qualityProfile === "low"
         );
         return;
       }
@@ -1182,12 +1207,55 @@ function toast(msg){
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.style.opacity = 0, 1800);
 }
+// ---------------- Reactive CSS Backdrop (Score theme shifts every 5000 pts, 300ms clear pulse, 80%-full danger tint, 28 stars) ----------------
+const bgFXEl = $("bgFX");
+let curBgTheme = 0;
+let bgPulseTimer = null;
+(() => {
+  const starBox = $("bgStars");
+  if (!starBox) return;
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < 28; i++) {
+    const s = document.createElement("div");
+    s.className = "bg-star" + (i % 5 === 0 ? " big" : "") + (i % 3 === 0 ? " twk" : "");
+    // Place stars cleanly around top & bottom framing zones so they frame the board!
+    const topBand = i < 16 ? (3 + (i * 1.45) % 24) : (72 + ((i - 16) * 2.1) % 25);
+    const leftPos = (7 + (i * 37) % 88);
+    s.style.left = leftPos + "%";
+    s.style.top = topBand + "%";
+    if (i % 3 === 0) s.style.animationDelay = (-((i * 1.3) % 5.5)).toFixed(1) + "s";
+    frag.appendChild(s);
+  }
+  starBox.appendChild(frag);
+})();
+function updateBgTheme(){
+  if (!bgFXEl) return;
+  const idx = Math.floor(score / 5000) % 4;
+  if (idx !== curBgTheme) {
+    bgFXEl.classList.remove("theme-" + curBgTheme);
+    curBgTheme = idx;
+    bgFXEl.classList.add("theme-" + curBgTheme);
+  }
+}
+function updateBgDanger(filledCount){
+  if (!bgFXEl) return;
+  bgFXEl.classList.toggle("danger", filledCount >= 51); // 51/64 = 80%+ full
+}
+function triggerBgPulse(isCombo){
+  if (!bgFXEl) return;
+  bgFXEl.classList.remove("burst", "combo-burst");
+  bgFXEl.classList.add(isCombo ? "combo-burst" : "burst");
+  clearTimeout(bgPulseTimer);
+  bgPulseTimer = setTimeout(() => bgFXEl.classList.remove("burst", "combo-burst"), 300);
+}
+
 function updateHUD(){
   $("scoreBig").textContent = score;
   $("scoreSub").textContent = `${t("go_best")} ${Math.max(best, score)}`;
   $("hudGoldVal").textContent = save.gold;
   $("menuGoldVal").textContent = save.gold;
   if(state === "menu") $("menuBest").textContent = `🏆 ${t("go_best")}: ${best}`;
+  updateBgTheme();
 }
 
 // ---------------- flow ----------------
