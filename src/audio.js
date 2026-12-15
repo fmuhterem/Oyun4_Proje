@@ -356,5 +356,21 @@ export const sfx = {
     noise(0.42, "bandpass", 500, 2300, 1.8, 0.22, 0, 0.4);
     noise(0.2, "highpass", 2400, 5000, 1, 0.1, 0.12, 0.5);
     [440, 554, 659, 880].forEach((f, i) => marimba(f, 0.18, 0.13, i * 0.06));
+  },
+
+  // Mechanical hatch open + spring pop for 3-pad tray refill
+  hatch(){
+    noise(0.14, "bandpass", 900, 2200, 2.2, 0.22, 0, 0.25);
+    osc(180, 320, 0.12, "triangle", 0.22, 0.02);
+    osc(320, 640, 0.16, "sine", 0.18, 0.12);
+    marimba(783.99, 0.18, 0.14, 0.18);
+    marimba(1046.5, 0.22, 0.16, 0.24);
+  },
+
+  // Tactile Lego toy-plastic snap/click on block placement
+  snap(){
+    noise(0.035, "bandpass", 1800, 3200, 2.4, 0.28);
+    osc(220, 110, 0.065, "triangle", 0.34);
+    marimba(587.33, 0.11, 0.15, 0.015);
   }
 };

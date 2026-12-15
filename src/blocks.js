@@ -3,33 +3,47 @@
 
 export const SIZE = 8;
 
-// Color Block Jam palette (exact)
-export const BLOCK_COLORS = [0xe6192e, 0x0066ff, 0x00b84d, 0xffb800, 0x9d17eb, 0xff6600];
-export const BLOCK_NAMES = ["ruby", "cobalt", "emerald", "gold", "royal", "orange"];
+// Vibrant, deeply saturated Color Block Jam toy-plastic palette (zero pastel/washed tones)
+export const BLOCK_COLORS = [
+  0xE5252A, // Parlak Kırmızı
+  0x1E6FFF, // Parlak Mavi
+  0x17B26A, // Canlı Yeşil
+  0xFFC800, // Parlak Sarı
+  0xFF8A00, // Canlı Turuncu
+  0xB02BE0, // Canlı Mor
+  0x00B8D9  // Canlı Turkuaz
+];
+export const BLOCK_NAMES = ["red", "blue", "green", "yellow", "orange", "purple", "cyan"];
 
-// Shapes as cell offsets [dx,dy] (dy=0 is top row of the piece)
+// Exactly 12 clean, balanced classic Block Blast / Tetris shapes (no weird/asymmetric shapes)
 const S = (cells) => cells;
 export const SHAPES = {
-  dot:   S([[0,0]]),
-  duoH:  S([[0,0],[1,0]]), duoV: S([[0,0],[0,1]]),
-  triH:  S([[0,0],[1,0],[2,0]]), triV: S([[0,0],[0,1],[0,2]]),
-  sq2:   S([[0,0],[1,0],[0,1],[1,1]]),
-  sq3:   S([[0,0],[1,0],[2,0],[0,1],[1,1],[2,1],[0,2],[1,2],[2,2]]),
-  l3:    S([[0,0],[0,1],[0,2],[1,2]]), l3r:  S([[1,0],[1,1],[1,2],[0,2]]),
-  l3u:   S([[0,0],[1,0],[2,0],[2,1]]), l3ur: S([[0,0],[1,0],[2,0],[0,1]]),
-  t4:    S([[0,0],[1,0],[2,0],[1,1]]), t4u: S([[1,0],[0,1],[1,1],[2,1]]),
-  t4l:   S([[0,0],[0,1],[1,1],[0,2]]), t4r: S([[1,0],[1,1],[0,1],[1,2]]),
-  i4h:   S([[0,0],[1,0],[2,0],[3,0]]), i4v: S([[0,0],[0,1],[0,2],[0,3]]),
-  z4:    S([[0,0],[1,0],[1,1],[2,1]]), z4r: S([[1,0],[2,0],[0,1],[1,1]]),
-  p5:    S([[0,0],[1,0],[0,1],[1,1],[0,2]]),
-  plus:  S([[1,0],[0,1],[1,1],[2,1],[1,2]]),
+  dot:    S([[0,0]]),                                                     // 1x1
+  duoH:   S([[0,0],[1,0]]),                                               // 1x2
+  duoV:   S([[0,0],[0,1]]),                                               // 2x1
+  triH:   S([[0,0],[1,0],[2,0]]),                                         // 1x3
+  triV:   S([[0,0],[0,1],[0,2]]),                                         // 3x1
+  i4h:    S([[0,0],[1,0],[2,0],[3,0]]),                                   // 1x4
+  i4v:    S([[0,0],[0,1],[0,2],[0,3]]),                                   // 4x1
+  sq2:    S([[0,0],[1,0],[0,1],[1,1]]),                                   // 2x2
+  sq3:    S([[0,0],[1,0],[2,0],[0,1],[1,1],[2,1],[0,2],[1,2],[2,2]]),     // 3x3
+  lSmall: S([[0,0],[0,1],[1,1]]),                                         // Small L (3 cells)
+  lBig:   S([[0,0],[0,1],[0,2],[1,2]]),                                   // Big L (4 cells)
+  tShape: S([[0,0],[1,0],[2,0],[1,1]])                                    // T (4 cells)
 };
 export const SHAPE_KEYS = Object.keys(SHAPES);
 
-// Weighted bag — small pieces more common early, big pieces spice it up
+// Balanced weighted bag using ONLY the 12 classic shapes
 const BAG = [
-  "dot","dot","dot","duoH","duoH","duoV","duoV","triH","triV","sq2","sq2",
-  "sq3","l3","l3r","l3u","l3ur","t4","t4u","t4l","t4r","i4h","i4v","z4","z4r","p5","plus"
+  "dot","dot",
+  "duoH","duoH","duoV","duoV",
+  "triH","triH","triV","triV",
+  "i4h","i4v",
+  "sq2","sq2","sq2",
+  "sq3",
+  "lSmall","lSmall",
+  "lBig","lBig",
+  "tShape","tShape"
 ];
 
 function rnd(n){ return Math.floor(Math.random()*n); }

@@ -13,10 +13,35 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
 <style>
   * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html,body { width:100%; height:100%; overflow:hidden;
-    background:linear-gradient(180deg,#7ec8ff 0%,#bfe6ff 55%,#e8f7d8 100%);
+    background:linear-gradient(180deg,#2A1B6B 0%,#1E1B5E 52%,#0E1450 100%);
     font-family:'Trebuchet MS','Segoe UI',system-ui,sans-serif; user-select:none; -webkit-user-select:none; touch-action:none; }
-  #app { position:fixed; inset:0; }
-  canvas { display:block; }
+  /* Deep layered CSS backdrop: radial purple-blue halo (#6A4CFF 40%) + subtle gold-purple board glow + cheap CSS bokeh & stars (0 WebGL cost!) */
+  #bgFX { position:fixed; inset:0; overflow:hidden; pointer-events:none; z-index:0;
+    background:
+      radial-gradient(ellipse 46vmax 34vmax at 50% 45%, rgba(255,206,92,.14) 0%, rgba(106,76,255,.26) 44%, rgba(106,76,255,0) 72%),
+      radial-gradient(circle 52vmax at 50% 44%, rgba(106,76,255,.40) 0%, rgba(42,27,107,0) 68%),
+      radial-gradient(circle 1.5px at 14% 12%, rgba(255,255,255,.55) 99%, transparent 100%),
+      radial-gradient(circle 1.2px at 84% 16%, rgba(220,232,255,.50) 99%, transparent 100%),
+      radial-gradient(circle 1.6px at 26% 82%, rgba(255,244,200,.45) 99%, transparent 100%),
+      radial-gradient(circle 1.2px at 78% 78%, rgba(210,224,255,.48) 99%, transparent 100%),
+      radial-gradient(circle 1.4px at 9% 54%, rgba(255,255,255,.38) 99%, transparent 100%),
+      radial-gradient(circle 1.4px at 92% 48%, rgba(255,240,210,.42) 99%, transparent 100%); }
+  .bg-orb { position:absolute; border-radius:50%; pointer-events:none; will-change:transform;
+    background:radial-gradient(circle, rgba(160,136,255,.26) 0%, rgba(106,76,255,.08) 52%, transparent 72%);
+    animation:orbDrift 16s ease-in-out infinite alternate; }
+  .bg-orb.o1 { width:220px; height:220px; left:-60px; top:10%; animation-duration:18s; }
+  .bg-orb.o2 { width:260px; height:260px; right:-80px; top:22%; animation-duration:21s; animation-delay:-4s;
+    background:radial-gradient(circle, rgba(255,204,102,.16) 0%, rgba(138,107,255,.07) 54%, transparent 72%); }
+  .bg-orb.o3 { width:200px; height:200px; left:10%; bottom:12%; animation-duration:19s; animation-delay:-8s; }
+  .bg-orb.o4 { width:180px; height:180px; right:8%; bottom:18%; animation-duration:23s; animation-delay:-11s; }
+  .bg-orb.o5 { width:150px; height:150px; left:42%; top:6%; animation-duration:17s; animation-delay:-6s; }
+  @keyframes orbDrift {
+    from { transform:translate3d(0, 0, 0) scale(1); }
+    to   { transform:translate3d(24px, -28px, 0) scale(1.12); }
+  }
+  body.low-profile .bg-orb { display:none; }
+  #app { position:fixed; inset:0; z-index:1; }
+  canvas { display:block; touch-action:none; }
   #hud { position:fixed; inset:0; pointer-events:none; z-index:10; }
   .bar { position:absolute; top:0; left:0; right:0; display:flex; gap:6px; align-items:center;
     padding:calc(6px + env(safe-area-inset-top)) 10px 6px; pointer-events:auto; }
@@ -107,11 +132,11 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     text-shadow:0 3px 0 #0a520e; box-shadow:0 6px 0 #0b5c10, 0 12px 28px rgba(0,0,0,.55), inset 0 3px 2px rgba(255,255,255,.55);
     transition:transform .1s; white-space:nowrap; }
   .btn-play-giant:active { transform:translateY(3px); box-shadow:0 3px 0 #0b5c10; }
-  .btn-shop-giant { background:linear-gradient(180deg,#d946ef 0%,#9333ea 55%,#6b21a8 100%); color:#fff8d6; border:3px solid #ffd24a;
+  .btn-shop-giant { background:linear-gradient(180deg,#ffe055 0%,#f59e0b 55%,#c26a06 100%); color:#3d1d00; border:3px solid #fff3b0;
     border-radius:26px; padding:14px 30px; font-weight:900; font-size:20px; cursor:pointer;
-    text-shadow:0 3px 0 #4a0d78; box-shadow:0 6px 0 #4a0d78, 0 12px 28px rgba(0,0,0,.55), inset 0 3px 2px rgba(255,255,255,.45);
+    text-shadow:0 2px 0 rgba(255,255,255,.45); box-shadow:0 6px 0 #8a4b04, 0 12px 28px rgba(0,0,0,.55), inset 0 3px 2px rgba(255,255,255,.6);
     transition:transform .1s; white-space:nowrap; }
-  .btn-shop-giant:active { transform:translateY(3px); box-shadow:0 3px 0 #4a0d78; }
+  .btn-shop-giant:active { transform:translateY(3px); box-shadow:0 3px 0 #8a4b04; }
   .best-chip { background:rgba(20,16,44,.72); border:2px solid #ffd24a; color:#ffe9a8; border-radius:999px;
     padding:5px 16px; font-weight:900; font-size:13px; }
   .chip.clickable { cursor:pointer; pointer-events:auto; transition:transform .1s; }
@@ -121,12 +146,51 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     border:1.5px solid #d4ff9c; box-shadow:0 2px 4px rgba(0,0,0,.4); margin-left:3px; }
   .flag-svg { width:20px; height:14px; border-radius:3px; vertical-align:middle; margin-right:5px; box-shadow:0 1px 2px rgba(0,0,0,.35); }
 
-  /* ---------- HUD ---------- */
-  #scoreCenter { position:absolute; top:calc(10px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%);
-    display:flex; flex-direction:column; align-items:center; gap:2px; pointer-events:none; }
-  #scoreBig { font-size:clamp(26px,7vw,40px); font-weight:900; color:#fff; letter-spacing:1px;
-    text-shadow:0 3px 0 rgba(20,30,70,.8), 0 0 22px rgba(255,220,80,.55); }
-  #scoreSub { font-size:12px; font-weight:900; color:#dff1ff; text-shadow:0 2px 0 rgba(10,25,60,.7); }
+  /* ---------- HUD (Reference-matched dark gold-bordered pills + royal gold booster tray) ---------- */
+  #scoreCenter { display:none; }
+  .pill-stat { background:linear-gradient(180deg,#2d395c 0%,#161e36 100%); color:#fff;
+    border-radius:999px; padding:5px 12px; font-weight:900; font-size:13px; letter-spacing:.2px;
+    display:flex; align-items:center; gap:5px; border:2px solid #ffd24a;
+    text-shadow:0 1px 0 rgba(0,0,0,.6);
+    box-shadow:0 3px 0 #7a4b08; }
+  .pill-stat b { color:#ffe45e; font-size:15px; }
+  /* Single Royal Gold-Framed Booster Tray with recessed carved sockets (lightweight shadows for 60 FPS!) */
+  #boosterDock { position:fixed; bottom:calc(12px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
+    display:flex; align-items:center; justify-content:space-between; gap:8px; width:min(90vw,410px);
+    padding:9px 10px 11px; border-radius:20px; pointer-events:auto; z-index:20;
+    background:linear-gradient(180deg,#f7d46a 0%,#d49d35 48%,#9c6912 100%);
+    border:2.5px solid #fff0a8;
+    box-shadow:0 5px 0 #6b4306; }
+  .boost-btn { position:relative; flex:1; height:56px; border-radius:13px; border:3px solid #6b4508;
+    color:#fff; font-size:24px; font-weight:900;
+    display:flex; align-items:center; justify-content:center; cursor:pointer;
+    text-shadow:0 1px 2px rgba(0,0,0,.45);
+    transition:transform .08s, opacity .12s; }
+  #perfHud { position:fixed; top:calc(52px + env(safe-area-inset-top)); left:8px; z-index:90;
+    display:none; pointer-events:none; padding:5px 9px; border-radius:8px;
+    background:rgba(8,12,28,.82); border:1px solid rgba(77,255,158,.6); color:#4dff9e;
+    font:700 11px/1.35 ui-monospace,Consolas,monospace; white-space:pre; }
+  #perfHud.show { display:block; }
+  .boost-btn[data-boost-idx="0"] { background:linear-gradient(180deg,#5bb4ff 0%,#2563eb 100%); }
+  .boost-btn[data-boost-idx="1"] { background:linear-gradient(180deg,#34d399 0%,#059669 100%); }
+  .boost-btn[data-boost-idx="2"] { background:linear-gradient(180deg,#c084fc 0%,#7e22ce 100%); }
+  .boost-btn[data-boost-idx="3"] { background:linear-gradient(180deg,#fbbf24 0%,#d97706 100%); }
+  .boost-btn[data-boost-idx="4"] { background:linear-gradient(180deg,#ff6b6b 0%,#dc2626 100%); }
+  .boost-btn:active { transform:translateY(2px); box-shadow:0 2px 0 rgba(0,0,0,.35); }
+  .boost-btn.active-mode { border-color:#4dff9e; box-shadow:0 0 16px rgba(77,255,158,.85), 0 4px 0 rgba(0,0,0,.35); }
+  .boost-badge { position:absolute; top:-6px; right:-5px; min-width:24px; height:20px; padding:0 6px;
+    border-radius:999px; font-size:11px; font-weight:900; line-height:17px; text-align:center;
+    background:linear-gradient(180deg,#fff07a,#ffc400); color:#4a2600; border:1.5px solid #fff8cc;
+    box-shadow:0 2px 5px rgba(0,0,0,.45); }
+  .boost-badge.ad { background:linear-gradient(180deg,#ff4d6d,#b91c1c); color:#fff; border-color:#ffd6e0; font-size:9.5px; padding:0 5px; }
+  #rotateBar { position:fixed; bottom:calc(94px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
+    display:none; align-items:center; gap:8px; padding:8px 14px; border-radius:20px; z-index:65; pointer-events:auto;
+    background:rgba(18,26,54,.95); border:2.5px solid #ffd24a; box-shadow:0 10px 28px rgba(0,0,0,.55); color:#fff; }
+  #rotateBar.show { display:flex; }
+  #rotateBar .rot-msg { font-size:13px; font-weight:900; color:#ffe478; white-space:nowrap; }
+  #rotateBar .rot-btns { display:none; align-items:center; gap:6px; }
+  #rotateBar.picked .rot-msg { display:none; }
+  #rotateBar.picked .rot-btns { display:flex; }
 
   /* ---------- shop ---------- */
   .panel.royal { background:linear-gradient(180deg,#291d4f 0%,#181434 100%); }
@@ -185,6 +249,21 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   .go-new.show { display:inline-block; animation:badgePulse .5s ease-out infinite alternate; }
   @keyframes badgePulse { from{transform:scale(1)} to{transform:scale(1.06)} }
 
+  /* Lightweight GPU-only (transform/opacity) COMBO banner & floating +score popups */
+  #comboBanner {
+    position:fixed; left:50%; top:24%; transform:translate(-50%,-50%) scale(0.5);
+    opacity:0; pointer-events:none; z-index:45;
+    font-weight:900; font-size:32px; letter-spacing:1.5px; color:#ffe95c;
+    text-shadow:0 3px 0 #7a2d00; will-change:transform,opacity;
+    transition:transform .24s cubic-bezier(.22,1.4,.36,1), opacity .24s ease-out;
+  }
+  #comboBanner.show { opacity:1; transform:translate(-50%,-50%) scale(1.08); }
+  .score-pop {
+    position:fixed; left:0; top:0; pointer-events:none; z-index:44;
+    font-weight:900; font-size:20px; color:#fff7b8; text-shadow:0 2px 0 #1b1846;
+    opacity:0; will-change:transform,opacity;
+  }
+
   /* Mobile portrait fit */
   @media (max-width: 520px) {
     .bar { padding: max(calc(6px + env(safe-area-inset-top)), 22px) 6px 4px; gap: 4px; }
@@ -211,20 +290,38 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   <div class="boot-bar"><div id="bootFill"></div></div>
   <div class="boot-label">YÜKLENİYOR…</div>
 </div>
+<div id="bgFX"><div class="bg-orb o1"></div><div class="bg-orb o2"></div><div class="bg-orb o3"></div><div class="bg-orb o4"></div><div class="bg-orb o5"></div></div>
 <div id="app"></div>
 <div id="hud" style="display:none">
-  <div class="bar">
-    <button class="btn small secondary" id="btnPause">⏸</button>
+  <div id="perfHud"></div>
+  <div id="comboBanner"></div>
+  <div class="score-pop" id="sp0"></div><div class="score-pop" id="sp1"></div><div class="score-pop" id="sp2"></div><div class="score-pop" id="sp3"></div>
+  <div class="bar" style="gap:6px">
+    <div class="pill-stat" id="scorePillTap" style="cursor:pointer;pointer-events:auto">🏆 <b id="scoreBig">0</b></div>
+    <div class="pill-stat" id="scoreSub">Best 0</div>
+    <div class="chip clickable" id="hudGoldChip" style="padding:5px 10px;font-size:13px">🪙 <b id="hudGoldVal">0</b><span class="plus-dot">+</span></div>
     <div style="flex:1"></div>
-    <div class="chip clickable" id="hudGoldChip">🪙 <b id="hudGoldVal">0</b><span class="plus-dot">+</span></div>
-    <button class="btn small secondary" id="btnSound">🔊</button>
+    <button class="btn small secondary" id="btnPause" style="padding:6px 10px">⏸</button>
+    <button class="btn small secondary" id="btnSound" style="padding:6px 10px">🔊</button>
   </div>
-  <div id="scoreCenter">
-    <div id="scoreBig">0</div>
-    <div id="scoreSub">BEST 0</div>
+  <div id="boosterDock">
+    <button class="boost-btn" data-boost-idx="0" aria-label="Hammer">🔨<span class="boost-badge" id="bb_0">2</span></button>
+    <button class="boost-btn" data-boost-idx="1" aria-label="Undo">↩️<span class="boost-badge" id="bb_1">2</span></button>
+    <button class="boost-btn" data-boost-idx="2" aria-label="Rotate">🔄<span class="boost-badge" id="bb_2">2</span></button>
+    <button class="boost-btn" data-boost-idx="3" aria-label="Refresh">✨<span class="boost-badge" id="bb_3">2</span></button>
+    <button class="boost-btn" data-boost-idx="4" aria-label="Dragon Fire">🔥<span class="boost-badge ad" id="bb_4">▶ AD</span></button>
   </div>
 </div>
 <div id="toast"></div>
+<div id="rotateBar">
+  <span class="rot-msg" id="rotMsg">🔄 Döndürmek istediğin bloğu seç</span>
+  <div class="rot-btns">
+    <button class="btn secondary small" id="btnRotCCW">↺</button>
+    <button class="btn secondary small" id="btnRotCW">↻</button>
+    <button class="btn btn-green small" id="btnRotOk">✓</button>
+  </div>
+  <button class="btn danger small" id="btnRotCancel" style="padding:6px 10px">✕</button>
+</div>
 
 <div class="overlay show" id="menuOverlay">
   <div class="home-top">
@@ -290,7 +387,7 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
       <div class="shop-card gold"><span class="shop-badge" id="b_first">%75 İNDİRİM</span>
         <div class="name" id="n_firstspark">⚡ First Spark</div><div class="price">$0.99</div>
         <div class="desc" id="d_firstspark">1.200 Altın + Güçlendiriciler</div>
-        <button class="btn" data-iap="first_spark">Satın Al</button></div>
+        <button class="btn" data-iap="first_spark">Buy</button></div>
       <div class="shop-card purple"><span class="shop-badge" id="b_vip">EN POPÜLER</span>
         <div class="name" id="n_vip">👑 VIP Kingdom</div><div class="price">$4.99</div>
         <div class="desc" id="d_vip"></div>
@@ -302,11 +399,11 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
       <div class="shop-card purple"><span class="shop-badge" id="b_master">EN POPÜLER</span>
         <div class="name" id="n_masterchest">🐉 Master Chest</div><div class="price">$4.99</div>
         <div class="desc" id="d_masterchest">4.000 Altın + 4 Güçlendirici</div>
-        <button class="btn" data-iap="master_chest">Satın Al</button></div>
+        <button class="btn" data-iap="master_chest">Buy</button></div>
       <div class="shop-card gold"><span class="shop-badge" id="b_legend">EN AVANTAJLI</span>
         <div class="name" id="n_legendtreasure">👑 Legendary Treasure</div><div class="price">$9.99</div>
         <div class="desc" id="d_legendtreasure">12.000 Altın + 8 Güçlendirici</div>
-        <button class="btn" data-iap="legend_treasure">Satın Al</button></div>
+        <button class="btn" data-iap="legend_treasure">Buy</button></div>
       <div class="shop-card gold"><span class="shop-badge" id="b_royal">EN AVANTAJLI</span>
         <div class="name" id="n_chest_royal">💎 Royal Chest</div><div class="price">$6.99</div>
         <div class="desc" id="d_chest_royal"></div>
@@ -342,7 +439,7 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
       <div class="shop-card gold" style="grid-column:span 2">
         <div class="name" id="n_freegold">🆓 Free Gold (Ad)</div><div class="price">+500 🪙</div>
         <div class="desc" id="d_freegold" style="min-height:auto"></div>
-        <button class="btn secondary" data-freegold>Watch</button></div>
+        <button class="btn secondary" data-iap="freegold">Watch</button></div>
     </div>
     <h2 style="margin-top:14px" id="s_boostTitle">Boosters</h2>
     <div class="grid2">
@@ -350,7 +447,7 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
       <div class="shop-card purple"><div class="name">↩️ <span id="bn_undo">Undo</span> <span class="price" id="p_undo"></span></div><button class="btn secondary" data-buyboost="undo">Buy</button></div>
       <div class="shop-card gold"><div class="name">🔄 <span id="bn_rotate">Rotate</span> <span class="price" id="p_rotate"></span></div><button class="btn secondary" data-buyboost="rotate">Buy</button></div>
       <div class="shop-card emerald"><div class="name">✨ <span id="bn_refresh">Refresh</span> <span class="price" id="p_refresh"></span></div><button class="btn secondary" data-buyboost="refresh">Buy</button></div>
-      <div class="shop-card purple" style="grid-column:span 2"><div class="name">🔥 <span id="bn_fire">Dragon Fire</span> <span class="price" id="p_fire">AD/IAP</span></div>
+      <div class="shop-card purple" style="grid-column:span 2"><div class="name"><span id="bn_fire">🔥 Dragon Fire</span> <span class="price" id="p_fire">AD/IAP</span></div>
         <button class="btn secondary" data-buyboost="dragonFire">Buy</button></div>
     </div>
     <div class="row">

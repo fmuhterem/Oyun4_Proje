@@ -10,12 +10,11 @@ const LEGACY_KEY = "gumballfarm_save_legacy";
 export const BOOSTER_PRICES = { hammer: 150, undo: 100, rotate: 80, refresh: 120, dragonFire: 0 };
 
 export const DRAGON_SKINS = [
-  { id: "ruby",     nameTr: "Yakut Ateş Ejderhası",      nameEn: "Ruby Fire Dragon",       descTr: "Klasik parlak ateş kırmızısı",        descEn: "Classic glossy fire ruby",        swatch: "#e82414", goldCost: 0,    price: "FREE" },
-  { id: "sapphire", nameTr: "Safir Buz Ejderhası",        nameEn: "Sapphire Ice Dragon",    descTr: "Parlak elektrik buz mavisi + kristal", descEn: "Electric ice blue + crystal glow", swatch: "#0088ff", goldCost: 2500, price: "$1.99" },
-  { id: "emerald",  nameTr: "Zümrüt Orman Ejderhası",     nameEn: "Emerald Forest Dragon",  descTr: "Derin zümrüt yeşili + altın boynuzlar",descEn: "Deep emerald + golden horns",     swatch: "#00a846", goldCost: 2500, price: "$1.99" },
-  { id: "gold",     nameTr: "İmparatorluk Altın Ejderha", nameEn: "Imperial Gold Dragon",   descTr: "Saf 24 ayar metalik altın parlaklığı", descEn: "Pure 24K metallic gold sheen",    swatch: "#ffd24a", goldCost: 3500, price: "$1.99" },
-  { id: "cosmic",   nameTr: "Kozmik Galaksi Ejderhası",   nameEn: "Cosmic Galaxy Dragon",   descTr: "Parlak neon mor-eflatun + yıldız ışığı",descEn: "Neon violet + starlight shimmer", swatch: "#9333ea", goldCost: 4000, price: "$1.99" },
-  { id: "crystal",  nameTr: "Kristal Elmas Ejderha",       nameEn: "Crystal Diamond Dragon", descTr: "Buz camgöbeği + elmas ışıltısı (Ejderha Bileti 20. kademe)", descEn: "Glacier cyan + diamond shimmer (Dragon Pass tier 20)", swatch: "#a5f3fc", goldCost: 0, price: "PASS" }
+  { id: "ruby",     nameTr: "Yakut Ateş Ejderhası",      nameEn: "Ruby Fire Dragon",       descTr: "Klasik parlak ateş kırmızısı",        descEn: "Classic glossy fire ruby",        swatch: "#e6192e", goldCost: 0,    price: "FREE" },
+  { id: "sapphire", nameTr: "Safir Buz Ejderhası",        nameEn: "Sapphire Ice Dragon",    descTr: "Parlak elektrik kobalt mavisi",       descEn: "Electric cobalt blue dragon",     swatch: "#0066ff", goldCost: 2500, price: "$1.99" },
+  { id: "emerald",  nameTr: "Zümrüt Orman Ejderhası",     nameEn: "Emerald Forest Dragon",  descTr: "Canlı zümrüt yeşili + altın boynuz",  descEn: "Vivid emerald + golden horns",    swatch: "#00b84d", goldCost: 2500, price: "$1.99" },
+  { id: "gold",     nameTr: "İmparatorluk Altın Ejderha", nameEn: "Imperial Gold Dragon",   descTr: "Saf 24 ayar metalik altın parlaklığı", descEn: "Pure 24K metallic gold sheen",    swatch: "#ffb800", goldCost: 3500, price: "$1.99" },
+  { id: "cosmic",   nameTr: "Kozmik Galaksi Ejderhası",   nameEn: "Cosmic Galaxy Dragon",   descTr: "Kraliyet moru + yıldız ışıltısı",     descEn: "Royal violet + starlight shimmer",swatch: "#9d17eb", goldCost: 4000, price: "$1.99" }
 ];
 
 export const save = {

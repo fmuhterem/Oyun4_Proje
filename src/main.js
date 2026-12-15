@@ -3,13 +3,16 @@
 import * as THREE from "three";
 import { gsap } from "gsap";
 import {
-  makeRenderer, makeCamera, makeLights, buildBoard, buildVillage,
-  buildGameBackdrop, buildBlockDragon, createDragonPreview, CELL, IS_MOBILE_GPU,
-  clearBlockMatCache, applyStudioEnvironment, blockMat
+  makeRenderer, makeCamera, makeLights, makeComposer, buildBoard, buildVillage,
+  buildGameBackdrop, buildBlockDragon, createShopPreview, RocketParticlePool, DragonFireMelt, HammerSmash, LineClearBurstPool,
+  BLOCK_GEO, STUD_GEO, GHOST_CELL_GEO, BRIDGE_X_GEO, BRIDGE_Z_GEO, BRIDGE_DIAG_GEO,
+  CONTACT_SHADOW_GEO, CONTACT_SHADOW_MAT,
+  INITIAL_PROFILE, getSavedQualityProfile, saveQualityProfile, profileMaxDpr,
+  CELL, IS_MOBILE_GPU, clearBlockMatCache, applyStudioEnvironment, blockMat, blockTopMat
 } from "./world.js";
-import { makePieceMesh, makeBlockMesh, makeRocketBlock, SKIN_LIST } from "./pieces.js";
+import { makePieceMesh, makeBlockMesh, makeRocketBlock, setRocketBlockSkin, getMergedPieceGeo, SKIN_LIST } from "./pieces.js";
 import {
-  SIZE, BLOCK_COLORS, makeTray, rotateCells, dims, emptyGrid, canPlace,
+  SIZE, SHAPES, BLOCK_COLORS, makeTray, rotateCells, dims, emptyGrid, canPlace,
   hasAnyMove, findClears, scoreFor, crush3x3, clearRandom
 } from "./blocks.js";
 import {
@@ -52,45 +55,110 @@ const app = $("app");
 const renderer = makeRenderer(app);
 const scene = new THREE.Scene();
 applyStudioEnvironment(renderer, scene);
-makeLights(scene);
-buildGameBackdrop(scene);
+const lights = makeLights(scene);
+const backdrop = buildGameBackdrop(scene);
 const village = buildVillage(scene);
 const boardAPI = buildBoard(scene);
-const BOARD_Z = 2.2, BOARD_Y = 0.32;
+const rocketParticles = new RocketParticlePool(scene);
+const dragonMelt = new DragonFireMelt(scene);
+const hammerSmash = new HammerSmash(scene);
+const lineBurst = new LineClearBurstPool(scene);
+let hammerBusy = false;
+let trayBusy = false;
+const hammerSquash = { r: -1, c: -1, sxz: 1, sy: 1 };
+const BOARD_Z = 0.0, BOARD_Y = 0.32;
 boardAPI.group.position.set(0, BOARD_Y, BOARD_Z);
 
-const GAME_TGT_V = new THREE.Vector3(0, 0.7, 2.3);
-const MENU_TGT_V = new THREE.Vector3(0, 1.2, -1.0);
+const GAME_TGT_V = new THREE.Vector3(0, -0.05, BOARD_Z + 1.05);
+const MENU_TGT_V = new THREE.Vector3(0, 0.0, BOARD_Z + 0.55);
+// Optional ?w=360&h=640 responsive simulator for testing any phone/tablet screen size
+const _urlParams = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
+const SIM_W = parseInt(_urlParams.get("w") || "0", 10) || 0;
+const SIM_H = parseInt(_urlParams.get("h") || "0", 10) || 0;
+function getViewportSize(){
+  return { w: SIM_W || window.innerWidth, h: SIM_H || window.innerHeight };
+}
+if (SIM_W && SIM_H) {
+  for (const id of ["app", "hud", "bgFX"]) {
+    const el = $(id);
+    if (el) {
+      el.style.width = SIM_W + "px";
+      el.style.height = SIM_H + "px";
+      el.style.left = "50%";
+      el.style.top = "50%";
+      el.style.transform = "translate(-50%,-50%)";
+      el.style.right = "auto";
+      el.style.bottom = "auto";
+    }
+  }
+  const dock = $("boosterDock");
+  if (dock) { dock.style.position = "absolute"; dock.style.width = Math.min(SIM_W * 0.92, 410) + "px"; }
+}
+
 const camera = makeCamera();
+let composer = null;
+try { composer = makeComposer(renderer, scene, camera); } catch (_) { composer = null; }
 const camRig = { pos: new THREE.Vector3(), tgt: MENU_TGT_V.clone() };
-camRig.pos.set(0, 9, 14); camera.position.copy(camRig.pos);
+camRig.pos.set(0, 12, 6); camera.position.copy(camRig.pos);
 let camGoal = { pos: camRig.pos.clone(), tgt: MENU_TGT_V.clone() };
 
-function camTo(pos, tgt, dur = 0.9){
+let renderDirty = true;
+function markDirty(){ renderDirty = true; }
+function camTo(pos, tgt, dur = 0.7){
   camGoal = { pos: pos.clone(), tgt: tgt.clone() };
-  gsap.to(camRig.pos, { x: pos.x, y: pos.y, z: pos.z, duration: dur, ease: "power2.inOut" });
+  markDirty();
+  gsap.to(camRig.pos, { x: pos.x, y: pos.y, z: pos.z, duration: dur, ease: "power2.inOut", onUpdate: markDirty });
 }
-// auto-fit: pick camera distance so `needW` world-half-width & `needH` half-height both fit any aspect
-const CAM_DIR = new THREE.Vector3(0, 0.72, 0.7).normalize();
+// 65-degree elevation camera: near top-down with crisp 3D depth — front rail NEVER covers row 7!
+const CAM_DIR = new THREE.Vector3(0, 0.906, 0.422).normalize();
 let camMode = "menu";
-function frameCam(tgt, needW, needH, dur = 0.9){
-  const aspect = innerWidth / innerHeight;
-  const vHalf = Math.max(needH, needW / Math.max(0.2, aspect));
-  const dist = (vHalf / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * 1.02;
-  camTo(tgt.clone().add(CAM_DIR.clone().multiplyScalar(dist)), tgt, dur);
+
+// True bounding-box fit-to-screen: fits board + 3-slot tray cleanly between top HUD bar and bottom #boosterDock
+function fitToScreen(dur = 0.01){
+  const { w, h } = getViewportSize();
+  const aspect = Math.max(0.25, w / Math.max(1, h));
+  const b = boardAPI.bounds;
+  // Measure actual top HUD (including notch / safe-area inset) & bottom booster dock heights
+  const barRect = $("hud")?.querySelector(".bar")?.getBoundingClientRect();
+  const topPx = Math.max(54, barRect ? barRect.bottom + 4 : 54);
+  const botPx = (camMode === "game") ? Math.max(82, ($("boosterDock")?.getBoundingClientRect().height || 76) + 18) : 96;
+  const usableHFrac = Math.max(0.45, (h - topPx - botPx) / Math.max(1, h));
+  const usableCenterFrac = (topPx + (h - topPx - botPx) * 0.5) / Math.max(1, h); // 0=top, 1=bottom
+  const ndcShiftY = (0.5 - usableCenterFrac) * 2; // positive when usable center is above screen center
+
+  // Combined world half-width & projected half-height along camera view
+  const halfW = b.halfW;
+  const zMid = (b.minZ + b.maxZ) * 0.5 + BOARD_Z;
+  const halfZ = (b.maxZ - b.minZ) * 0.5;
+  // Projected vertical half-extent of board+tray on camera image plane (sin(65°) ≈ 0.906)
+  const projHalfH = halfZ * CAM_DIR.y + 0.42;
+
+  const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  // Target ~95% width on portrait phones, and fit strictly inside usableHFrac vertically (works on 16:9, 20:9, tablet, landscape!)
+  const distForW = (halfW / 0.95) / (tanHalfFov * aspect);
+  const distForH = (projHalfH / (usableHFrac * 0.95)) / tanHalfFov;
+  const dist = Math.max(distForW, distForH);
+
+  // Shift target Z slightly so the board+tray center lands precisely in the usable vertical zone between HUD & dock!
+  const worldShiftZ = (ndcShiftY * dist * tanHalfFov) / CAM_DIR.y;
+  const tgt = new THREE.Vector3(0, 0, zMid + worldShiftZ);
+  const pos = tgt.clone().add(CAM_DIR.clone().multiplyScalar(dist));
+  camTo(pos, tgt, dur);
 }
-function applyCamMode(){
-  if(camMode === "game") frameCam(GAME_TGT_V, 4.0, 5.2, 0.01);
-  else frameCam(MENU_TGT_V, 7.2, 5.6, 0.01);
-}
+function applyCamMode(){ fitToScreen(0.01); }
 
 // ---------------- audio gesture unlock ----------------
 const unlockAudio = () => { initAudio(); window.removeEventListener("pointerdown", unlockAudio); };
 window.addEventListener("pointerdown", unlockAudio);
 
 // ---------------- state ----------------
-const BOARD_W_PADS = (SIZE * CELL) / 2 + 0.6;
-const PAD_LOCAL = [new THREE.Vector3(-1.5, 0, BOARD_W_PADS), new THREE.Vector3(0, 0, BOARD_W_PADS), new THREE.Vector3(1.5, 0, BOARD_W_PADS)];
+const PAD_Z_LOCAL = boardAPI.padZ;
+const PAD_SPACING = boardAPI.padSpacing;
+const PAD_LOCAL = [
+  new THREE.Vector3(-PAD_SPACING, 0, PAD_Z_LOCAL),
+  new THREE.Vector3(0, 0, PAD_Z_LOCAL),
+  new THREE.Vector3(PAD_SPACING, 0, PAD_Z_LOCAL)
+];
 let state = "menu";           // menu | playing | over
 let paused = false;
 let grid = emptyGrid();
@@ -102,6 +170,7 @@ let combo = 0, hist = [];
 let skinId = getBlockSkin();
 let drag = null;              // active drag
 let hammerAim = false;
+let rotateState = null;       // { pad: -1 | 0..2, orig: pieceSnapshot }
 let shakeT = 0;
 
 const BOARD_GRP = new THREE.Group();
@@ -118,107 +187,343 @@ function worldToCell(x, z){
 }
 
 // ---------------- tray pieces ----------------
+// Platform lid top surface sits at BOARD_Y - 0.10 + 0.095 = BOARD_Y - 0.005 -> pieces rest cleanly ON TOP!
 function padWorld(i){
-  return new THREE.Vector3(PAD_LOCAL[i].x, 0.27, PAD_LOCAL[i].z + BOARD_Z);
+  return new THREE.Vector3(PAD_LOCAL[i].x, BOARD_Y + 0.005, PAD_LOCAL[i].z + BOARD_Z);
 }
-function buildTrayPiece(piece, i){
+function buildTrayPiece(piece, i, fromHatch = false, staggerOrder = i){
   clearTrayObj(i);
   if(!piece) return;
+  markDirty();
   const g = new THREE.Group();
   const inner = makePieceMesh(piece, skinId);
-  inner.scale.setScalar(0.52);
+  const { w, h } = dims(piece.cells);
+  // Generous scale filling ~84% of the 1.26-unit slot so 2x2 LEGO studs are razor-sharp even in the tray!
+  const fit = Math.min(0.74, 1.44 / Math.max(w, h, 1.6));
+  inner.scale.setScalar(fit);
   g.add(inner);
   const p = padWorld(i);
-  g.position.set(p.x, p.y, p.z);
+  g.position.set(p.x, fromHatch ? p.y - 0.72 : p.y, p.z);
   BOARD_GRP.add(g);
-  trayObjs[i] = { group: g, inner, piece };
-  gsap.fromTo(g.scale, { x: 0.01, y: 0.01, z: 0.01 }, { x: 1, y: 1, z: 1, duration: 0.45, ease: "back.out(2.2)" });
+  trayObjs[i] = { group: g, inner, piece, fit, baseY: p.y, rising: fromHatch };
+  if(fromHatch){
+    g.scale.setScalar(0.42);
+    // Clean rise from dark pit (~380ms, ease-out-back, 70ms stagger — NO white light effects!)
+    const tl = gsap.timeline({ delay: staggerOrder * 0.07, onUpdate: markDirty, onComplete: () => { if(trayObjs[i]) trayObjs[i].rising = false; markDirty(); } });
+    tl.to(g.position, { y: p.y, duration: 0.38, ease: "back.out(1.65)" }, 0);
+    tl.to(g.scale,    { x: 1, y: 1, z: 1, duration: 0.36, ease: "back.out(1.65)" }, 0);
+  } else {
+    gsap.fromTo(g.scale, { x: 0.01, y: 0.01, z: 0.01 }, { x: 1, y: 1, z: 1, duration: 0.28, ease: "back.out(1.8)", onUpdate: markDirty });
+  }
 }
 function clearTrayObj(i){
   if(trayObjs[i]){ BOARD_GRP.remove(trayObjs[i].group); trayObjs[i] = null; }
 }
 function rebuildTray(){
-  for(let i = 0; i < 3; i++) buildTrayPiece(tray[i], i);
+  for(let i = 0; i < 3; i++) buildTrayPiece(tray[i], i, false, i);
 }
-function refillTray(){
+function refillTray(indices = [0, 1, 2]){
   const nt = makeTray();
-  for(let i = 0; i < 3; i++){ tray[i] = nt[i]; buildTrayPiece(tray[i], i); }
-  sfx.swap();
+  trayBusy = true;
+  sfx.hatch();
+  boardAPI.animatePadsOpen(
+    () => {
+      indices.forEach((padIdx, order) => {
+        tray[padIdx] = nt[padIdx];
+        buildTrayPiece(tray[padIdx], padIdx, true, order);
+      });
+    },
+    () => {
+      trayBusy = false;
+      if(state === "playing" && !hasAnyMove(grid, tray)) gameOver();
+    },
+    indices
+  );
 }
 
-// ---------------- board cells ----------------
-function clearBoardMeshes(){
-  for(const row of boardCells) for(const m of row) if(m) BOARD_GRP.remove(m);
-  boardCells = Array.from({ length: SIZE }, () => Array(SIZE).fill(null));
+// ---------------- Instanced 8x8 Board Renderer (ENTIRE 8x8 board = ONLY 6 draw calls!) ----------------
+const _bDummy = new THREE.Object3D();
+const _bCol = new THREE.Color();
+function makeInstMat(skin, isStud){
+  // Fast MeshStandardMaterial with vertexColors:true (darker shaded sides + crisp dark stud collar!)
+  switch(skin){
+    case "neon":    return new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, emissive: 0x333333, emissiveIntensity: 0.4, roughness: 0.18, metalness: 0.05 });
+    case "diamond": return new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.08, metalness: 0.25, envMapIntensity: 1.2 });
+    case "gold":    return new THREE.MeshStandardMaterial({ color: 0xffd24a, vertexColors: true, roughness: 0.18, metalness: 0.85, envMapIntensity: 1.1 });
+    case "lava":    return new THREE.MeshStandardMaterial({ color: 0xff5a1a, vertexColors: true, emissive: 0xff2200, emissiveIntensity: 0.55, roughness: 0.24, metalness: 0.05 });
+    case "sugar":   return new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.40, metalness: 0.0, envMapIntensity: 0.5 });
+    default:        return new THREE.MeshStandardMaterial({
+      color: 0xffffff, vertexColors: true, roughness: isStud ? 0.18 : 0.24, metalness: 0.06, envMapIntensity: isStud ? 1.0 : 0.80
+    });
+  }
 }
+function makeBoardInst(geo, mat, cap, shadow = true){
+  const im = new THREE.InstancedMesh(geo, mat, cap);
+  im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  im.castShadow = shadow;
+  im.receiveShadow = shadow;
+  im.frustumCulled = false;
+  im.count = 0;
+  _bCol.setHex(0xffffff);
+  for (let i = 0; i < cap; i++) im.setColorAt(i, _bCol);
+  if (im.instanceColor) im.instanceColor.setUsage(THREE.DynamicDrawUsage);
+  BOARD_GRP.add(im);
+  return im;
+}
+const boardBodiesInst  = makeBoardInst(BLOCK_GEO,       makeInstMat(skinId, false), 64, true);
+const boardStudsInst   = makeBoardInst(STUD_GEO,        makeInstMat(skinId, true),  64, true);
+const boardBridgeXInst = makeBoardInst(BRIDGE_X_GEO,    boardBodiesInst.material,   64, true);
+const boardBridgeZInst = makeBoardInst(BRIDGE_Z_GEO,    boardBodiesInst.material,   64, true);
+const boardBridgeDInst = makeBoardInst(BRIDGE_DIAG_GEO, boardBodiesInst.material,   64, true);
+const boardShadowInst  = makeBoardInst(CONTACT_SHADOW_GEO, CONTACT_SHADOW_MAT,      64, false);
+const cellAnimScale    = Array.from({ length: SIZE }, () => Float32Array.from({ length: SIZE }, () => 1));
+
+function applyBoardSkinMaterials(){
+  const bm = makeInstMat(skinId, false);
+  const sm = makeInstMat(skinId, true);
+  boardBodiesInst.material = boardBridgeXInst.material = boardBridgeZInst.material = boardBridgeDInst.material = bm;
+  boardStudsInst.material = sm;
+}
+
+function syncBoardBridges(){
+  let nCell = 0, nX = 0, nZ = 0, nD = 0;
+  const useTint = (skinId !== "gold" && skinId !== "lava");
+  for(let r = 0; r < SIZE; r++){
+    for(let c = 0; c < SIZE; c++){
+      const col = grid[r][c];
+      if(col < 0) continue;
+      const sc = cellAnimScale[r][c];
+      const wx = (c - (SIZE - 1) / 2) * CELL;
+      const wy = BOARD_Y - 0.04;
+      const wz = (r - (SIZE - 1) / 2) * CELL + BOARD_Z;
+      _bCol.setHex(useTint ? BLOCK_COLORS[col % BLOCK_COLORS.length] : 0xffffff);
+
+      _bDummy.position.set(wx, wy, wz);
+      _bDummy.rotation.set(0, 0, 0);
+      if (r === hammerSquash.r && c === hammerSquash.c) {
+        _bDummy.scale.set(sc * hammerSquash.sxz, sc * hammerSquash.sy, sc * hammerSquash.sxz);
+      } else {
+        _bDummy.scale.setScalar(sc);
+      }
+      _bDummy.updateMatrix();
+      boardBodiesInst.setMatrixAt(nCell, _bDummy.matrix);
+      boardBodiesInst.setColorAt(nCell, _bCol);
+      boardStudsInst.setMatrixAt(nCell, _bDummy.matrix);
+      boardStudsInst.setColorAt(nCell, _bCol);
+
+      _bDummy.position.set(wx, wy + 0.01, wz);
+      _bDummy.scale.setScalar(sc);
+      _bDummy.updateMatrix();
+      boardShadowInst.setMatrixAt(nCell, _bDummy.matrix);
+      nCell++;
+
+      const hasR = c + 1 < SIZE && grid[r][c + 1] === col && !(r === hammerSquash.r && (c === hammerSquash.c || c + 1 === hammerSquash.c));
+      const hasD = r + 1 < SIZE && grid[r + 1][c] === col && !(c === hammerSquash.c && (r === hammerSquash.r || r + 1 === hammerSquash.r));
+      const hasRD = hasR && hasD && grid[r + 1][c + 1] === col && !(r + 1 === hammerSquash.r && c + 1 === hammerSquash.c);
+      if(hasR){
+        _bDummy.position.set(wx + CELL * 0.5, wy, wz);
+        _bDummy.scale.setScalar(Math.min(sc, cellAnimScale[r][c + 1]));
+        _bDummy.updateMatrix();
+        boardBridgeXInst.setMatrixAt(nX, _bDummy.matrix);
+        boardBridgeXInst.setColorAt(nX, _bCol);
+        nX++;
+      }
+      if(hasD){
+        _bDummy.position.set(wx, wy, wz + CELL * 0.5);
+        _bDummy.scale.setScalar(Math.min(sc, cellAnimScale[r + 1][c]));
+        _bDummy.updateMatrix();
+        boardBridgeZInst.setMatrixAt(nZ, _bDummy.matrix);
+        boardBridgeZInst.setColorAt(nZ, _bCol);
+        nZ++;
+      }
+      if(hasRD){
+        _bDummy.position.set(wx + CELL * 0.5, wy, wz + CELL * 0.5);
+        _bDummy.scale.setScalar(Math.min(sc, cellAnimScale[r + 1][c + 1]));
+        _bDummy.updateMatrix();
+        boardBridgeDInst.setMatrixAt(nD, _bDummy.matrix);
+        boardBridgeDInst.setColorAt(nD, _bCol);
+        nD++;
+      }
+    }
+  }
+  boardBodiesInst.count = boardStudsInst.count = boardShadowInst.count = nCell;
+  boardBridgeXInst.count = nX;
+  boardBridgeZInst.count = nZ;
+  boardBridgeDInst.count = nD;
+  for (const im of [boardBodiesInst, boardStudsInst, boardBridgeXInst, boardBridgeZInst, boardBridgeDInst, boardShadowInst]) {
+    im.instanceMatrix.needsUpdate = true;
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+  }
+  // Static shadow map: re-bake ONLY when board blocks actually change!
+  renderer.shadowMap.needsUpdate = true;
+  markDirty();
+}
+function clearBoardMeshes(){
+  for(let r = 0; r < SIZE; r++) cellAnimScale[r].fill(1);
+  boardBodiesInst.count = boardStudsInst.count = boardBridgeXInst.count = boardBridgeZInst.count = boardBridgeDInst.count = boardShadowInst.count = 0;
+  markDirty();
+}
+let animCellCount = 0;
 function addCellMesh(c, r, colorIdx){
-  const m = makeBlockMesh(colorIdx, skinId);
-  m.scale.setScalar(0.97);
-  const p = cellWorld(c, r, BOARD_Y - 0.03);
-  m.position.copy(p);
-  gsap.fromTo(m.scale, { x: 0.01, y: 0.01, z: 0.01 }, { x: 0.97, y: 0.97, z: 0.97, duration: 0.3, ease: "back.out(2.5)" });
-  BOARD_GRP.add(m);
-  boardCells[r][c] = m;
+  cellAnimScale[r][c] = 0.05;
+  animCellCount++;
+  gsap.to(cellAnimScale[r], {
+    [c]: 1, duration: 0.22, ease: "back.out(2.2)",
+    onUpdate: syncBoardBridges,
+    onComplete: () => { animCellCount = Math.max(0, animCellCount - 1); syncBoardBridges(); }
+  });
 }
 function removeCellMesh(c, r){
-  const m = boardCells[r] && boardCells[r][c];
-  if(m){ BOARD_GRP.remove(m); boardCells[r][c] = null; }
+  cellAnimScale[r][c] = 1;
 }
 
-// ---------------- rocket clear ----------------
+// ---------------- Pooled Line-Clear Fast Wave-Rise & Peak Burst (ZERO GSAP allocations per burst!) ----------------
 const rocketPool = [];
-function spawnRocket(c, r, colorIdx){
+const activeRockets = [];
+const scorePopEls = [0, 1, 2, 3].map(i => $("sp" + i));
+const scorePops = scorePopEls.map(el => ({ el, active: false, x: 0, y: 0, age: 0, dur: 0.65 }));
+let scorePopIdx = 0;
+let scorePopsActive = false;
+let comboBannerTimer = null;
+const _projV = new THREE.Vector3();
+
+function spawnScorePop(wx, wy, wz, text){
+  const slot = scorePops[scorePopIdx % scorePops.length];
+  scorePopIdx++;
+  if (!slot.el) return;
+  const { w, h } = getViewportSize();
+  _projV.set(wx, wy, wz).project(camera);
+  slot.x = (_projV.x * 0.5 + 0.5) * w - 24;
+  slot.y = (-_projV.y * 0.5 + 0.5) * h;
+  slot.age = 0;
+  slot.active = true;
+  slot.el.textContent = text;
+  scorePopsActive = true;
+}
+function updateScorePops(dt){
+  if (!scorePopsActive) return;
+  let any = false;
+  for (let i = 0; i < scorePops.length; i++) {
+    const s = scorePops[i];
+    if (!s.active) continue;
+    s.age += dt;
+    const p = Math.min(1, s.age / s.dur);
+    const ep = 1 - (1 - p) * (1 - p);
+    const sc = 0.8 + ep * 0.35;
+    s.el.style.transform = `translate3d(${s.x.toFixed(1)}px,${(s.y - ep * 46).toFixed(1)}px,0) scale(${sc.toFixed(2)})`;
+    s.el.style.opacity = (1 - p).toFixed(2);
+    if (p >= 1) { s.active = false; s.el.style.opacity = "0"; }
+    else any = true;
+  }
+  scorePopsActive = any;
+}
+function showComboBanner(mult){
+  const el = $("comboBanner");
+  if (!el) return;
+  el.textContent = `COMBO x${mult}!`;
+  el.classList.add("show");
+  clearTimeout(comboBannerTimer);
+  comboBannerTimer = setTimeout(() => el.classList.remove("show"), 820);
+}
+
+function spawnRocket(c, r, colorIdx, delay = 0, isCombo = false, popPts = 0){
   let grp = rocketPool.pop();
   if(!grp){
-    grp = new THREE.Group();
-    grp.userData.rocket = makeRocketBlock(colorIdx, skinId);
-    grp.userData.rocket.scale.setScalar(0.9);
-    grp.add(grp.userData.rocket);
+    grp = makeRocketBlock(colorIdx, skinId);
   } else {
-    // swap block color: rebuild cheap — reuse group, rebuild inner
-    grp.clear();
-    const rk = makeRocketBlock(colorIdx, skinId);
-    rk.scale.setScalar(0.9);
-    grp.add(rk);
-    grp.userData.rocket = rk;
+    setRocketBlockSkin(grp, colorIdx, skinId);
   }
-  grp.position.copy(cellWorld(c, r, BOARD_Y + 0.05));
+  const p = cellWorld(c, r, BOARD_Y - 0.02);
+  grp.position.set(p.x, p.y, p.z);
+  grp.rotation.set(0, 0, 0);
+  grp.scale.setScalar(1);
+  if (grp.userData.flameOuter) grp.userData.flameOuter.visible = false;
+  if (grp.userData.flameInner) grp.userData.flameInner.visible = false;
   scene.add(grp);
-  const dur = 0.85 + Math.random() * 0.35;
-  const fade = { o: 1 };
-  gsap.to(grp.position, { y: BOARD_Y + 13 + Math.random() * 3, duration: dur, ease: "power2.in" });
-  gsap.to(grp.rotation, { y: (Math.random() - 0.5) * 0.8, duration: dur, ease: "power1.in" });
-  gsap.delayedCall(dur, () => { scene.remove(grp); rocketPool.push(grp); });
+  markDirty();
+  activeRockets.push({
+    grp,
+    baseX: p.x,
+    baseY: p.y,
+    baseZ: p.z,
+    peakH: CELL * (2.85 + Math.random() * 0.30), // ~3 cells high, clearly visible in frame!
+    colorHex: BLOCK_COLORS[colorIdx % BLOCK_COLORS.length],
+    age: -delay,
+    isCombo,
+    popPts,
+    spin: (Math.random() - 0.5) * 2.6
+  });
 }
-function rocketCells(cells, big = false){
-  for(const { x, y } of cells){
+function updateActiveRockets(dt){
+  if (!activeRockets.length) return;
+  for(let i = activeRockets.length - 1; i >= 0; i--){
+    const rk = activeRockets[i];
+    rk.age += dt;
+    if(rk.age < 0) continue;
+    const g = rk.grp;
+    const t = rk.age;
+    if(t < 0.35){
+      // Phase 1 (0..350ms): Fast ease-out upward flight (~3 cells) with gentle spin — stays bright & colorful!
+      const p = t / 0.35;
+      const ep = 1 - (1 - p) * (1 - p) * (1 - p);
+      g.position.set(rk.baseX, rk.baseY + ep * rk.peakH, rk.baseZ);
+      g.rotation.y += rk.spin * dt;
+      g.scale.setScalar(1.0);
+    } else if(t < 0.41){
+      // Phase 2 (350..410ms): Peak anticipation swell (1.0 -> 1.25) right before burst!
+      const p = (t - 0.35) / 0.06;
+      const sc = 1.0 + p * 0.25;
+      g.position.set(rk.baseX, rk.baseY + rk.peakH, rk.baseZ);
+      g.scale.setScalar(sc);
+    } else {
+      // PEAK BURST: brief white-yellow flash + 8-10 crumbs + 6-8 sparks + 250ms shockwave ring + "+pts"!
+      const py = rk.baseY + rk.peakH;
+      lineBurst.spawnBurst(rk.baseX, py, rk.baseZ, rk.colorHex, rk.isCombo, qualityProfile === "low");
+      if (rk.popPts > 0) spawnScorePop(rk.baseX, py + 0.3, rk.baseZ, `+${rk.popPts}`);
+      scene.remove(g);
+      rocketPool.push(g);
+      activeRockets.splice(i, 1);
+    }
+  }
+}
+function rocketCells(cells, isCombo = false, totalPts = 0){
+  const midIdx = Math.floor(cells.length / 2);
+  cells.forEach(({ x, y }, idx) => {
     const colorIdx = grid[y][x];
     grid[y][x] = -1;
     removeCellMesh(x, y);
-    if(colorIdx >= 0) spawnRocket(x, y, colorIdx);
-  }
+    if(colorIdx >= 0){
+      spawnRocket(x, y, colorIdx, idx * 0.020, isCombo, idx === midIdx ? totalPts : 0);
+    }
+  });
+  syncBoardBridges();
 }
 function cameraShake(power = 1){
   shakeT = Math.max(shakeT, 0.35 * power);
+  markDirty();
 }
 
 // ---------------- scoring / clears ----------------
 function afterPlacement(placedCount){
   const clr = findClears(grid);
   const clearN = clr.cells.length;
+  const linesCleared = clr.rows + clr.cols;
   if(clearN > 0){
     combo++;
     const pts = scoreFor(placedCount, clearN) + (combo - 1) * 60;
+    const isCombo = (combo >= 2 || linesCleared >= 2);
     score += pts;
-    rocketCells(clr.cells, clr.rows + clr.cols > 1);
+    rocketCells(clr.cells, isCombo, pts);
     sfx.rocket();
-    if(combo >= 2){
-      toast(t("combo").replace("{n}", combo));
-      cameraShake(Math.min(2, 0.6 + combo * 0.3 + clr.rows + clr.cols));
-      gsap.fromTo("#scoreBig", { scale: 1 }, { scale: 1.25, duration: 0.12, yoyo: true, repeat: 1 });
+    if(isCombo){
+      const mult = Math.max(combo, linesCleared);
+      showComboBanner(mult);
+      cameraShake(0.29); // gentle ~100ms shake
+      if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) {
+        try { navigator.vibrate(20); } catch (_) {}
+      }
     }
-    ev.lineClearRocket(clr.rows + clr.cols, combo, score);
-    if(dragonExcite) dragonExcite();
+    ev.lineClearRocket(linesCleared, combo, score);
   } else {
     combo = 0;
     score += placedCount * 10;
@@ -249,6 +554,7 @@ function restore(snap){
   clearBoardMeshes();
   for(let r = 0; r < SIZE; r++) for(let c = 0; c < SIZE; c++)
     if(grid[r][c] >= 0) addCellMesh(c, r, grid[r][c]);
+  syncBoardBridges();
   rebuildTray();
   updateHUD();
 }
@@ -264,8 +570,8 @@ function tryPlace(piece, ox, oy){
     addCellMesh(cx, cy, piece.color);
     n++;
   }
-  // find which tray slot this piece came from is handled by caller
-  sfx.coin();
+  syncBoardBridges();
+  sfx.snap();
   return true;
 }
 
@@ -290,64 +596,244 @@ function pickMeshes(meshes){
   return hits.length ? hits[0].object : null;
 }
 
-// booster + pad hit meshes
+// booster + pad hit meshes (ONLY the dedicated invisible pad hit-boxes intercept raycast — never doors/trim!)
 const boosterMeshes = [];
+const padHitMeshes = [];
 const padMeshes = [[], [], []];
 boardAPI.boosters.forEach(b => b.traverse(o => { if(o.isMesh){ o.userData.boosterRef = b; boosterMeshes.push(o); } }));
-boardAPI.pads.forEach((p, i) => p.traverse(o => { if(o.isMesh) padMeshes[i].push(o); }));
-
-// ghost preview
-const ghostGrp = new THREE.Group();
-const ghostMat = new THREE.MeshBasicMaterial({ color: 0x8dffb0, transparent: true, opacity: 0.3, depthWrite: false });
-const ghostGeo = new THREE.BoxGeometry(CELL * 0.9, 0.1, CELL * 0.9);
-for(let i = 0; i < SIZE * SIZE; i++){
-  const m = new THREE.Mesh(ghostGeo, ghostMat);
-  m.visible = false;
-  ghostGrp.add(m);
+boardAPI.pads.forEach((p, i) => {
+  if (p.userData && p.userData.hit) {
+    padMeshes[i] = [p.userData.hit];
+    padHitMeshes.push(p.userData.hit);
+  }
+});
+function pickPadIndex(){
+  raycaster.setFromCamera(pointer, camera);
+  const hits = raycaster.intersectObjects(padHitMeshes, false);
+  return hits.length ? hits[0].object.userData.padIndex : -1;
 }
-scene.add(ghostGrp);
+
+// Single InstancedMesh ghost preview with exact 2x2 LEGO stud layout + crisp border/line-clear pre-highlight (ZERO allocations, ZERO z-fighting!)
+const ghostMat = new THREE.MeshBasicMaterial({
+  color: 0x6bffb8, vertexColors: true, transparent: true, opacity: 0.55,
+  depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
+});
+const ghostInst = new THREE.InstancedMesh(GHOST_CELL_GEO, ghostMat, 16);
+ghostInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+ghostInst.frustumCulled = false;
+ghostInst.renderOrder = 5;
+ghostInst.count = 0;
+scene.add(ghostInst);
+
+// Crisp glowing cell-border & line-clear pre-highlight InstancedMesh (max 64 instances -> ONLY 1 draw call!)
+const ghostEdgeTex = (() => {
+  const s = 128, c = document.createElement("canvas"); c.width = c.height = s;
+  const x = c.getContext("2d");
+  x.clearRect(0, 0, s, s);
+  x.fillStyle = "rgba(255,255,255,0.18)";
+  if (x.roundRect) { x.beginPath(); x.roundRect(6, 6, s - 12, s - 12, 14); x.fill(); }
+  else x.fillRect(6, 6, s - 12, s - 12);
+  x.strokeStyle = "rgba(255,255,255,0.96)";
+  x.lineWidth = 8;
+  x.beginPath();
+  if (x.roundRect) x.roundRect(8, 8, s - 16, s - 16, 14); else x.rect(8, 8, s - 16, s - 16);
+  x.stroke();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.anisotropy = 4;
+  return t;
+})();
+const ghostEdgeGeo = new THREE.PlaneGeometry(CELL * 0.98, CELL * 0.98);
+ghostEdgeGeo.rotateX(-Math.PI / 2);
+const ghostEdgeMat = new THREE.MeshBasicMaterial({
+  map: ghostEdgeTex, color: 0xffffff, transparent: true, opacity: 0.92,
+  depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3
+});
+const ghostEdgeInst = new THREE.InstancedMesh(ghostEdgeGeo, ghostEdgeMat, 64);
+ghostEdgeInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+ghostEdgeInst.frustumCulled = false;
+ghostEdgeInst.renderOrder = 6;
+ghostEdgeInst.count = 0;
+_bCol.setHex(0xffffff);
+for (let i = 0; i < 64; i++) ghostEdgeInst.setColorAt(i, _bCol);
+if (ghostEdgeInst.instanceColor) ghostEdgeInst.instanceColor.setUsage(THREE.DynamicDrawUsage);
+scene.add(ghostEdgeInst);
+
+// Pre-allocated scratch arrays for line-clear preview (ZERO GC!)
+const _rowFill = new Uint8Array(SIZE);
+const _colFill = new Uint8Array(SIZE);
+const _cellMark = new Uint8Array(SIZE * SIZE);
+let lastGhostKey = "";
 
 function showGhost(cells, ox, oy, ok){
-  let k = 0;
-  ghostMat.color.setHex(ok ? 0x8dffb0 : 0xff6b6b);
+  const key = `${ox},${oy},${ok ? 1 : 0},${cells.length}`;
+  if (key === lastGhostKey) return; // Cell unchanged -> rock-solid, zero jitter!
+  lastGhostKey = key;
+
+  ghostMat.color.setHex(ok ? 0x7affc4 : 0xff4757);
+  ghostMat.opacity = ok ? 0.55 : 0.44;
+  let k = 0, e = 0;
+  _cellMark.fill(0);
   for(const [x, y] of cells){
     const cx = ox + x, cy = oy + y;
     if(cx < 0 || cy < 0 || cx >= SIZE || cy >= SIZE) continue;
-    const m = ghostGrp.children[k++];
-    m.visible = true;
-    m.position.copy(cellWorld(cx, cy, BOARD_Y + 0.12));
+    const wx = (cx - (SIZE - 1) / 2) * CELL;
+    const wz = (cy - (SIZE - 1) / 2) * CELL + BOARD_Z;
+    _bDummy.position.set(wx, BOARD_Y - 0.025, wz);
+    _bDummy.rotation.set(0, 0, 0);
+    _bDummy.scale.setScalar(1);
+    _bDummy.updateMatrix();
+    ghostInst.setMatrixAt(k++, _bDummy.matrix);
+
+    // Crisp bright border outline on every ghost cell
+    _bDummy.position.set(wx, BOARD_Y - 0.012, wz);
+    _bDummy.updateMatrix();
+    _bCol.setHex(ok ? 0xb8ffe0 : 0xff6b7a);
+    ghostEdgeInst.setMatrixAt(e, _bDummy.matrix);
+    ghostEdgeInst.setColorAt(e, _bCol);
+    e++;
+    _cellMark[cy * SIZE + cx] = 1;
   }
-  for(let i = k; i < ghostGrp.children.length; i++) ghostGrp.children[i].visible = false;
+  ghostInst.count = k;
+  if(k > 0) ghostInst.instanceMatrix.needsUpdate = true;
+
+  // Pre-highlight any full rows/columns that WILL clear when dropped here!
+  if (ok) {
+    for (let r = 0; r < SIZE; r++) {
+      let full = 1;
+      for (let c = 0; c < SIZE; c++) {
+        if (grid[r][c] === -1 && !_cellMark[r * SIZE + c]) { full = 0; break; }
+      }
+      _rowFill[r] = full;
+    }
+    for (let c = 0; c < SIZE; c++) {
+      let full = 1;
+      for (let r = 0; r < SIZE; r++) {
+        if (grid[r][c] === -1 && !_cellMark[r * SIZE + c]) { full = 0; break; }
+      }
+      _colFill[c] = full;
+    }
+    _bCol.setHex(0xffe97a);
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        if (!_rowFill[r] && !_colFill[c]) continue;
+        if (_cellMark[r * SIZE + c] || e >= 64) continue;
+        const wx = (c - (SIZE - 1) / 2) * CELL;
+        const wz = (r - (SIZE - 1) / 2) * CELL + BOARD_Z;
+        _bDummy.position.set(wx, BOARD_Y + (grid[r][c] !== -1 ? CELL * 0.84 : -0.010), wz);
+        _bDummy.rotation.set(0, 0, 0);
+        _bDummy.scale.setScalar(1.01);
+        _bDummy.updateMatrix();
+        ghostEdgeInst.setMatrixAt(e, _bDummy.matrix);
+        ghostEdgeInst.setColorAt(e, _bCol);
+        e++;
+      }
+    }
+  }
+  ghostEdgeInst.count = e;
+  if (e > 0) {
+    ghostEdgeInst.instanceMatrix.needsUpdate = true;
+    if (ghostEdgeInst.instanceColor) ghostEdgeInst.instanceColor.needsUpdate = true;
+  }
 }
-function hideGhost(){ for(const m of ghostGrp.children) m.visible = false; }
+function hideGhost(){
+  lastGhostKey = "";
+  ghostInst.count = 0;
+  ghostEdgeInst.count = 0;
+}
+
+// Magnetic snap search: checks exact rounded cell first, then nearest valid cell within forgiving radius
+function findMagneticSnap(piece, fx, fy){
+  const ctr = pieceCenter(piece);
+  const bx = fx - ctr.x, by = fy - ctr.y;
+  const rx = Math.round(bx), ry = Math.round(by);
+  if(canPlace(grid, piece.cells, rx, ry)) return { ox: rx, oy: ry, ok: true };
+  // Forgiving magnetic search around nearest grid seams
+  let best = null, bestD = 0.72;
+  for(let dy = -1; dy <= 1; dy++){
+    for(let dx = -1; dx <= 1; dx++){
+      if(dx === 0 && dy === 0) continue;
+      const ox = rx + dx, oy = ry + dy;
+      const d = Math.hypot(ox - bx, oy - by);
+      if(d < bestD && canPlace(grid, piece.cells, ox, oy)){
+        bestD = d;
+        best = { ox, oy, ok: true };
+      }
+    }
+  }
+  return best || { ox: rx, oy: ry, ok: false };
+}
 
 function pieceCenter(piece){
   const xs = piece.cells.map(c => c[0]), ys = piece.cells.map(c => c[1]);
   return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
 }
 
+let rotateTap = null;
+
 function onPointerDown(e){
-  if(state !== "playing" || paused) return;
+  if(state !== "playing" || paused || hammerBusy || trayBusy) {
+    if (rotateState) console.log(`[ROTATE] pointerdown blocked: state=${state} paused=${paused} hammerBusy=${hammerBusy} trayBusy=${trayBusy}`);
+    return;
+  }
   setPointer(e);
-  // hammer targeting mode
+  // hammer targeting mode: tap ANY filled cell on the 8x8 board to crush it with the LEGO hammer!
   if(hammerAim){
     const p = rayToBoard();
     if(p){
       const { x: fx, y: fy } = worldToCell(p.x, p.z);
-      const cx = Math.floor(fx), cy = Math.floor(fy);
-      if(cx >= 0 && cy >= 0 && cx < SIZE && cy < SIZE){
+      const cx = Math.round(fx), cy = Math.round(fy);
+      if(cx >= 0 && cy >= 0 && cx < SIZE && cy < SIZE && grid[cy][cx] !== -1){
         hammerAim = false;
-        const cells = crush3x3(grid, cx, cy);
-        if(cells.length){
-          useBooster("hammer");
-          hist.push(snapshot());
-          rocketCells(cells);
-          sfx.bomb(); cameraShake(1.2);
-          score += cells.length * 15; updateHUD();
-          if(!hasAnyMove(grid, tray)) gameOver();
-        } else { sfx.invalid(); hammerAim = false; }
+        hammerBusy = true;
+        useBooster("hammer");
+        refreshBoosterStates();
+        hist.push(snapshot());
+        const colIdx = grid[cy][cx];
+        const colorHex = BLOCK_COLORS[colIdx % BLOCK_COLORS.length];
+        const wp = cellWorld(cx, cy, BOARD_Y);
+        hammerSquash.r = cy; hammerSquash.c = cx; hammerSquash.sxz = 1; hammerSquash.sy = 1;
+        hammerSmash.trigger(
+          wp.x, wp.y, wp.z, colorHex,
+          () => {
+            sfx.bomb();
+            cameraShake(0.32);
+            try { if (navigator.vibrate) navigator.vibrate(30); } catch (_) {}
+          },
+          (sxz, sy) => {
+            hammerSquash.sxz = sxz;
+            hammerSquash.sy = sy;
+            syncBoardBridges();
+          },
+          () => {
+            grid[cy][cx] = -1;
+            hammerSquash.r = -1; hammerSquash.c = -1; hammerSquash.sxz = 1; hammerSquash.sy = 1;
+            syncBoardBridges();
+          },
+          () => {
+            hammerBusy = false;
+            score += 30; updateHUD();
+            if(!hasAnyMove(grid, tray)) gameOver();
+          }
+        );
+        return;
       }
     }
+    sfx.invalid();
+    toast(getLang() === "tr" ? "🎯 Dolu bir bloğa tıkla!" : "🎯 Tap a filled block!");
+    return;
+  }
+  // Rotate mode active: NEVER start drag! Record tap start & hit pad for pointerup (< 10px & < 300ms = TAP)!
+  if(rotateState){
+    const padIdx = pickPadIndex();
+    rotateTap = {
+      x: e.clientX, y: e.clientY, t: performance.now(),
+      pad: padIdx, pointerType: e.pointerType || "mouse"
+    };
+    console.log(`[ROTATE] down ptr=${rotateTap.pointerType} pad=${padIdx} hasPiece=${padIdx >= 0 ? !!tray[padIdx] : false}`);
     return;
   }
   // booster buttons
@@ -357,152 +843,335 @@ function onPointerDown(e){
     handleBooster(idx);
     return;
   }
-  // pads
-  for(let i = 0; i < 3; i++){
-    const pm = pickMeshes(padMeshes[i]);
-    if(pm && tray[i]){
-      startDrag(i, e);
-      return;
-    }
+  // Normal play: pick pad hit-box directly -> instant drag!
+  const padIdx = pickPadIndex();
+  if(padIdx >= 0 && tray[padIdx]){
+    startDrag(padIdx, e);
+    return;
   }
 }
+
+function onPointerUp(e){
+  if (rotateTap && rotateState) {
+    const rt = rotateTap;
+    rotateTap = null;
+    const dist = Math.hypot(e.clientX - rt.x, e.clientY - rt.y);
+    const dtMs = performance.now() - rt.t;
+    const isTap = dist < 10 && dtMs < 300;
+    if (isTap && rt.pad >= 0 && tray[rt.pad]) {
+      console.log(`[ROTATE] up ptr=${rt.pointerType} pad=${rt.pad} dist=${dist.toFixed(1)}px dt=${dtMs.toFixed(0)}ms -> TAP_ROTATE`);
+      rotatePadOnce(rt.pad);
+    } else {
+      console.log(`[ROTATE] up ptr=${rt.pointerType} pad=${rt.pad} dist=${dist.toFixed(1)}px dt=${dtMs.toFixed(0)}ms -> ${isTap ? "MISS_EMPTY" : "IGNORED_DRAG"}`);
+    }
+    return;
+  }
+  rotateTap = null;
+  if(drag) endDrag();
+}
+
+const DRAG_FINGER_LIFT_Z = -CELL * 2.75; // ~2.75 cells above thumb so finger NEVER obscures the dragged block!
+const _dragTarget = new THREE.Vector3();
+// Pre-allocated single reusable drag mesh + cheap fake contact shadow (ZERO mesh creation on drag!)
+const dragGroup = new THREE.Group();
+const dragMesh = new THREE.Mesh(BLOCK_GEO, blockMat("classic", 0));
+dragMesh.castShadow = dragMesh.receiveShadow = false;
+const dragShadow = new THREE.Mesh(CONTACT_SHADOW_GEO, CONTACT_SHADOW_MAT);
+dragShadow.position.y = -(1.05 - BOARD_Y + 0.02);
+dragShadow.scale.setScalar(1.6);
+dragGroup.add(dragMesh, dragShadow);
+dragGroup.visible = false;
+scene.add(dragGroup);
+
+let dragDirty = false;
+let dragClientX = 0, dragClientY = 0;
+let dragRect = null;
 
 function startDrag(i, e){
   const piece = tray[i];
-  drag = { i, piece, group: null, valid: false, ox: 0, oy: 0 };
+  gsap.killTweensOf(dragGroup.position);
+  gsap.killTweensOf(dragGroup.scale);
+  drag = { i, piece, group: dragGroup, valid: false, ox: 0, oy: 0, targetPos: _dragTarget };
   trayObjs[i].group.visible = false;
-  const g = new THREE.Group();
-  const inner = makePieceMesh(piece, skinId);
-  inner.scale.setScalar(0.72);
-  g.add(inner);
-  g.position.y = 1.1;
-  scene.add(g);
-  drag.group = g;
+  dragMesh.geometry = getMergedPieceGeo(piece.cells);
+  dragMesh.material = blockMat(skinId, piece.color);
+  const { w, h } = dims(piece.cells);
+  dragShadow.scale.set(Math.max(1.15, w * 0.96), 1, Math.max(1.15, h * 0.96));
+  const p = padWorld(i);
+  const startFit = trayObjs[i]?.fit || 0.42;
+  dragGroup.position.set(p.x, 1.05, p.z);
+  _dragTarget.set(p.x, 1.05, p.z);
+  dragGroup.scale.setScalar(startFit);
+  dragGroup.visible = true;
+  // Smoothly grow from tray scale to full board-cell size (1.0)!
+  gsap.to(dragGroup.scale, { x: 1.0, y: 1.0, z: 1.0, duration: 0.14, ease: "back.out(1.6)" });
+  boardAPI.setBoardHighlight(true);
+  dragRect = renderer.domElement.getBoundingClientRect();
+  dragClientX = e.clientX; dragClientY = e.clientY;
+  dragDirty = true;
   sfx.select();
-  updateDrag(e);
 }
 
-function updateDrag(e){
+// pointermove ONLY records coordinates — ZERO raycast, ZERO math, ZERO allocations!
+function onDragMove(e){
   if(!drag) return;
-  setPointer(e);
+  dragClientX = e.clientX;
+  dragClientY = e.clientY;
+  dragDirty = true;
+}
+
+// Executed inside requestAnimationFrame: pure mathematical ray-plane intersection (NO mesh raycast!)
+function processDragInFrame(){
+  if(!drag || !dragDirty || !dragRect) return;
+  dragDirty = false;
+  pointer.x = ((dragClientX - dragRect.left) / dragRect.width) * 2 - 1;
+  pointer.y = -((dragClientY - dragRect.top) / dragRect.height) * 2 + 1;
   const p = rayToBoard();
   if(!p){ hideGhost(); return; }
-  drag.group.position.set(p.x, 1.15, p.z);
-  const pc = worldToCell(p.x, p.z);
-  const ctr = pieceCenter(drag.piece);
-  const ox = Math.round(pc.x - ctr.x), oy = Math.round(pc.y - ctr.y);
-  const ok = canPlace(grid, drag.piece.cells, ox, oy);
-  drag.ox = ox; drag.oy = oy; drag.valid = ok;
-  showGhost(drag.piece.cells, ox, oy, ok);
-  boardAPI.setPadGlow(drag.i, ok);
+  const liftZ = p.z + DRAG_FINGER_LIFT_Z;
+  const pc = worldToCell(p.x, liftZ);
+  const snap = findMagneticSnap(drag.piece, pc.x, pc.y);
+  drag.ox = snap.ox; drag.oy = snap.oy; drag.valid = snap.ok;
+
+  if(snap.ok){
+    const ctr = pieceCenter(drag.piece);
+    const sx = (snap.ox + ctr.x - (SIZE - 1) / 2) * CELL;
+    const sz = (snap.oy + ctr.y - (SIZE - 1) / 2) * CELL + BOARD_Z;
+    _dragTarget.set(p.x + (sx - p.x) * 0.46, 0.98, liftZ + (sz - liftZ) * 0.46);
+  } else {
+    _dragTarget.set(p.x, 1.05, liftZ);
+  }
+  dragShadow.position.y = -(dragGroup.position.y - BOARD_Y + 0.02);
+  showGhost(drag.piece.cells, snap.ox, snap.oy, snap.ok);
 }
+
+let moveCount = 0, movePerfFrames = 0, movePerfAcc = 0, movePerfMax = 0, movePerfActive = false;
 
 function endDrag(){
   if(!drag) return;
+  if(dragDirty) processDragInFrame();
   const { i, piece, valid, ox, oy } = drag;
   hideGhost();
-  boardAPI.setPadGlow(i, false);
-  scene.remove(drag.group);
+  boardAPI.setBoardHighlight(false);
   drag = null;
+  dragDirty = false;
   if(valid && tryPlace(piece, ox, oy)){
+    dragGroup.visible = false;
     tray[i] = null;
     clearTrayObj(i);
+    // Track frame-time for the first 3 moves
+    if (moveCount < 3) {
+      moveCount++;
+      movePerfActive = true; movePerfFrames = 0; movePerfAcc = 0; movePerfMax = 0;
+    }
     afterPlacement(piece.cells.length);
-    if(tray.every(p => !p)) setTimeout(refillTray, 350);
+    if(tray.every(p => !p)) setTimeout(() => refillTray([0, 1, 2]), 260);
   } else {
-    trayObjs[i] && (trayObjs[i].group.visible = true);
     sfx.invalid();
+    const padP = padWorld(i);
+    const backFit = trayObjs[i]?.fit || 0.42;
+    gsap.to(dragGroup.position, {
+      x: padP.x, y: padP.y, z: padP.z, duration: 0.22, ease: "back.out(1.6)",
+      onComplete: () => {
+        dragGroup.visible = false;
+        if(trayObjs[i]) trayObjs[i].group.visible = true;
+      }
+    });
+    gsap.to(dragGroup.scale, { x: backFit, y: backFit, z: backFit, duration: 0.20, ease: "power2.in" });
   }
 }
 
-// ---------------- boosters ----------------
+// ---------------- boosters (Razor-sharp HTML/CSS buttons in #boosterDock) ----------------
 const BOOSTER_NAMES = ["hammer", "undo", "rotate", "refresh", "dragonFire"];
+document.querySelectorAll("#boosterDock [data-boost-idx]").forEach(btn => {
+  btn.addEventListener("click", () => handleBooster(Number(btn.dataset.boostIdx)));
+});
 function refreshBoosterStates(){
-  boardAPI.boosters.forEach((b, i) => {
-    const n = BOOSTER_NAMES[i];
+  BOOSTER_NAMES.forEach((n, i) => {
     const cnt = save.boosters[n] || 0;
-    boardAPI.setBoosterState(i, cnt > 0 ? "ok" : "locked");
+    const badge = $("bb_" + i);
+    if(badge){
+      const hasCharge = cnt > 0;
+      badge.textContent = hasCharge ? String(cnt) : "▶ AD";
+      badge.classList.toggle("ad", !hasCharge);
+    }
+    const btn = document.querySelector(`#boosterDock [data-boost-idx="${i}"]`);
+    if(btn){
+      btn.classList.toggle("active-mode", (i === 0 && hammerAim) || (i === 2 && !!rotateState));
+    }
   });
 }
 function boosterCount(i){ return save.boosters[BOOSTER_NAMES[i]] || 0; }
 
 async function handleBooster(i){
   const name = BOOSTER_NAMES[i];
-  if(state !== "playing" || paused) return;
+  if(state !== "playing" || paused || hammerBusy || trayBusy || rotateAnimating) return;
+  // Toggle OFF rotate / hammer mode by tapping the same button again (NEVER consumes a charge!)
+  if(name === "rotate" && rotateState){
+    cancelRotate(true);
+    refreshBoosterStates();
+    console.log("[ROTATE] toggled OFF by button");
+    return;
+  }
+  if(name === "hammer" && hammerAim){
+    hammerAim = false;
+    refreshBoosterStates();
+    return;
+  }
+  if(name === "rotate" && !tray.some(Boolean)){
+    sfx.invalid();
+    toast(getLang() === "tr" ? "🔄 Döndürülecek parça yok!" : "🔄 No piece to rotate!");
+    return;
+  }
   boardAPI.pressBooster(i);
   const cnt = boosterCount(i);
   if(cnt <= 0){
-    // Out of charges → rewarded ad refill (or gold via shop)
-    sfx.invalid();
-    const ok = await ads.showRewarded("booster_refill_" + name);
-    if(ok){
+    // Out of charges: non-fire boosters can use Gold if affordable OR Rewarded Ad; Dragon Fire is Rewarded Ad / IAP only!
+    const goldCost = BOOSTER_PRICES[name] || 0;
+    if(name !== "dragonFire" && goldCost > 0 && save.gold >= goldCost){
+      addGold(-goldCost);
+      addBooster(name);
+      updateHUD();
+      refreshBoosterStates();
+      toast(`-${goldCost}🪙`);
+      ev.boosterUsed(name, "gold");
+    } else {
+      const ok = await ads.showRewarded("booster_refill_" + name);
+      if(!ok){ sfx.invalid(); toast(t("cantAfford")); return; }
       addBooster(name);
       toast(t("adReward"));
       refreshBoosterStates();
       ev.boosterUsed(name, "ad_refill");
-      // auto-activate cheap instant boosters
-      if(name === "rotate") doRotate();
-      if(name === "refresh") doRefresh();
-      if(name === "undo") doUndo();
-      return;
     }
-    toast(t("cantAfford"));
-    return;
+  } else {
+    ev.boosterUsed(name, "inventory");
   }
-  ev.boosterUsed(name, "inventory");
   switch(name){
     case "hammer":
+      cancelRotate(true);
       hammerAim = true;
-      toast("🎯 Tap a 3×3 zone to crush!");
+      toast(getLang() === "tr" ? "🔨 Kırmak istediğin bloğa tıkla!" : "🔨 Tap any filled block to smash!");
       break;
-    case "undo": doUndo(); break;
-    case "rotate": doRotate(); break;
-    case "refresh": doRefresh(); break;
-    case "dragonFire": doFire(); break;
+    case "undo": cancelRotate(true); doUndo(); break;
+    case "rotate": hammerAim = false; enterRotateMode(); break;
+    case "refresh": cancelRotate(true); doRefresh(); break;
+    case "dragonFire": cancelRotate(true); doFire(); break;
   }
   refreshBoosterStates();
 }
 function doUndo(){
   const s = hist.pop();
-  if(!s){ sfx.invalid(); return; }
+  if(!s){ sfx.invalid(); toast(getLang() === "tr" ? "Geri alınacak hamle yok!" : "Nothing to undo!"); return; }
   useBooster("undo");
   restore(s);
   sfx.swap();
 }
-function doRotate(){
-  if(!useBooster("rotate")) return;
-  for(let i = 0; i < 3; i++){
-    if(tray[i]){
-      tray[i] = { cells: rotateCells(tray[i].cells), color: tray[i].color, rot: (tray[i].rot + 1) % 4 };
-      buildTrayPiece(tray[i], i);
-    }
-  }
-  sfx.swap();
+
+// ---- Clean 1-Tap Rotate Booster (Tap piece -> 180ms CW spin -> update logic -> consume 1 charge -> close mode!) ----
+function enterRotateMode(){
+  if(!tray.some(Boolean)){ sfx.invalid(); return; }
+  rotateState = { active: true };
+  rotateTap = null;
+  toast(getLang() === "tr" ? "🔄 Döndürmek istediğin parçaya dokun!" : "🔄 Tap a tray piece to rotate 90°!");
+  sfx.select();
+  console.log("[ROTATE] mode ON");
 }
+let rotateAnimating = false;
+
+function rotatePadOnce(i){
+  if(!rotateState || rotateAnimating || !tray[i] || !trayObjs[i]) return;
+  rotateAnimating = true;
+  const obj = trayObjs[i];
+  sfx.swap();
+  gsap.to(obj.inner.rotation, {
+    y: obj.inner.rotation.y - (Math.PI / 2),
+    duration: 0.18,
+    ease: "back.out(1.7)",
+    onComplete: () => {
+      try {
+        if (tray[i]) {
+          const cells = rotateCells(tray[i].cells);
+          tray[i] = { cells, color: tray[i].color, rot: (tray[i].rot + 1) % 4 };
+          const { w, h } = dims(cells);
+          const fit = Math.min(0.74, 1.44 / Math.max(w, h, 1.6));
+          obj.inner.rotation.y = 0;
+          obj.inner.scale.setScalar(fit);
+          obj.group.scale.setScalar(1);
+          obj.fit = fit;
+          obj.piece = tray[i];
+          const mesh = obj.inner.isMesh ? obj.inner : obj.inner.children[0];
+          if (mesh && mesh.isMesh) mesh.geometry = getMergedPieceGeo(cells);
+          useBooster("rotate");
+          sfx.snap();
+          markDirty();
+          console.log(`[ROTATE] done pad=${i} newRot=${tray[i].rot} remaining=${save.boosters.rotate}`);
+        }
+      } finally {
+        rotateAnimating = false;
+        trayBusy = false;
+        rotateState = null;
+        rotateTap = null;
+        for (let k = 0; k < 3; k++) {
+          if (trayObjs[k]) trayObjs[k].group.scale.setScalar(1);
+        }
+        refreshBoosterStates();
+      }
+    }
+  });
+}
+function cancelRotate(silent = false){
+  if(!rotateState) return;
+  rotateAnimating = false;
+  rotateState = null;
+  rotateTap = null;
+  for (let k = 0; k < 3; k++) {
+    if (trayObjs[k]) trayObjs[k].group.scale.setScalar(1);
+  }
+  $("rotateBar").classList.remove("show", "picked");
+  if(!silent) sfx.invalid();
+}
+
 function doRefresh(){
   if(!useBooster("refresh")) return;
   hist.push(snapshot());
   for(let i = 0; i < 3; i++){ tray[i] = null; clearTrayObj(i); }
   refillTray();
 }
-function doFire(){
-  if(!useBooster("dragonFire")) return;
-  const cells = clearRandom(grid, 12);
-  if(cells.length){
-    hist.push(snapshot());
-    rocketCells(cells);
-    sfx.fire(); cameraShake(1.4);
-    score += cells.length * 20; updateHUD();
-    if(dragonExcite) dragonExcite();
-    if(!hasAnyMove(grid, tray)) gameOver();
-  } else sfx.invalid();
+// Dragon Fire: finds the densest 3x3 area on the board, swoops down & breathes 3D fire to clear it!
+function findDensest3x3(){
+  let bestCells = [];
+  for(let cy = 1; cy <= SIZE - 2; cy++){
+    for(let cx = 1; cx <= SIZE - 2; cx++){
+      const c = crush3x3(grid, cx, cy);
+      if(c.length > bestCells.length) bestCells = c;
+    }
+  }
+  return bestCells.length ? bestCells : clearRandom(grid, 9);
 }
-
-// dragon excitement hook — pop scale on clear combos
-let dragonExcite = () => {
-  const d = village.dragon();
-  if(d) gsap.fromTo(d.scale, { x: 1, y: 1, z: 1 }, { x: 1.18, y: 1.18, z: 1.18, duration: 0.16, yoyo: true, repeat: 1 });
-};
+function doFire(){
+  const cells = findDensest3x3();
+  if(!cells.length){ sfx.invalid(); return; }
+  if(!useBooster("dragonFire")) return;
+  hist.push(snapshot());
+  sfx.fire();
+  cameraShake(1.35);
+  // Collect melting block positions & colors, remove from grid immediately, and run 0.92s pooled molten melt!
+  const meltItems = [];
+  for(const { x, y } of cells){
+    const col = grid[y][x];
+    if(col < 0) continue;
+    grid[y][x] = -1;
+    removeCellMesh(x, y);
+    const p = cellWorld(x, y, BOARD_Y - 0.04);
+    meltItems.push({ x: p.x, y: p.y, z: p.z, colorHex: BLOCK_COLORS[col % BLOCK_COLORS.length] });
+  }
+  syncBoardBridges();
+  dragonMelt.triggerMelt(meltItems, () => {
+    score += meltItems.length * 25;
+    updateHUD();
+    if(!hasAnyMove(grid, tray)) gameOver();
+  });
+}
 
 // ---------------- HUD / toast ----------------
 let toastTimer = null;
@@ -529,18 +1198,20 @@ function hideAllOverlays(){
 }
 
 function showMenu(){
+  cancelRotate(true); hammerAim = false;
   state = "menu"; paused = false;
   hideAllOverlays();
   $("menuOverlay").classList.add("show");
   $("hud").style.display = "none";
   camMode = "menu";
-  frameCam(MENU_TGT_V, 7.2, 5.6, 1.0);
+  fitToScreen(0.5);
   applyDragonColor();
   updateHUD();
   refreshBoosterStates();
 }
 
 function startGame(){
+  cancelRotate(true); hammerAim = false;
   // rental skin applies for this run only
   const skin = getActiveSkin();
   const hex = parseInt((DRAGON_SKINS.find(s => s.id === skin) || DRAGON_SKINS[0]).swatch.slice(1), 16);
@@ -558,9 +1229,8 @@ function startGame(){
   updateHUD();
   refreshBoosterStates();
   camMode = "game";
-  frameCam(GAME_TGT_V, 4.0, 5.2, 0.8);
+  fitToScreen(0.45);
   ev.gameStart();
-  analytics.log("game_start", { mode: "endless" });
 }
 
 function gameOver(){
@@ -628,8 +1298,11 @@ function openPreview(kind, id){
   previewKind = kind; previewId = id;
   hideOverlay("#shopOverlay");
   $("skinPreviewOverlay").classList.add("show");
+  if(!preview){
+    preview = createShopPreview($("skinPreviewCanvas"));
+  }
   if(kind === "dragon"){
-    const s = DRAGON_SKINS.find(x => x.id === id);
+    const s = DRAGON_SKINS.find(x => x.id === id) || DRAGON_SKINS[0];
     $("sp_title").textContent = `🐉 ${getLang() === "tr" ? s.nameTr : s.nameEn}`;
     $("sp_desc").textContent = getLang() === "tr" ? s.descTr : s.descEn;
     $("bsRow").style.display = "none";
@@ -637,21 +1310,21 @@ function openPreview(kind, id){
     const owned = isSkinOwned(id);
     const sel = getActiveSkin() === id;
     btnRent.style.display = owned ? "none" : "";
-    btnGold.style.display = owned ? "none" : "";
+    btnGold.style.display = sel ? "none" : "";
     btnBuy.style.display = owned ? "none" : "";
-    if(!owned){
+    if(owned && !sel){
+      btnGold.textContent = t("select");
+      btnGold.disabled = false;
+    } else if(!owned){
       const cost = (save.vip || s.goldCost === 0) ? 0 : s.goldCost;
       btnGold.textContent = cost === 0 ? t("select") : t("buyGold").replace("{n}", cost);
       btnGold.disabled = save.gold < cost && cost > 0;
-      btnBuy.textContent = s.id === "crystal" ? "💎 $4.99" : "💎 $1.99";
-    }
-    if(!preview){
-      preview = createDragonPreview($("skinPreviewCanvas"));
+      btnBuy.textContent = "💎 $1.99";
     }
     const hex = parseInt(s.swatch.slice(1), 16);
-    preview.start(hex);
+    preview.showDragon(hex);
   } else {
-    const s = SKIN_LIST.find(x => x.id === id);
+    const s = SKIN_LIST.find(x => x.id === id) || SKIN_LIST[0];
     $("sp_title").textContent = `🧱 ${t("bs_" + s.id)}`;
     $("sp_desc").textContent = s.desc;
     $("bsRow").style.display = "flex";
@@ -660,35 +1333,10 @@ function openPreview(kind, id){
     $("btnBsGold").textContent = sel ? "✔ " + t("select") : owned ? t("select") : t("buyGold").replace("{n}", s.price);
     $("btnBsGold").disabled = !owned && !sel && save.gold < s.price;
     $("btnBsAd").style.display = owned || sel ? "none" : "";
-    drawBlockPreview(id);
+    preview.showBlockSkin(id);
     $("btnSkinRent").style.display = "none";
     $("btnSkinGold").style.display = "none";
     $("btnSkinBuy").style.display = "none";
-  }
-}
-function drawBlockPreview(id){
-  const cv = $("skinPreviewCanvas"), ctx = cv.getContext("2d");
-  ctx.clearRect(0, 0, cv.width, cv.height);
-  const VB = BLOCK_COLORS;
-  const cell = 44, ox = (cv.width - cell * 3) / 2, oy = (cv.height - cell * 3) / 2 - 8;
-  const shapes = [[0,0],[1,0],[2,0],[0,1],[1,1],[2,1],[0,2],[1,2],[2,2]];
-  for(let i = 0; i < 9; i++){
-    const [gx, gy] = shapes[i];
-    const hex = "#" + VB[i % VB.length].toString(16).padStart(6, "0");
-    let fill = hex;
-    if(id === "neon") fill = `rgba(255,255,255,.25)`;
-    if(id === "gold") fill = "#d4af37";
-    if(id === "lava") fill = i % 2 ? "#ff3300" : "#ff8800";
-    if(id === "sugar") fill = "#" + VB[i % VB.length].toString(16).padStart(6, "0");
-    if(id === "diamond") fill = "#bfe8ff";
-    ctx.fillStyle = fill;
-    const px = ox + gx * (cell + 6), py = oy + gy * (cell + 6);
-    ctx.beginPath();
-    if(ctx.roundRect) ctx.roundRect(px, py, cell, cell, 10); else ctx.rect(px, py, cell, cell);
-    ctx.fill();
-    ctx.strokeStyle = "rgba(255,255,255,.7)"; ctx.lineWidth = 3; ctx.stroke();
-    if(id === "neon"){ ctx.shadowColor = hex; ctx.shadowBlur = 18; ctx.fill(); ctx.shadowBlur = 0; }
-    if(id === "gold"){ ctx.fillStyle = "rgba(255,255,255,.5)"; ctx.fillRect(px + 8, py + 6, cell - 16, 8); }
   }
 }
 
@@ -701,9 +1349,9 @@ $("btnSkinRent").onclick = async () => {
 };
 $("btnSkinGold").onclick = () => {
   if(previewKind !== "dragon" || !previewId) return;
+  if(isSkinOwned(previewId)){ selectSkin(previewId); afterSkinChange(); return; }
   const s = DRAGON_SKINS.find(x => x.id === previewId);
   const cost = (save.vip || s.goldCost === 0) ? 0 : s.goldCost;
-  if(s.id === "crystal" && !save.dragonPass){ iap.buy("dragon_pass").then(ok => { if(ok){ save.dragonPass = true; persist(); unlockSkin("crystal"); afterSkinChange(); }}); return; }
   if(save.gold < cost){ toast(t("cantAfford")); return; }
   if(cost) addGold(-cost);
   unlockSkin(previewId); selectSkin(previewId);
@@ -711,11 +1359,8 @@ $("btnSkinGold").onclick = () => {
 };
 $("btnSkinBuy").onclick = async () => {
   if(previewKind !== "dragon" || !previewId) return;
-  const s = DRAGON_SKINS.find(x => x.id === previewId);
-  const key = s.id === "crystal" ? "dragon_pass" : "skin_unlock";
-  const ok = await iap.buy(key);
+  const ok = await iap.buy("skin_unlock");
   if(ok){
-    if(s.id === "crystal"){ save.dragonPass = true; persist(); }
     unlockSkin(previewId); selectSkin(previewId);
     afterSkinChange();
   }
@@ -742,9 +1387,8 @@ function afterSkinChange(){
   applyDragonColor();
   rebuildTray();
   // rebuild placed cells with new skin
-  clearBoardMeshes();
-  for(let r = 0; r < SIZE; r++) for(let c = 0; c < SIZE; c++)
-    if(grid[r][c] >= 0) addCellMesh(c, r, grid[r][c]);
+  applyBoardSkinMaterials();
+  syncBoardBridges();
 }
 function applyDragonColor(){
   const skin = getActiveSkin();
@@ -848,7 +1492,7 @@ function applyLang(){
     btnPlay: null, btnShop: null,
     go_title: "go_title", go_best: "go_best", go_new: "go_new",
     btnRetry: null, btnGoMenu: null, btnGoShop: null,
-    s_title: "s_title", s_dragonsTitle: "s_dragonsTitle", s_skinsTitle: "s_skinsTitle",
+    s_title: "shopTitle", s_dragonsTitle: "s_dragonsTitle", s_skinsTitle: "s_skinsTitle",
     s_packsTitle: "packsTitle", s_boostTitle: "s_boostTitle",
     sp_title: "sp_title",
     set_title: "settings", set_langLbl: "langName", btnSettingsBack: "back",
@@ -887,7 +1531,7 @@ function applyLang(){
   $("btnRetry").textContent = "↻ " + t("tryAgain");
   $("btnGoMenu").textContent = "🏠 " + t("back");
   $("btnGoShop").textContent = "🛒 " + t("shop");
-  $("btnShopBack").textContent = "← " + t("back");
+  $("btnShopBack").textContent = t("back");
   $("btnSettings").textContent = "⚙️ " + t("settings");
   $("quitWarnTxt").textContent = t("quitWarnTxt");
   const bl = document.querySelector(".boot-label");
@@ -902,48 +1546,236 @@ function applyLang(){
 // ---------------- pointer events ----------------
 const cv = renderer.domElement;
 cv.addEventListener("pointerdown", onPointerDown);
-cv.addEventListener("pointermove", e => { if(drag) updateDrag(e); });
-window.addEventListener("pointerup", () => { if(drag) endDrag(); });
-cv.addEventListener("pointercancel", () => { if(drag) endDrag(); });
+cv.addEventListener("pointermove", onDragMove);
+window.addEventListener("pointerup", onPointerUp);
+cv.addEventListener("pointercancel", () => { rotateTap = null; if(drag) endDrag(); });
 
-// ---------------- resize / loop ----------------
+// Debug FPS overlay toggle (?debug OR triple-tap Score pill on phone!)
+let perfHudOn = typeof location !== "undefined" && location.search.includes("debug");
+const perfHudEl = $("perfHud");
+if(perfHudOn && perfHudEl) perfHudEl.classList.add("show");
+let _tapCnt = 0, _tapT = 0;
+const scoreTap = $("scorePillTap");
+if(scoreTap){
+  scoreTap.addEventListener("click", () => {
+    const now = performance.now();
+    if(now - _tapT < 550) _tapCnt++; else _tapCnt = 1;
+    _tapT = now;
+    if(_tapCnt >= 3){
+      _tapCnt = 0;
+      perfHudOn = !perfHudOn;
+      if(perfHudEl) perfHudEl.classList.toggle("show", perfHudOn);
+    }
+  });
+}
+
+// ---------------- resize / orientationchange / loop ----------------
 function resize(){
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  camera.aspect = window.innerWidth / window.innerHeight;
+  const { w, h } = getViewportSize();
+  renderer.setSize(w, h);
+  camera.aspect = w / Math.max(1, h);
   camera.updateProjectionMatrix();
-  applyCamMode();
+  if (composer) composer.setSize(w, h);
+  fitToScreen(0.01);
 }
 window.addEventListener("resize", resize);
+window.addEventListener("orientationchange", () => setTimeout(resize, 120));
 resize();
 
 const clock = new THREE.Clock();
 let menuT = 0;
+// Device quality profile + strictly consistent dynamic resolution (profile & DPR cap ALWAYS stay in sync!)
+let qualityProfile = INITIAL_PROFILE;
+let dynDpr = profileMaxDpr(qualityProfile);
+let benchDone = !!getSavedQualityProfile();
+let benchFrames = 0, benchTime = 0;
+let fpsFrames = 0, fpsAcc = 0, worstDt = 0, perfHudAcc = 0, perfLogged = false;
+let lowFpsStreak = 0, highFpsStreak = 0;
+let idleSkipDone = false;
+
+function applyQualityProfile(p, persistProfile = true){
+  qualityProfile = p;
+  document.body.classList.toggle("low-profile", p === "low");
+  const maxD = profileMaxDpr(p);
+  const minD = Math.min(window.devicePixelRatio || 1, 1.75);
+  dynDpr = Math.max(minD, Math.min(dynDpr, maxD));
+  renderer.setPixelRatio(dynDpr);
+  const wantShadow = p !== "low";
+  if (renderer.shadowMap.enabled !== wantShadow) {
+    renderer.shadowMap.enabled = wantShadow;
+    if (lights && lights.key) lights.key.castShadow = wantShadow;
+    if (wantShadow) renderer.shadowMap.needsUpdate = true;
+  }
+  markDirty();
+  if (persistProfile) saveQualityProfile(p);
+}
+document.body.classList.toggle("low-profile", qualityProfile === "low");
+
+function isSceneOccluded(){
+  return document.hidden || paused ||
+    $("shopOverlay").classList.contains("show") ||
+    $("skinPreviewOverlay").classList.contains("show") ||
+    $("settingsOverlay").classList.contains("show");
+}
+
 function loop(){
   requestAnimationFrame(loop);
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const rawDt = clock.getDelta();
+  const dt = Math.min(rawDt, 0.05);
   const t = clock.elapsedTime;
+
+  if (isSceneOccluded()) {
+    if (!idleSkipDone) {
+      idleSkipDone = true;
+      if (composer) composer.render(dt);
+      else renderer.render(scene, camera);
+    }
+    return;
+  }
+  idleSkipDone = false;
   menuT += dt;
-  if(!paused){
-    village.update(dt, t);
-    // tray idle bob
-    for(let i = 0; i < 3; i++){
-      const o = trayObjs[i];
-      if(o && o.group.visible){
-        o.group.position.y = 0.29 + Math.sin(t * 2.4 + i * 1.7) * 0.04;
-        o.group.rotation.y = Math.sin(t * 1.3 + i) * 0.14;
+
+  // One-time ~1s post-warmup device benchmark (relaxed threshold so P30 Lite stays "mid" at 55+ FPS!)
+  if (!benchDone && t >= 0.6 && rawDt < 0.12) {
+    benchFrames++; benchTime += rawDt;
+    if (benchTime >= 1.0) {
+      benchDone = true;
+      const bFps = benchFrames / benchTime;
+      const cores = navigator.hardwareConcurrency || 4;
+      const mem = navigator.deviceMemory || 4;
+      const picked = (bFps < 28 || (cores <= 4 && mem <= 2)) ? "low" : (bFps < 50 || IS_MOBILE_GPU ? "mid" : "high");
+      applyQualityProfile(picked, true);
+    }
+  }
+
+  // Log frame-time spikes (> 32ms) with exact cause tag when ?debug is active
+  if (perfHudOn && rawDt > 0.032 && rawDt < 0.5) {
+    const tag = activeRockets.length || lineBurst.isActive() ? "clear_burst"
+      : (trayBusy ? "tray_refill" : (drag ? "drag" : (movePerfActive ? `move#${moveCount}` : "idle")));
+    console.log(`[SPIKE] ${(rawDt * 1000).toFixed(1)}ms phase=${tag}`);
+  }
+
+  // Track frame-time for first 3 moves (0.6s window per move)
+  if (movePerfActive) {
+    movePerfFrames++; movePerfAcc += rawDt;
+    if (rawDt > movePerfMax) movePerfMax = rawDt;
+    if (movePerfAcc >= 0.6) {
+      movePerfActive = false;
+      const avgMs = (movePerfAcc / Math.max(1, movePerfFrames)) * 1000;
+      console.log(`[PERF] move#${moveCount} avg=${avgMs.toFixed(1)}ms max=${(movePerfMax * 1000).toFixed(1)}ms fps=${(movePerfFrames / movePerfAcc).toFixed(0)}`);
+    }
+  }
+
+  // Frame-time tracking & on-screen ?debug overlay (updated 2x/sec)
+  fpsFrames++; fpsAcc += rawDt; perfHudAcc += rawDt;
+  if (rawDt > worstDt) worstDt = rawDt;
+  if (perfHudOn && perfHudEl && perfHudAcc >= 0.5) {
+    const fpsNow = fpsFrames / Math.max(0.001, fpsAcc);
+    const avgMs = (fpsAcc / Math.max(1, fpsFrames)) * 1000;
+    perfHudEl.textContent = `FPS:${fpsNow.toFixed(0)} avg:${avgMs.toFixed(1)}ms max:${(worstDt * 1000).toFixed(1)}ms\ncalls:${renderer.info.render.calls} tris:${renderer.info.render.triangles}\ndpr:${dynDpr.toFixed(2)} msaa:${renderer.userData?.msaaSamples ?? 0} [${qualityProfile}]`;
+    perfHudAcc = 0;
+  }
+
+  // Sustained 2s Dynamic Resolution: 1) Composer off, 2) Shadows off, 3) DPR 2.0 -> 1.75 (NEVER < 1.75 on phones!)
+  if (fpsAcc >= 1.0) {
+    const fps = fpsFrames / fpsAcc;
+    fpsFrames = 0; fpsAcc = 0; worstDt = 0;
+    if (!perfLogged && state === "playing") {
+      perfLogged = true;
+      renderer.info.reset();
+      renderer.render(scene, camera);
+      const rinfo = renderer.info.render;
+      const { w, h } = getViewportSize();
+      const line = `[PERF] ${w}x${h} drawCalls=${rinfo.calls} triangles=${rinfo.triangles} dpr=${dynDpr.toFixed(2)} msaa=${renderer.userData?.msaaSamples ?? 0} profile=${qualityProfile} fps=${fps.toFixed(0)}`;
+      console.log(line);
+      if (typeof location !== "undefined" && (location.search.includes("demo=") || location.search.includes("debug") || SIM_W)) {
+        document.title = line;
       }
     }
-    // camera goal lerp (pos gsap-tweened; tgt glides each frame)
-    camera.position.copy(camRig.pos);
-    camRig.tgt.lerp(camGoal.tgt, Math.min(1, dt * 3.2));
-    if(shakeT > 0){
-      shakeT -= dt;
-      camera.position.x += (Math.random() - 0.5) * 0.14 * shakeT * 3;
-      camera.position.y += (Math.random() - 0.5) * 0.1 * shakeT * 3;
+    const minPhoneDpr = Math.min(window.devicePixelRatio || 1, 1.75);
+    if (fps < 40) {
+      lowFpsStreak++;
+      highFpsStreak = 0;
+      if (lowFpsStreak >= 2) {
+        lowFpsStreak = 0;
+        if (composer) {
+          composer = null;
+          renderer.toneMapping = THREE.ACESFilmicToneMapping;
+          markDirty();
+        } else if (renderer.shadowMap.enabled) {
+          renderer.shadowMap.enabled = false;
+          if (lights && lights.key) lights.key.castShadow = false;
+          markDirty();
+        } else if (dynDpr > minPhoneDpr) {
+          dynDpr = minPhoneDpr;
+          renderer.setPixelRatio(dynDpr);
+          applyQualityProfile("low", true);
+        }
+      }
+    } else if (fps >= 55) {
+      highFpsStreak++;
+      lowFpsStreak = 0;
+      const devCeil = Math.min(window.devicePixelRatio || 1, 2.0);
+      if (highFpsStreak >= 3 && dynDpr < devCeil) {
+        highFpsStreak = 0;
+        dynDpr = Math.min(devCeil, Math.round((dynDpr + 0.25) * 100) / 100);
+        renderer.setPixelRatio(dynDpr);
+        if (dynDpr > 1.75 && qualityProfile === "low") applyQualityProfile("mid", true);
+        markDirty();
+      }
+    } else {
+      lowFpsStreak = 0;
+      highFpsStreak = 0;
     }
-    camera.lookAt(camRig.tgt);
   }
-  renderer.render(scene, camera);
+
+  // Update ONLY active pools (zero wasted CPU/GPU cycles when idle!)
+  updateActiveRockets(dt);
+  updateScorePops(dt);
+  if (rocketParticles.isActive()) rocketParticles.update(dt);
+  if (dragonMelt.isActive()) dragonMelt.update(dt);
+  if (hammerSmash.isActive()) hammerSmash.update(dt);
+  if (lineBurst.isActive()) lineBurst.update(dt);
+  // Process pointermove math inside rAF + silky lerp (ZERO mesh raycast, ZERO allocations!)
+  processDragInFrame();
+  if (drag && dragGroup.visible) {
+    dragGroup.position.lerp(drag.targetPos, Math.min(1, dt * 26));
+    markDirty();
+  }
+  // Rotate mode pulse on tray pieces (skip idle wobble when static so idle render skip works!)
+  if (rotateState && !rotateAnimating) {
+    for(let i = 0; i < 3; i++){
+      const o = trayObjs[i];
+      if(o && o.group.visible && !o.rising){
+        const pulse = Math.abs(Math.sin(t * 6.5 + i * 0.9));
+        o.group.position.y = o.baseY + 0.03 + pulse * 0.07;
+        o.group.scale.setScalar(1.0 + pulse * 0.09);
+        o.group.rotation.y = Math.sin(t * 2.4 + i) * 0.12;
+      }
+    }
+    markDirty();
+  }
+
+  const camMoving = camRig.pos.distanceToSquared(camGoal.pos) > 1e-4 || camRig.tgt.distanceToSquared(camGoal.tgt) > 1e-4;
+  const hasActivity = renderDirty || !!drag || dragGroup.visible ||
+    activeRockets.length > 0 || lineBurst.isActive() || hammerSmash.isActive() ||
+    dragonMelt.isActive() || rocketParticles.isActive() ||
+    !!rotateState || rotateAnimating || trayBusy || shakeT > 0 || animCellCount > 0 || camMoving;
+
+  if (!hasActivity) return; // True Idle Render Skip -> zero GPU/battery heat on static board!
+  renderDirty = false;
+
+  boardAPI.update(t);
+  camera.position.copy(camRig.pos);
+  camRig.tgt.lerp(camGoal.tgt, Math.min(1, dt * 3.2));
+  if(shakeT > 0){
+    shakeT = Math.max(0, shakeT - dt);
+    camera.position.x += (Math.random() - 0.5) * 0.14 * shakeT * 3;
+    camera.position.y += (Math.random() - 0.5) * 0.1 * shakeT * 3;
+  }
+  camera.lookAt(camRig.tgt);
+  if (composer) composer.render(dt);
+  else renderer.render(scene, camera);
 }
 
 // debug / test handle
@@ -980,7 +1812,12 @@ window.__rb = {
   cam: () => ({ mode: camMode, pos: camRig.pos.toArray(), goal: camGoal.pos.toArray(), tgt: camRig.tgt.toArray() }),
   dragInfo: () => drag ? { i: drag.i, valid: drag.valid, ox: drag.ox, oy: drag.oy, piece: drag.piece.cells.length } : null,
   save: () => save, histLen: () => hist.length,
-  debugFillRow: (r = 7, color = 0) => { for(let c = 0; c < SIZE; c++){ grid[r][c] = color; addCellMesh(c, r, color); } updateHUD(); },
+  debugFillRow: (r = 7, color = 0) => { for(let c = 0; c < SIZE; c++){ grid[r][c] = (color + c) % 8; addCellMesh(c, r, (color + c) % 8); } updateHUD(); },
+  debugLaunchRow: (r = 4) => {
+    for(let c = 0; c < SIZE; c++){ grid[r][c] = c % 8; addCellMesh(c, r, c % 8); }
+    afterPlacement(8);
+  },
+  debugRefill: () => refillTray(),
   debugPick: (cx, cy) => {
     const r = renderer.domElement.getBoundingClientRect();
     pointer.x = ((cx - r.left) / r.width) * 2 - 1;
@@ -1003,23 +1840,90 @@ window.__rb = {
   applyDragonColor();
   refreshBoosterStates();
   updateHUD();
-  // shader warmup: pre-compile every block-skin program so first placement never hitches
-  try{
+  // 1) Pre-generate & cache ALL 12 shapes x 4 rotations merged geometries during loading screen (ZERO runtime hitch!)
+  const bootStart = performance.now();
+  try {
+    for (const k of Object.keys(SHAPES)) {
+      let c = SHAPES[k];
+      for (let r = 0; r < 4; r++) {
+        getMergedPieceGeo(c);
+        c = rotateCells(c);
+      }
+    }
+    bootP = 55; bootFill.style.transform = "scaleX(0.55)";
+
+    // 2) Pre-upload textures to GPU via renderer.initTexture
+    if (renderer.initTexture) {
+      if (boardAPI.gridTex) renderer.initTexture(boardAPI.gridTex);
+      if (CONTACT_SHADOW_MAT.map) renderer.initTexture(CONTACT_SHADOW_MAT.map);
+      if (ghostEdgeTex) renderer.initTexture(ghostEdgeTex);
+      if (scene.environment) renderer.initTexture(scene.environment);
+    }
+
+    // 3) Pre-compile all block skin materials + full main scene (board, studs, hammer, crumbs, ghost, dragonMelt, rockets)
     const warm = new THREE.Scene();
-    for(const sk of ["classic","neon","diamond","gold","lava","sugar"]){
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), blockMat(sk, 0));
-      m.position.x = Math.random();
+    for (const sk of ["classic","neon","diamond","gold","lava","sugar"]) {
+      const m = new THREE.Mesh(BLOCK_GEO, blockMat(sk, 0));
       warm.add(m);
     }
     renderer.compile(warm, camera);
-    warm.traverse(o => { if(o.isMesh) o.geometry.dispose(); }); // materials stay cached in SKIN_MATS
-  }catch(_){}
-  loop();
-  // signal boot can finish once first frame painted
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    if(bootP < 100){
-      bootP = Math.min(100, bootP + 30);
-      bootFill.style.transform = `scaleX(${bootP / 100})`;
+    renderer.compile(scene, camera);
+    bootP = 78; bootFill.style.transform = "scaleX(0.78)";
+
+    // 4) Warm-up render 3 invisible frames + run quick loading-screen benchmark (so gameplay never stutters!)
+    const t0 = performance.now();
+    for (let f = 0; f < 3; f++) {
+      if (composer) composer.render(0.016);
+      else renderer.render(scene, camera);
     }
-  }));
+    const warmMs = performance.now() - t0;
+    if (!benchDone) {
+      benchDone = true;
+      const cores = navigator.hardwareConcurrency || 4;
+      const mem = navigator.deviceMemory || 4;
+      const avgWarm = warmMs / 3;
+      const picked = (avgWarm > 48 || (cores <= 4 && mem <= 2)) ? "low" : (IS_MOBILE_GPU || mem <= 4 ? "mid" : "high");
+      applyQualityProfile(picked, true);
+    }
+    console.log(`[PERF] boot=${(performance.now() - bootStart).toFixed(0)}ms warmup3=${warmMs.toFixed(1)}ms profile=${qualityProfile} dpr=${dynDpr.toFixed(2)}`);
+  } catch (_) {}
+  loop();
+  requestAnimationFrame(() => requestAnimationFrame(bootDone));
+  // Optional visual QA query (?demo=rocket / ?demo=blocks)
+  if (typeof location !== "undefined" && location.search.includes("demo=blocks")) {
+    setTimeout(() => {
+      bootDone();
+      setTimeout(() => {
+        startGame();
+        const showcase = [
+          { color: 0, cells: [[0,0],[1,0],[0,1],[1,1]] },       // Red 2x2
+          { color: 1, cells: [[3,0],[4,0],[5,0],[4,1]] },       // Blue T
+          { color: 2, cells: [[6,0],[7,0],[7,1],[7,2]] },       // Green L
+          { color: 3, cells: [[0,3],[1,3],[2,3],[3,3]] },       // Yellow I4
+          { color: 4, cells: [[5,3],[6,3],[6,4],[7,4]] },       // Orange Z
+          { color: 5, cells: [[0,5],[0,6],[1,6],[2,6]] },       // Purple L
+          { color: 6, cells: [[4,6],[5,6],[4,7],[5,7]] }        // Cyan 2x2
+        ];
+        for (const s of showcase) {
+          for (const [c, r] of s.cells) { grid[r][c] = s.color; addCellMesh(c, r, s.color); }
+        }
+        syncBoardBridges();
+        updateHUD();
+      }, 360);
+    }, 300);
+  }
+  if (typeof location !== "undefined" && location.search.includes("demo=rocket")) {
+    setTimeout(() => {
+      bootDone();
+      startGame();
+      const fireDemo = () => {
+        if (state !== "playing") return;
+        for (let c = 0; c < SIZE; c++) { grid[4][c] = c % 8; addCellMesh(c, 4, c % 8); }
+        for (let c = 0; c < SIZE; c++) { grid[5][c] = (c + 3) % 8; addCellMesh(c, 5, (c + 3) % 8); }
+        afterPlacement(16);
+      };
+      setTimeout(fireDemo, 900);
+      setInterval(fireDemo, 2200);
+    }, 500);
+  }
 })();

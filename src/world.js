@@ -3,6 +3,12 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import {
+  EffectComposer, RenderPass, EffectPass, BloomEffect,
+  SMAAEffect, SMAAPreset,
+  ToneMappingEffect, ToneMappingMode
+} from "postprocessing";
 import { gsap } from "gsap";
 import { sfx } from "./audio.js";
 import { t as tr, getLang, getChatPairs } from "./i18n.js";
@@ -70,56 +76,112 @@ export const STUDIO_MATCAP = (() => {
   return tex;
 })();
 
+// ---------- Device Quality Profile (persisted in localStorage, never re-benchmarked unnecessarily) ----------
+const PROFILE_KEY = "rb3d_quality_profile_v3";
+export function getSavedQualityProfile(){
+  try {
+    const v = localStorage.getItem(PROFILE_KEY);
+    if (v === "low" || v === "mid" || v === "high") return v;
+  } catch (_) {}
+  return null;
+}
+export function saveQualityProfile(p){
+  try { localStorage.setItem(PROFILE_KEY, p); } catch (_) {}
+}
+export function profileMaxDpr(profile){
+  const devDpr = (typeof window !== "undefined" && window.devicePixelRatio) || 1;
+  // Never drop mobile DPR below 1.75 (even on "low"!) so blocks & studs stay razor-sharp on 1080p phones
+  return Math.min(devDpr, profile === "low" ? 1.75 : 2.0);
+}
+export function guessInitialProfile(){
+  const saved = getSavedQualityProfile();
+  if (saved) return saved;
+  const cores = (typeof navigator !== "undefined" && navigator.hardwareConcurrency) || 4;
+  const mem = (typeof navigator !== "undefined" && navigator.deviceMemory) || 4;
+  if (cores <= 4 && mem <= 2) return "low";
+  if (IS_MOBILE_GPU || mem <= 4) return "mid";
+  return "high";
+}
+export const INITIAL_PROFILE = guessInitialProfile();
+
 export function makeRenderer(container){
-  // Hardware tile-MSAA (antialias:true) + 1.75x DPR + opaque FP16 mediump -> ZERO pixelation/jaggies AND 60 FPS on Mali-G51!
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
-    alpha: !IS_MOBILE_GPU,
+    alpha: true,
     stencil: false,
-    precision: IS_MOBILE_GPU ? "mediump" : "highp",
     powerPreference: "high-performance"
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, IS_MOBILE_GPU ? 1.5 : 2));
-  renderer.shadowMap.enabled = false;
+  renderer.setPixelRatio(profileMaxDpr(INITIAL_PROFILE));
+  renderer.setClearColor(0x000000, 0);
+  renderer.shadowMap.enabled = INITIAL_PROFILE !== "low";
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
+  renderer.shadowMap.type = IS_MOBILE_GPU ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = IS_MOBILE_GPU ? 1.04 : 0.96;
+  renderer.toneMappingExposure = 1.0;
+  renderer.domElement.style.touchAction = "none";
+  // Verify real hardware MSAA sample count
+  const gl = renderer.getContext();
+  const samples = gl ? gl.getParameter(gl.SAMPLES) : 0;
+  renderer.userData = { msaaSamples: samples };
+  console.log(`[GL] profile=${INITIAL_PROFILE} dpr=${renderer.getPixelRatio().toFixed(2)} msaaSamples=${samples}`);
   container.appendChild(renderer.domElement);
   return renderer;
 }
-// Studio IBL environment — the secret sauce behind Color Block Jam's glazed toy-plastic look.
-// One-time PMREM bake; every Standard/Physical material picks it up via scene.environment.
+// Static RoomEnvironment PMREM — glossy toy-plastic sheen via MeshStandardMaterial
 export function applyStudioEnvironment(renderer, scene){
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environment = envTex;
-  scene.environmentIntensity = IS_MOBILE_GPU ? 0.9 : 1.05;
+  scene.environmentIntensity = 0.55;
   pmrem.dispose();
 }
+// Skip composer completely on mobile (direct hardware MSAA render = zero post-process blur!)
+export function makeComposer(renderer, scene, camera){
+  if (IS_MOBILE_GPU) return null;
+  renderer.toneMapping = THREE.NoToneMapping;
+  const composer = new EffectComposer(renderer, { multisampling: 2 });
+  composer.addPass(new RenderPass(scene, camera));
+  const bloom = new BloomEffect({
+    mipmapBlur: true,
+    resolutionScale: 0.35,
+    luminanceThreshold: 0.94,
+    luminanceSmoothing: 0.22,
+    intensity: 0.22
+  });
+  composer.addPass(new EffectPass(camera, bloom, new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC })));
+  return composer;
+}
 export function makeCamera(){
-  const cam = new THREE.PerspectiveCamera(47, innerWidth/innerHeight, 0.1, 200);
-  cam.position.set(0, 14.0, 6.6);
-  cam.lookAt(0, 0.35, -0.35);
+  // Tight near/far (2.0 .. 45) -> 20x better depth buffer precision on mobile GPUs (ZERO z-fighting!)
+  const cam = new THREE.PerspectiveCamera(42, innerWidth/innerHeight, 2.0, 45);
+  cam.position.set(0, 12.0, 9.0);
+  cam.lookAt(0, 0.0, 0.5);
   return cam;
 }
 export function makeLights(scene){
-  scene.background = IS_MOBILE_GPU ? new THREE.Color(0x1e8a30) : null; // opaque meadow green on mobile -> zero WebView alpha composite!
-  const hemi = new THREE.HemisphereLight(0xfffdf8, 0x52749a, IS_MOBILE_GPU ? 1.15 : 0.42);
+  const hemi = new THREE.HemisphereLight(0xf2f7ff, 0x1b2740, 0.42);
   scene.add(hemi);
-  const key = new THREE.DirectionalLight(0xfffaf0, IS_MOBILE_GPU ? 1.55 : 0.95);
-  key.position.set(5, 14, 7);
-  key.castShadow = false;
+  const key = new THREE.DirectionalLight(0xfffaf0, 2.25);
+  key.position.set(10.5, 13.0, 5.0);
+  key.castShadow = INITIAL_PROFILE !== "low";
+  const sz = INITIAL_PROFILE === "high" && !IS_MOBILE_GPU ? 2048 : 1024;
+  key.shadow.mapSize.set(sz, sz);
+  key.shadow.camera.near = 4;
+  key.shadow.camera.far = 32;
+  const d = 8.0;
+  key.shadow.camera.left = -d; key.shadow.camera.right = d;
+  key.shadow.camera.top = d; key.shadow.camera.bottom = -d;
+  key.shadow.bias = -0.0005;
+  key.shadow.normalBias = 0.02;
+  key.shadow.radius = IS_MOBILE_GPU ? 2.0 : 2.8;
   scene.add(key);
-  if (IS_MOBILE_GPU) return { key, rim: null, hemi, spot: null };
-  const rim = new THREE.DirectionalLight(0x88b4ff, 0.26);
-  rim.position.set(-8, 6, -6); scene.add(rim);
-  // warm studio spot for juicy gumball highlights
-  const spot = new THREE.SpotLight(0xffe4bd, 12, 28, 0.7, 0.5, 1.6);
-  spot.position.set(3, 12, 6);
-  spot.target.position.set(0, 0.5, 0);
-  scene.add(spot); scene.add(spot.target);
-  return { key, rim, hemi, spot };
+  const fill = new THREE.DirectionalLight(0xb8d4ff, 0.22);
+  fill.position.set(-8, 6, -6);
+  scene.add(fill);
+  return { key, rim: fill, hemi, spot: null };
 }
 
 
@@ -355,20 +417,132 @@ export function setParticleScene(s, particles){
 }
 
 
-// ---------- 3D Gummy Village / Candy City Backdrop surrounding the game table ----------
+// ---------- 3D Voxel Block Village & Board ----------
 import { BLOCK_COLORS, SIZE } from "./blocks.js";
 
 export const CELL = 0.72;
 export const BOARD_W = SIZE * CELL;
-// Color Block Jam style: crisp rounded toy-block edges (unit box, pivot at bottom)
+
+// Helper: paint vertex colors for FREE depth contrast (bright top, shaded darker sides, dark stud base collar -> ZERO extra draw calls!)
+function bakeBlockVertexColors(geo, isStud = false){
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  const cols = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const ny = norm.getY(i);
+    const py = pos.getY(i);
+    let shade = 1.0;
+    if (isStud) {
+      // Crisp dark collar outline (0.50), shaded sides (0.76), bright gleaming stud top (1.12)!
+      const localY = py - CELL * 0.71;
+      shade = localY < CELL * 0.022 ? 0.50 : (ny > 0.65 ? 1.12 : 0.76);
+    } else {
+      // Bright top (1.04), crisp dark chamfer outline (0.80), distinctly darker shaded vertical sides (0.66) for strong separation!
+      shade = ny > 0.78 ? 1.04 : (ny > 0.25 ? 0.80 : 0.66);
+    }
+    cols[i * 3] = shade;
+    cols[i * 3 + 1] = shade;
+    cols[i * 3 + 2] = shade;
+  }
+  geo.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+  return geo;
+}
+
+// Low-Poly High-Quality Color Block Jam Geometries (total scene triangles < 35,000 -> locked 60 FPS!):
+// 1) Crisp RoundedBoxGeometry (segments: 2, radius: 0.085) with vertex-colored darker sides & subtle bevel edge
 export const BLOCK_GEO = (() => {
-  const g = new RoundedBoxGeometry(1, 1, 1, 3, 0.05);
-  g.translate(0, 0.5, 0);
+  const g = new RoundedBoxGeometry(CELL * 0.995, CELL * 0.72, CELL * 0.995, 1, 0.082);
+  g.translate(0, CELL * 0.36, 0);
+  const ni = g.index ? g.toNonIndexed() : g;
+  if (ni !== g) g.dispose();
+  return bakeBlockVertexColors(ni, false);
+})();
+// 2) Authentic LEGO 2x2 Quad-Stud layout per unit cell (±0.25*CELL, r=0.17*CELL, h=0.12*CELL, 10 segs, dark collar, merged -> 0 extra draw calls!)
+const STUD_SEGS = 10;
+export const STUD_GEO = (() => {
+  const r = CELL * 0.17;
+  const h = CELL * 0.12;
+  const bev = CELL * 0.028;
+  const pts = [
+    new THREE.Vector2(r * 1.03, 0),
+    new THREE.Vector2(r, h - bev),
+    new THREE.Vector2(r - bev, h),
+    new THREE.Vector2(0, h + CELL * 0.008)
+  ];
+  const base = new THREE.LatheGeometry(pts, STUD_SEGS);
+  base.translate(0, CELL * 0.71, 0);
+  const single = base.index ? base.toNonIndexed() : base;
+  if (single !== base) base.dispose();
+  bakeBlockVertexColors(single, true);
+
+  const off = CELL * 0.25;
+  const quads = [];
+  for (const dx of [-off, off]) {
+    for (const dz of [-off, off]) {
+      const c = single.clone();
+      c.translate(dx, 0, dz);
+      quads.push(c);
+    }
+  }
+  single.dispose();
+  const merged = mergeGeometries(quads, false);
+  quads.forEach(q => q.dispose());
+  return merged;
+})();
+// Ghost preview cell geometry: exact same block body + 2x2 LEGO stud layout!
+export const GHOST_CELL_GEO = (() => {
+  const b = BLOCK_GEO.clone();
+  const s = STUD_GEO.clone();
+  const m = mergeGeometries([b, s], false);
+  b.dispose(); s.dispose();
+  m.scale(0.97, 0.92, 0.97);
+  return m;
+})();
+// 3) Seamless zero-gap molded connectors (with matching vertex colors for mergeGeometries!)
+export const BRIDGE_X_GEO = (() => {
+  const g = new THREE.BoxGeometry(CELL * 0.44, CELL * 0.715, CELL * 0.985);
+  g.translate(0, CELL * 0.358, 0);
+  const ni = g.toNonIndexed(); g.dispose(); return bakeBlockVertexColors(ni, false);
+})();
+export const BRIDGE_Z_GEO = (() => {
+  const g = new THREE.BoxGeometry(CELL * 0.985, CELL * 0.715, CELL * 0.44);
+  g.translate(0, CELL * 0.358, 0);
+  const ni = g.toNonIndexed(); g.dispose(); return bakeBlockVertexColors(ni, false);
+})();
+export const BRIDGE_DIAG_GEO = (() => {
+  const g = new THREE.BoxGeometry(CELL * 0.44, CELL * 0.715, CELL * 0.44);
+  g.translate(0, CELL * 0.358, 0);
+  const ni = g.toNonIndexed(); g.dispose(); return bakeBlockVertexColors(ni, false);
+})();
+export { mergeGeometries };
+// 4) Soft lightweight Contact Shadow plane beneath every block
+export const CONTACT_SHADOW_GEO = (() => {
+  const g = new THREE.PlaneGeometry(CELL * 1.14, CELL * 1.14);
+  g.rotateX(-Math.PI / 2);
   return g;
 })();
+export const CONTACT_SHADOW_MAT = (() => {
+  const sz = 128;
+  const c = document.createElement("canvas"); c.width = c.height = sz;
+  const x = c.getContext("2d");
+  const gr = x.createRadialGradient(sz / 2, sz / 2, sz * 0.16, sz / 2, sz / 2, sz * 0.50);
+  gr.addColorStop(0.0, "rgba(6, 10, 24, 0.52)");
+  gr.addColorStop(0.62, "rgba(6, 10, 24, 0.28)");
+  gr.addColorStop(1.0, "rgba(6, 10, 24, 0.0)");
+  x.fillStyle = gr;
+  x.fillRect(0, 0, sz, sz);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0.85 });
+})();
 
+const _unitBox = new THREE.BoxGeometry(1, 1, 1);
 function box(w, h, d, mat, x = 0, y = 0, z = 0){
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  const m = new THREE.Mesh(_unitBox, mat);
+  m.scale.set(w, h, d);
   m.position.set(x, y, z);
   return m;
 }
@@ -377,62 +551,400 @@ function rbox(w, h, d, r, mat, x = 0, y = 0, z = 0){
   m.position.set(x, y, z);
   return m;
 }
-function txtSprite(text, color = "#fff", fs = 44){
-  const c = document.createElement("canvas"); c.width = 256; c.height = 128;
-  const x = c.getContext("2d");
-  x.fillStyle = "rgba(18,14,38,.78)"; x.beginPath();
-  if (x.roundRect) x.roundRect(8, 14, 240, 100, 22); else x.rect(8, 14, 240, 100);
-  x.fill();
-  x.strokeStyle = "#ffd24a"; x.lineWidth = 6; x.stroke();
-  x.fillStyle = color; x.font = `900 ${fs}px Trebuchet MS`; x.textAlign = "center"; x.textBaseline = "middle";
-  x.fillText(text, 128, 66);
+
+// ---------- Pooled Rocket Smoke & Flame Particle Engine (ZERO per-frame allocations) ----------
+const R_MAX = 360;
+const _rDummy = new THREE.Object3D();
+const _rCol = new THREE.Color();
+const FLAME_COLS = [0xfff59d, 0xffd54f, 0xff9800, 0xff5722, 0xff2a00];
+const SMOKE_COLS = [0xffffff, 0xe8edf5, 0xd0d8e6, 0xbcc6d8];
+
+export class RocketParticlePool {
+  constructor(scene){
+    this.sCount = 0;
+    this.fCount = 0;
+    // Smoke arrays
+    this.spx = new Float32Array(R_MAX); this.spy = new Float32Array(R_MAX); this.spz = new Float32Array(R_MAX);
+    this.svx = new Float32Array(R_MAX); this.svy = new Float32Array(R_MAX); this.svz = new Float32Array(R_MAX);
+    this.slife = new Float32Array(R_MAX); this.smax = new Float32Array(R_MAX); this.sscale = new Float32Array(R_MAX);
+    // Flame arrays
+    this.fpx = new Float32Array(R_MAX); this.fpy = new Float32Array(R_MAX); this.fpz = new Float32Array(R_MAX);
+    this.fvx = new Float32Array(R_MAX); this.fvy = new Float32Array(R_MAX); this.fvz = new Float32Array(R_MAX);
+    this.flife = new Float32Array(R_MAX); this.fmax = new Float32Array(R_MAX); this.fscale = new Float32Array(R_MAX);
+
+    const sGeo = new THREE.DodecahedronGeometry(0.19, 1);
+    const sMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.78, depthWrite: false });
+    this.smokeMesh = new THREE.InstancedMesh(sGeo, sMat, R_MAX);
+    this.smokeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.smokeMesh.frustumCulled = false;
+    this.smokeMesh.count = 0;
+
+    const fGeo = new THREE.OctahedronGeometry(0.15, 0);
+    const fMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+    this.flameMesh = new THREE.InstancedMesh(fGeo, fMat, R_MAX);
+    this.flameMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.flameMesh.frustumCulled = false;
+    this.flameMesh.count = 0;
+
+    _rCol.setHex(0xffffff);
+    for (let i = 0; i < R_MAX; i++) {
+      this.smokeMesh.setColorAt(i, _rCol);
+      this.flameMesh.setColorAt(i, _rCol);
+    }
+    if (this.smokeMesh.instanceColor) this.smokeMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    if (this.flameMesh.instanceColor) this.flameMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    if (scene) { scene.add(this.smokeMesh); scene.add(this.flameMesh); }
+  }
+
+  emitSmoke(x, y, z, vx, vy, vz, scale, life, colorHex){
+    if (this.sCount >= R_MAX) return;
+    const i = this.sCount++;
+    this.spx[i] = x; this.spy[i] = y; this.spz[i] = z;
+    this.svx[i] = vx; this.svy[i] = vy; this.svz[i] = vz;
+    this.sscale[i] = scale; this.slife[i] = life; this.smax[i] = life;
+    _rCol.setHex(colorHex);
+    this.smokeMesh.setColorAt(i, _rCol);
+    if (this.smokeMesh.instanceColor) this.smokeMesh.instanceColor.needsUpdate = true;
+  }
+
+  emitFlame(x, y, z, vx, vy, vz, scale, life, colorHex){
+    if (this.fCount >= R_MAX) return;
+    const i = this.fCount++;
+    this.fpx[i] = x; this.fpy[i] = y; this.fpz[i] = z;
+    this.fvx[i] = vx; this.fvy[i] = vy; this.fvz[i] = vz;
+    this.fscale[i] = scale; this.flife[i] = life; this.fmax[i] = life;
+    _rCol.setHex(colorHex);
+    this.flameMesh.setColorAt(i, _rCol);
+    if (this.flameMesh.instanceColor) this.flameMesh.instanceColor.needsUpdate = true;
+  }
+
+  emitRocketIgnition(x, y, z){
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * 6.283 + Math.random() * 0.5;
+      const spd = 1.1 + Math.random() * 1.1;
+      this.emitSmoke(x, y + 0.05, z, Math.cos(a) * spd, 0.35 + Math.random() * 0.5, Math.sin(a) * spd, 0.95 + Math.random() * 0.45, 0.65 + Math.random() * 0.35, SMOKE_COLS[i % SMOKE_COLS.length]);
+    }
+    for (let i = 0; i < 5; i++) {
+      this.emitFlame(x + (Math.random() - 0.5) * 0.25, y + 0.05, z + (Math.random() - 0.5) * 0.25, (Math.random() - 0.5) * 1.4, -0.5 + Math.random() * 0.9, (Math.random() - 0.5) * 1.4, 0.9 + Math.random() * 0.5, 0.28 + Math.random() * 0.16, FLAME_COLS[i % FLAME_COLS.length]);
+    }
+  }
+
+  emitRocketTrail(x, y, z){
+    // Thick white-gray smoke puff trailing downward & billowing outward
+    this.emitSmoke(
+      x + (Math.random() - 0.5) * 0.22, y - 0.18, z + (Math.random() - 0.5) * 0.22,
+      (Math.random() - 0.5) * 1.3, -1.2 - Math.random() * 1.1, (Math.random() - 0.5) * 1.3,
+      0.85 + Math.random() * 0.55, 0.55 + Math.random() * 0.32, SMOKE_COLS[(Math.random() * SMOKE_COLS.length) | 0]
+    );
+    // Bright orange-yellow rocket exhaust sparks
+    for (let k = 0; k < 2; k++) {
+      this.emitFlame(
+        x + (Math.random() - 0.5) * 0.18, y - 0.12, z + (Math.random() - 0.5) * 0.18,
+        (Math.random() - 0.5) * 1.1, -3.2 - Math.random() * 2.4, (Math.random() - 0.5) * 1.1,
+        0.75 + Math.random() * 0.55, 0.22 + Math.random() * 0.16, FLAME_COLS[(Math.random() * FLAME_COLS.length) | 0]
+      );
+    }
+  }
+
+  emitDragonFire(ox, oy, oz, tx, ty, tz, count = 7){
+    const dx = tx - ox, dy = ty - oy, dz = tz - oz;
+    const len = Math.max(0.1, Math.hypot(dx, dy, dz));
+    const nx = dx / len, ny = dy / len, nz = dz / len;
+    for (let i = 0; i < count; i++) {
+      const spd = 6.5 + Math.random() * 4.5;
+      this.emitFlame(
+        ox + (Math.random() - 0.5) * 0.25, oy + (Math.random() - 0.5) * 0.2, oz + (Math.random() - 0.5) * 0.25,
+        nx * spd + (Math.random() - 0.5) * 1.8, ny * spd + (Math.random() - 0.5) * 1.4, nz * spd + (Math.random() - 0.5) * 1.8,
+        1.15 + Math.random() * 0.7, 0.38 + Math.random() * 0.24, FLAME_COLS[i % FLAME_COLS.length]
+      );
+    }
+    this.emitSmoke(ox, oy, oz, nx * 2.2 + (Math.random() - 0.5), ny * 2.2 + 0.6, nz * 2.2 + (Math.random() - 0.5), 1.0, 0.5, 0xd8dce6);
+  }
+
+  isActive(){ return this.sCount > 0 || this.fCount > 0; }
+
+  update(dt){
+    if (!this.sCount && !this.fCount) return;
+    // Update smoke
+    let i = this.sCount - 1;
+    while (i >= 0) {
+      const lf = this.slife[i] - dt;
+      if (lf <= 0) {
+        const last = this.sCount - 1;
+        if (i !== last) {
+          this.spx[i] = this.spx[last]; this.spy[i] = this.spy[last]; this.spz[i] = this.spz[last];
+          this.svx[i] = this.svx[last]; this.svy[i] = this.svy[last]; this.svz[i] = this.svz[last];
+          this.slife[i] = this.slife[last]; this.smax[i] = this.smax[last]; this.sscale[i] = this.sscale[last];
+          this.smokeMesh.getColorAt(last, _rCol);
+          this.smokeMesh.setColorAt(i, _rCol);
+          if (this.smokeMesh.instanceColor) this.smokeMesh.instanceColor.needsUpdate = true;
+        }
+        this.sCount--; i--; continue;
+      }
+      this.slife[i] = lf;
+      this.spx[i] += this.svx[i] * dt;
+      this.spy[i] += this.svy[i] * dt;
+      this.spz[i] += this.svz[i] * dt;
+      this.svx[i] *= 0.94; this.svy[i] *= 0.95; this.svz[i] *= 0.94;
+      const p = 1 - lf / this.smax[i];
+      // Billow up then shrink cleanly
+      const sc = this.sscale[i] * (p < 0.35 ? (0.65 + p * 2.2) : Math.max(0.01, (1 - p) * 2.15));
+      _rDummy.position.set(this.spx[i], this.spy[i], this.spz[i]);
+      _rDummy.rotation.set(p * 2.0, p * 1.5, 0);
+      _rDummy.scale.setScalar(sc);
+      _rDummy.updateMatrix();
+      this.smokeMesh.setMatrixAt(i, _rDummy.matrix);
+      i--;
+    }
+    this.smokeMesh.count = this.sCount;
+    if (this.sCount > 0) this.smokeMesh.instanceMatrix.needsUpdate = true;
+
+    // Update flames
+    i = this.fCount - 1;
+    while (i >= 0) {
+      const lf = this.flife[i] - dt;
+      if (lf <= 0) {
+        const last = this.fCount - 1;
+        if (i !== last) {
+          this.fpx[i] = this.fpx[last]; this.fpy[i] = this.fpy[last]; this.fpz[i] = this.fpz[last];
+          this.fvx[i] = this.fvx[last]; this.fvy[i] = this.fvy[last]; this.fvz[i] = this.fvz[last];
+          this.flife[i] = this.flife[last]; this.fmax[i] = this.fmax[last]; this.fscale[i] = this.fscale[last];
+          this.flameMesh.getColorAt(last, _rCol);
+          this.flameMesh.setColorAt(i, _rCol);
+          if (this.flameMesh.instanceColor) this.flameMesh.instanceColor.needsUpdate = true;
+        }
+        this.fCount--; i--; continue;
+      }
+      this.flife[i] = lf;
+      this.fpx[i] += this.fvx[i] * dt;
+      this.fpy[i] += this.fvy[i] * dt;
+      this.fpz[i] += this.fvz[i] * dt;
+      const r = lf / this.fmax[i];
+      const sc = this.fscale[i] * Math.max(0.02, r * 1.25);
+      _rDummy.position.set(this.fpx[i], this.fpy[i], this.fpz[i]);
+      _rDummy.rotation.set(r * 5, r * 7, 0);
+      _rDummy.scale.set(sc, sc * 1.45, sc);
+      _rDummy.updateMatrix();
+      this.flameMesh.setMatrixAt(i, _rDummy.matrix);
+      i--;
+    }
+    this.flameMesh.count = this.fCount;
+    if (this.fCount > 0) this.flameMesh.instanceMatrix.needsUpdate = true;
+  }
+}
+
+// ---------- Canvas Label / Bubble Helpers ----------
+function makeBoosterSprite(icon, badge = "", isAd = false){
+  const c = document.createElement("canvas"); c.width = 256; c.height = 148;
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
-  sp.scale.set(1.6, 0.8, 1);
+  sp.scale.set(0.95, 0.55, 1);
+  const draw = (ic, bdg, ad) => {
+    const x = c.getContext("2d");
+    x.clearRect(0, 0, 256, 148);
+    x.fillStyle = "rgba(18,22,48,0.88)";
+    x.beginPath();
+    if (x.roundRect) x.roundRect(14, 14, 228, 118, 28); else x.rect(14, 14, 228, 118);
+    x.fill();
+    x.strokeStyle = ad ? "#ff9f1c" : "#ffd24a"; x.lineWidth = 7; x.stroke();
+    x.fillStyle = "#ffffff"; x.font = "900 54px Trebuchet MS,Segoe UI,sans-serif";
+    x.textAlign = "center"; x.textBaseline = "middle";
+    x.fillText(ic, bdg ? 92 : 128, 74);
+    if (bdg) {
+      x.fillStyle = ad ? "#ff6b00" : "#18a84b";
+      x.beginPath();
+      if (x.roundRect) x.roundRect(142, 34, 86, 78, 20); else x.rect(142, 34, 86, 78);
+      x.fill();
+      x.fillStyle = "#fff"; x.font = "900 36px Trebuchet MS,sans-serif";
+      x.fillText(bdg, 185, 75);
+    }
+    tex.needsUpdate = true;
+  };
+  draw(icon, badge, isAd);
+  sp.userData.draw = draw;
+  return sp;
+}
+
+function makeSignSprite(text, bg = "#3d1e0a", border = "#ffd24a", fg = "#fff6d6"){
+  const c = document.createElement("canvas"); c.width = 512; c.height = 128;
+  const x = c.getContext("2d");
+  x.fillStyle = bg; x.beginPath();
+  if (x.roundRect) x.roundRect(10, 14, 492, 100, 24); else x.rect(10, 14, 492, 100);
+  x.fill();
+  x.strokeStyle = border; x.lineWidth = 8; x.stroke();
+  x.fillStyle = fg; x.font = "900 44px Trebuchet MS,sans-serif";
+  x.textAlign = "center"; x.textBaseline = "middle";
+  x.fillText(text, 256, 66);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+  sp.scale.set(2.3, 0.58, 1);
+  return sp;
+}
+
+function makeChatBubbleSprite(){
+  const c = document.createElement("canvas"); c.width = 384; c.height = 128;
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+  sp.scale.set(2.3, 0.76, 1);
+  sp.visible = false;
+  sp.userData.setText = (txt, accent = "#ffd24a") => {
+    const x = c.getContext("2d");
+    x.clearRect(0, 0, 384, 128);
+    x.fillStyle = "rgba(255,255,255,0.96)";
+    x.beginPath();
+    if (x.roundRect) x.roundRect(10, 8, 364, 88, 26); else x.rect(10, 8, 364, 88);
+    x.fill();
+    x.beginPath(); x.moveTo(176, 94); x.lineTo(192, 122); x.lineTo(208, 94); x.fill();
+    x.strokeStyle = accent; x.lineWidth = 6;
+    x.beginPath();
+    if (x.roundRect) x.roundRect(10, 8, 364, 88, 26); else x.rect(10, 8, 364, 88);
+    x.stroke();
+    x.fillStyle = "#1c2238";
+    const fs = txt.length > 24 ? 22 : txt.length > 16 ? 26 : 30;
+    x.font = `900 ${fs}px Trebuchet MS,Segoe UI,sans-serif`;
+    x.textAlign = "center"; x.textBaseline = "middle";
+    x.fillText(txt, 192, 53, 340);
+    tex.needsUpdate = true;
+  };
   return sp;
 }
 
 // ---------- Game Board ----------
 // Local space: board lies in XZ plane, play surface at y=0, centered at origin.
-// Screen-up = -Z. 5 carved booster buttons live on the front gold rail (z>0).
+// Smooth gold-bronze top wall (no jelly chute), 8x8 dark blue-slate (#242d42) wells,
+// 3 mechanical hatch pads below, and 5 carved booster buttons on front rail.
 export function buildBoard(scene){
   const g = new THREE.Group();
   scene.add(g);
 
-  const slate   = new THREE.MeshStandardMaterial({ color: 0x242d42, roughness: 0.5, metalness: 0.3 });
-  const slateDk = new THREE.MeshStandardMaterial({ color: 0x141b2c, roughness: 0.7, metalness: 0.25 });
-  const gold    = new THREE.MeshStandardMaterial({ color: 0xb8862f, roughness: 0.32, metalness: 0.9 });
-  const goldHi  = new THREE.MeshStandardMaterial({ color: 0xf5c04e, roughness: 0.2, metalness: 0.95, emissive: 0x2a1a00, emissiveIntensity: 0.4 });
+  const slate   = new THREE.MeshStandardMaterial({ color: 0x1e2a45, roughness: 0.52, metalness: 0.22 });
+  const slateDk = new THREE.MeshStandardMaterial({ color: 0x0e1526, roughness: 0.72, metalness: 0.20 });
+  const gold    = new THREE.MeshStandardMaterial({ color: 0xd49d35, roughness: 0.35, metalness: 0.60 });
+  const goldHi  = new THREE.MeshStandardMaterial({ color: 0xf7d26a, roughness: 0.25, metalness: 0.65, emissive: 0x261700, emissiveIntensity: 0.18 });
   const W = BOARD_W;
 
-  // thick base slab
-  const base = box(W + 0.9, 0.5, W + 0.9, slateDk, 0, -0.32, 0);
+  // Slimmer, sleeker royal gold-bronze frame (rail ≈ 0.68*CELL) -> LARGER playable 8x8 cells (~95% mobile width!)
+  const rail = CELL * 0.68;
+  const outerW = W + rail * 1.55;
+  const base = box(outerW, 0.56, outerW, slateDk, 0, -0.45, 0);
   g.add(base);
-  // gold-bronze frame rails (soft rounded edges — premium toy look)
-  const rail = 0.42;
-  const railH = rbox(W + 0.9, 0.34, rail, 0.07, gold, 0, -0.02, -(W / 2 + rail / 2 - 0.05));
-  const railF = rbox(W + 0.9, 0.34, rail, 0.07, gold, 0, -0.02,  (W / 2 + rail / 2 - 0.05));
-  const railL = rbox(rail, 0.34, W + 0.9, 0.07, gold, -(W / 2 + rail / 2 - 0.05), -0.02, 0);
-  const railR = rbox(rail, 0.34, W + 0.9, 0.07, gold,  (W / 2 + rail / 2 - 0.05), -0.02, 0);
+  const railOff = W / 2 + rail * 0.40;
+  const railH = rbox(outerW, 0.42, rail, 0.09, gold, 0, 0.03, -railOff);
+  const railF = rbox(outerW, 0.42, rail, 0.09, gold, 0, 0.03,  railOff);
+  const railL = rbox(rail, 0.42, outerW, 0.09, gold, -railOff, 0.03, 0);
+  const railR = rbox(rail, 0.42, outerW, 0.09, gold,  railOff, 0.03, 0);
   g.add(railH, railF, railL, railR);
-  // corner jewels
-  const jewelMat = new THREE.MeshStandardMaterial({ color: 0xff4d6a, roughness: 0.2, metalness: 0.4, emissive: 0x550010, emissiveIntensity: 0.6 });
+
+  // Raised bright gold top bevel crown
+  const trim = 0.08;
+  const trimOff = W / 2 + rail * 0.36;
+  g.add(
+    rbox(outerW - 0.24, 0.07, trim, 0.025, goldHi, 0, 0.235, -trimOff),
+    rbox(outerW - 0.24, 0.07, trim, 0.025, goldHi, 0, 0.235,  trimOff),
+    rbox(trim, 0.07, outerW - 0.24, 0.025, goldHi, -trimOff, 0.235, 0),
+    rbox(trim, 0.07, outerW - 0.24, 0.025, goldHi,  trimOff, 0.235, 0)
+  );
+  // Sloped inner chamfer lip descending into the 8x8 pit (low profile so front rail NEVER covers row 7!)
+  const innerBevelMat = new THREE.MeshStandardMaterial({ color: 0x996b1c, roughness: 0.38, metalness: 0.55 });
+  const innerWallH = box(W + 0.12, 0.24, 0.12, innerBevelMat, 0, 0.04, -(W / 2 + 0.04));
+  innerWallH.rotation.x = 0.32;
+  const innerWallF = box(W + 0.12, 0.24, 0.12, innerBevelMat, 0, 0.04,  (W / 2 + 0.04));
+  innerWallF.rotation.x = -0.32;
+  const innerWallL = box(0.12, 0.24, W + 0.12, innerBevelMat, -(W / 2 + 0.04), 0.04, 0);
+  innerWallL.rotation.z = -0.32;
+  const innerWallR = box(0.12, 0.24, W + 0.12, innerBevelMat,  (W / 2 + 0.04), 0.04, 0);
+  innerWallR.rotation.z = 0.32;
+  g.add(innerWallH, innerWallF, innerWallL, innerWallR);
+
+  // 4 faceted ice-diamond corner ornaments seated in gold bezels
+  const crystalMat = new THREE.MeshStandardMaterial({
+    color: 0x80e5ff, roughness: 0.12, metalness: 0.25,
+    emissive: 0x2299dd, emissiveIntensity: 0.45
+  });
+  const crystals = [];
   [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([sx,sz])=>{
-    const j = new THREE.Mesh(new THREE.OctahedronGeometry(0.14), jewelMat);
-    j.position.set(sx*(W/2+0.32), 0.05, sz*(W/2+0.32));
-    g.add(j);
+    const cx = sx * (W / 2 + rail * 0.44), cz = sz * (W / 2 + rail * 0.44);
+    const bezel = rbox(0.32, 0.12, 0.32, 0.04, goldHi, cx, 0.22, cz);
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), crystalMat);
+    gem.position.set(cx, 0.34, cz);
+    gem.scale.set(1, 1.15, 1);
+    g.add(bezel, gem);
+    crystals.push(gem);
   });
 
-  // recessed cell sockets (8x8 dark wells, softly rounded)
-  const wellGeo = new RoundedBoxGeometry(CELL * 0.92, 0.1, CELL * 0.92, 2, 0.035);
-  const wells = [];
-  for(let r=0;r<SIZE;r++) for(let c=0;c<SIZE;c++){
-    const w = new THREE.Mesh(wellGeo, slate);
-    w.position.set((c - (SIZE-1)/2) * CELL, -0.055, (r - (SIZE-1)/2) * CELL);
-    g.add(w); wells.push(w);
-  }
+  // Single crisp 1024px CanvasTexture 8x8 grid plane: deep saturated navy-purple checkerboard (#2B2F6B / #30357A) + crisp #4A50A8 lines + recessed inner cell shadow (ZERO extra draw calls!)
+  const gridTex = (() => {
+    const sz = 1024;
+    const cv = document.createElement("canvas"); cv.width = cv.height = sz;
+    const x = cv.getContext("2d");
+    x.fillStyle = "#191c48";
+    x.fillRect(0, 0, sz, sz);
+    const step = sz / SIZE;
+    const pad = 4;
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        const px = c * step + pad, py = r * step + pad, w = step - pad * 2;
+        const alt = (r + c) % 2 === 1;
+        // Subtle recessed inner shadow gradient inside each cell
+        const cg = x.createLinearGradient(px, py, px, py + w);
+        if (alt) {
+          cg.addColorStop(0, "#242862");
+          cg.addColorStop(0.16, "#30357A");
+          cg.addColorStop(0.88, "#30357A");
+          cg.addColorStop(1, "#373d88");
+        } else {
+          cg.addColorStop(0, "#212556");
+          cg.addColorStop(0.16, "#2B2F6B");
+          cg.addColorStop(0.88, "#2B2F6B");
+          cg.addColorStop(1, "#32377a");
+        }
+        x.fillStyle = cg;
+        x.beginPath();
+        if (x.roundRect) x.roundRect(px, py, w, w, 10); else x.rect(px, py, w, w);
+        x.fill();
+        // Subtle inner top-left dark bevel for recessed well feel
+        x.strokeStyle = "rgba(10,12,34,0.42)";
+        x.lineWidth = 4;
+        x.stroke();
+        // Crisp thin #4A50A8 grid border
+        x.strokeStyle = "#4A50A8";
+        x.lineWidth = 2.5;
+        x.stroke();
+      }
+    }
+    const shN = x.createLinearGradient(0, 0, 0, 52);
+    shN.addColorStop(0, "rgba(8,10,30,0.58)"); shN.addColorStop(1, "rgba(8,10,30,0)");
+    x.fillStyle = shN; x.fillRect(0, 0, sz, 52);
+    const shS = x.createLinearGradient(0, sz, 0, sz - 38);
+    shS.addColorStop(0, "rgba(8,10,30,0.46)"); shS.addColorStop(1, "rgba(8,10,30,0)");
+    x.fillStyle = shS; x.fillRect(0, sz - 38, sz, 38);
+    const shW = x.createLinearGradient(0, 0, 44, 0);
+    shW.addColorStop(0, "rgba(8,10,30,0.48)"); shW.addColorStop(1, "rgba(8,10,30,0)");
+    x.fillStyle = shW; x.fillRect(0, 0, 44, sz);
+    const shE = x.createLinearGradient(sz, 0, sz - 44, 0);
+    shE.addColorStop(0, "rgba(8,10,30,0.48)"); shE.addColorStop(1, "rgba(8,10,30,0)");
+    x.fillStyle = shE; x.fillRect(sz - 44, 0, 44, sz);
 
-  // play surface plane (invisible, for raycast)
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.generateMipmaps = true;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.magFilter = THREE.LinearFilter;
+    t.anisotropy = 8;
+    return t;
+  })();
+  const gridMat = new THREE.MeshStandardMaterial({
+    map: gridTex, roughness: 0.60, metalness: 0.08,
+    emissive: 0x1a1e4d, emissiveIntensity: 0.0,
+    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
+  });
+  const gridPlane = new THREE.Mesh(new THREE.PlaneGeometry(W + 0.04, W + 0.04), gridMat);
+  gridPlane.rotation.x = -Math.PI / 2;
+  gridPlane.position.y = -0.045;
+  gridPlane.receiveShadow = true;
+  g.add(gridPlane);
+
+  // invisible raycast play surface
   const surf = new THREE.Mesh(
     new THREE.PlaneGeometry(W, W),
     new THREE.MeshBasicMaterial({ visible: false })
@@ -445,344 +957,977 @@ export function buildBoard(scene){
   const cellPos = (c, r) => new THREE.Vector3((c - (SIZE-1)/2) * CELL, 0, (r - (SIZE-1)/2) * CELL);
   const cellToLocal = (c, r) => ({ x: (c - (SIZE-1)/2) * CELL, z: (r - (SIZE-1)/2) * CELL });
 
-  // ---- 3 mechanical pads below the board (front, z+) ----
+  // ---- Attached Unified Royal Gold 3-Slot Block Tray (snug beneath slimmer board!) ----
   const pads = [];
-  const padZ = W / 2 + 0.6;
-  const padSpacing = 1.5;
+  const padZ = W / 2 + 1.24;
+  const padSpacing = 1.84;
+  const trayPlate = rbox(outerW - 0.16, 0.30, 1.72, 0.08, gold, 0, -0.20, padZ - 0.06);
+  const trayBase  = box(outerW - 0.28, 0.22, 1.62, slateDk, 0, -0.40, padZ - 0.06);
+  g.add(trayBase, trayPlate);
+  const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+  // Solid matte dark-navy lid material & dark pit interior (NO white spotlight/beam/glow effects!)
+  const padLidMat = new THREE.MeshLambertMaterial({ color: 0x182542 });
+  const padPitMat = new THREE.MeshBasicMaterial({ color: 0x090e20 });
+  const _noRay = () => {};
   for(let i=0;i<3;i++){
     const px = (i - 1) * padSpacing;
     const pad = new THREE.Group();
-    pad.position.set(px, -0.18, padZ);
-    const tray = rbox(1.02, 0.16, 1.02, 0.05, slateDk, 0, 0, 0);
-    const rim  = rbox(1.1, 0.07, 1.1, 0.04, gold, 0, -0.05, 0);
-    const glow = box(0.9, 0.02, 0.9, new THREE.MeshBasicMaterial({ color: 0x38e0ff, transparent: true, opacity: 0.0 }), 0, 0.085, 0);
-    pad.add(rim, tray, glow);
-    pad.userData = { index: i, glow };
+    pad.position.set(px, -0.10, padZ);
+
+    const trimP = rbox(1.44, 0.07, 1.44, 0.04, goldHi, 0, 0.04, 0);
+    const shaft = box(1.26, 0.22, 1.26, padPitMat, 0, -0.09, 0);
+    const doorL = box(0.63, 0.06, 1.26, padLidMat, -0.315, 0.068, 0);
+    const doorR = box(0.63, 0.06, 1.26, padLidMat,  0.315, 0.068, 0);
+    doorL.receiveShadow = doorR.receiveShadow = false;
+    // Decorative pad parts NEVER intercept raycast — only the generous invisible hit-box does!
+    trimP.raycast = shaft.raycast = doorL.raycast = doorR.raycast = _noRay;
+    const hit = box(1.86, 1.35, 1.86, hitMat, 0, 0.52, 0);
+    hit.userData.padIndex = i;
+
+    pad.add(trimP, shaft, doorL, doorR, hit);
+    pad.userData = { index: i, doorL, doorR, hit };
     g.add(pad); pads.push(pad);
   }
 
-  // ---- 5 carved booster buttons on front rail ----
+  // Boosters are rendered as razor-sharp HTML/CSS buttons in #boosterDock (zero blurry 3D sprites!)
   const boosters = [];
-  const bNames = ["hammer","undo","rotate","refresh","fire"];
-  const bIcons = ["🔨","↩️","🔄","✨","🔥"];
-  const bx0 = -(W / 2) + 0.55;
-  for(let i=0;i<5;i++){
-    const bx = bx0 + i * ((W - 1.1) / 4);
-    const btn = new THREE.Group();
-    btn.position.set(bx, -0.26, W / 2 + 1.15);
-    const socket = rbox(0.62, 0.1, 0.62, 0.04, slateDk, 0, 0, 0);
-    const rimB   = rbox(0.7, 0.06, 0.7, 0.04, gold, 0, -0.06, 0);
-    const key    = rbox(0.5, 0.12, 0.5, 0.05, goldHi, 0, 0.06, 0);
-    const icon   = txtSprite(bIcons[i], "#fff", 40);
-    icon.position.y = 0.42; icon.scale.set(0.9, 0.45, 1);
-    btn.add(rimB, socket, key, icon);
-    btn.userData = { booster: bNames[i], key, icon, baseY: 0.06, cooldown: 0 };
-    btn.traverse(o => { o.userData.boosterRef = btn; });
-    g.add(btn); boosters.push(btn);
-  }
 
   return {
-    group: g, cellPos, cellToLocal, pads, boosters, surf,
-    setPadGlow(i, on){
-      const pad = pads[i]; if(!pad) return;
-      pad.userData.glow.material.opacity = on ? 0.35 : 0;
+    group: g, cellPos, cellToLocal, pads, boosters, surf, gridTex,
+    padZ, padSpacing, outerW,
+    // Exact combined world bounding box of board + attached 3-slot tray for responsive fit-to-screen!
+    bounds: {
+      halfW: outerW / 2,
+      minZ: -(outerW / 2),
+      maxZ: padZ + 0.84
     },
-    pressBooster(i){
-      const b = boosters[i]; if(!b) return;
-      gsap.fromTo(b.userData.key.scale, { x:1,y:1,z:1 }, { x:0.8,y:0.6,z:0.8, duration:0.08, yoyo:true, repeat:1, ease:"power2.out" });
+    update(t){
+      for (let i = 0; i < crystals.length; i++) {
+        crystals[i].rotation.y = t * 1.1 + i * 0.8;
+        crystals[i].position.y = 0.35 + Math.sin(t * 2.4 + i * 1.5) * 0.025;
+      }
     },
-    setBoosterState(i, state){ // state: 'ok' | 'locked' | 'cooldown'
-      const b = boosters[i]; if(!b) return;
-      const k = b.userData.key;
-      if(state==="locked"){ k.material = slateDk; }
-      else if(state==="cooldown"){ k.material = slateDk; }
-      else { k.material = goldHi; }
-    }
+    setBoardHighlight(on){
+      gridMat.emissiveIntensity = on ? 0.32 : 0.0;
+    },
+    setPadGlow(){}, // White/cyan pad glow removed per design
+    // Clean mechanical sliding doors (220ms open -> 380ms staggered piece rise -> 200ms close, ZERO spotlight/white effects!)
+    animatePadsOpen(onOpen, onClosed, indices = [0, 1, 2]){
+      const count = indices.length;
+      indices.forEach((padIdx, order) => {
+        const pad = pads[padIdx];
+        if (!pad) return;
+        const dL = pad.userData.doorL, dR = pad.userData.doorR;
+        gsap.killTweensOf(dL.position); gsap.killTweensOf(dR.position);
+        const tl = gsap.timeline();
+        // 1) Slide left & right doors open (~220ms)
+        tl.to(dL.position, { x: -0.74, duration: 0.22, ease: "power2.out" }, 0);
+        tl.to(dR.position, { x:  0.74, duration: 0.22, ease: "power2.out" }, 0);
+        // 2) Close doors cleanly (~200ms) right after pieces finish rising (0.22 + 0.38 + stagger)
+        const closeAt = 0.22 + 0.38 + (order * 0.07) + 0.04;
+        tl.to(dL.position, { x: -0.315, duration: 0.20, ease: "power2.inOut" }, closeAt);
+        tl.to(dR.position, { x:  0.315, duration: 0.20, ease: "power2.inOut" }, closeAt);
+      });
+      if (onOpen) gsap.delayedCall(0.22, onOpen);
+      const totalDur = 0.22 + 0.38 + Math.max(0, count - 1) * 0.07 + 0.26;
+      if (onClosed) gsap.delayedCall(totalDur, onClosed);
+    },
+    pressBooster(){},
+    setBoosterState(){}
   };
 }
 
-// ---------- Voxel Block Village ----------
-// Everything built from colored cubes: houses, trees, cafe, bin, citizens, dragon.
+// ---------- Voxel Block Materials (Color Block Jam High-Contrast Plastic + 6 Skins) ----------
 const VB = BLOCK_COLORS;
 function vmat(color, opts={}){
-  return new THREE.MeshStandardMaterial({ color, roughness: opts.rough ?? 0.32, metalness: opts.metal ?? 0.05,
+  return new THREE.MeshStandardMaterial({ color, roughness: opts.rough ?? 0.30, metalness: opts.metal ?? 0.05,
     envMapIntensity: opts.env ?? 1.0,
     emissive: opts.emissive ?? 0x000000, emissiveIntensity: opts.ei ?? 0 });
 }
-// CBJ-grade glazed plastic: physical clearcoat = thick candy-shell varnish on top of saturated color.
+// Fast MeshStandardMaterial with vertexColors:true (darker shaded sides + crisp dark stud collar -> ZERO extra draw calls!)
 function pmat(color, opts={}){
-  return new THREE.MeshPhysicalMaterial({
+  return new THREE.MeshStandardMaterial({
     color,
-    roughness: opts.rough ?? 0.16,
-    metalness: opts.metal ?? 0.0,
-    clearcoat: opts.cc ?? 1.0,
-    clearcoatRoughness: opts.ccr ?? 0.07,
-    envMapIntensity: opts.env ?? 1.3,
+    vertexColors: true,
+    roughness: opts.rough ?? 0.24,
+    metalness: opts.metal ?? 0.06,
+    envMapIntensity: opts.env ?? 0.85,
     emissive: opts.emissive ?? 0x000000,
     emissiveIntensity: opts.ei ?? 0
   });
 }
-const SKIN_MATS = {}; // cached materials per skin id
+const SKIN_MATS = {};
+const SKIN_TOP_MATS = {};
+
+function shiftHex(hex, factor){
+  const c = new THREE.Color(hex);
+  if (factor > 1) {
+    c.lerp(new THREE.Color(0xffffff), Math.min(0.25, factor - 1));
+  } else {
+    c.multiplyScalar(factor);
+  }
+  return c.getHex();
+}
+
 export function blockMat(skin, colorIdx){
   const key = skin + "_" + colorIdx;
   if (SKIN_MATS[key]) return SKIN_MATS[key];
   const base = VB[colorIdx % VB.length];
   let m;
   switch(skin){
-    case "neon":   m = pmat(base, { emissive: base, ei: 0.55, rough: 0.22, env: 1.3 }); break;
-    case "diamond":m = new THREE.MeshPhysicalMaterial({ color: base, roughness: 0.05, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.05, transmission: 0.35, thickness: 0.6, envMapIntensity: 1.4 }); break;
-    case "gold":   m = pmat(0xd4af37, { metal: 0.9, rough: 0.15, env: 1.35, emissive: 0x664400, ei: 0.25 }); break;
-    case "lava":   m = pmat(0xff5a1a, { emissive: 0xff3300, ei: 0.8, rough: 0.32, env: 1.15 }); break;
-    case "sugar":  m = pmat(base, { rough: 0.5, env: 0.95, cc: 0.5, ccr: 0.2 }); break;
-    default:       m = pmat(base, { rough: 0.15, env: 1.4 });
+    case "neon":   m = pmat(base, { emissive: base, ei: 0.45, rough: 0.20, cc: 0.85 }); break;
+    case "diamond":m = new THREE.MeshPhysicalMaterial({ color: base, roughness: 0.06, metalness: 0.12, clearcoat: 1.0, clearcoatRoughness: 0.05, transmission: 0.32, thickness: 0.6 }); break;
+    case "gold":   m = pmat(0xe6a800, { metal: 0.82, rough: 0.20, cc: 0.85, emissive: 0x3a2400, ei: 0.12 }); break;
+    case "lava":   m = pmat(0xd93800, { emissive: 0xff2a00, ei: 0.65, rough: 0.28, cc: 0.65 }); break;
+    case "sugar":  m = pmat(shiftHex(base, 1.14), { rough: 0.42, metal: 0.0, cc: 0.35 }); break;
+    default:       m = pmat(base, { rough: 0.22, metal: 0.0, cc: 0.88, ccr: 0.12, env: 0.72 });
   }
   SKIN_MATS[key] = m;
   return m;
 }
-export function clearBlockMatCache(){ for(const k in SKIN_MATS) delete SKIN_MATS[k]; }
+// Domed Lego stud material (same saturated color + prominent glossy specular highlight!)
+export function blockTopMat(skin, colorIdx){
+  const key = skin + "_" + colorIdx;
+  if (SKIN_TOP_MATS[key]) return SKIN_TOP_MATS[key];
+  const base = VB[colorIdx % VB.length];
+  let m;
+  switch(skin){
+    case "neon":   m = pmat(base, { emissive: base, ei: 0.65, rough: 0.14, cc: 0.96 }); break;
+    case "diamond":m = new THREE.MeshPhysicalMaterial({ color: shiftHex(base, 1.12), roughness: 0.04, metalness: 0.14, clearcoat: 1.0, clearcoatRoughness: 0.04, transmission: 0.28, thickness: 0.45 }); break;
+    case "gold":   m = pmat(0xf5be1a, { metal: 0.85, rough: 0.14, cc: 0.96, emissive: 0x452b00, ei: 0.14 }); break;
+    case "lava":   m = pmat(0xff7700, { emissive: 0xff5500, ei: 0.78, rough: 0.20, cc: 0.85 }); break;
+    case "sugar":  m = pmat(shiftHex(base, 1.14), { rough: 0.34, metal: 0.0, cc: 0.50 }); break;
+    default:       m = pmat(base, { rough: 0.16, metal: 0.0, cc: 1.0, ccr: 0.06, env: 1.0 });
+  }
+  SKIN_TOP_MATS[key] = m;
+  return m;
+}
+export function clearBlockMatCache(){
+  for(const k in SKIN_MATS) delete SKIN_MATS[k];
+  for(const k in SKIN_TOP_MATS) delete SKIN_TOP_MATS[k];
+}
 
-// ---- block citizen: box body + head + legs, walks a loop, chat bubbles ----
+// ---- Well-Proportioned Cute Chibi Voxel Citizen ----
 function makeCitizen(palette, name){
   const g = new THREE.Group();
-  const skin = vmat(0xffd9b3, { rough: 0.5 });
-  const shirt = vmat(palette[0], { rough: 0.3 });
-  const pants = vmat(palette[1], { rough: 0.4 });
-  const body = box(0.34, 0.4, 0.24, shirt, 0, 0.62, 0);
-  const head = box(0.26, 0.26, 0.24, skin, 0, 0.98, 0);
-  const legL = box(0.13, 0.42, 0.15, pants, -0.09, 0.21, 0);
-  const legR = box(0.13, 0.42, 0.15, pants,  0.09, 0.21, 0);
-  // eyes
+  const skin  = vmat(0xffdbb8, { rough: 0.42 });
+  const shirt = vmat(palette[0], { rough: 0.28 });
+  const pants = vmat(palette[1], { rough: 0.38 });
+  const hair  = vmat(palette[2] ?? 0x3b2618, { rough: 0.55 });
+  const shoe  = vmat(0x2a2438, { rough: 0.5 });
+  const body = rbox(0.32, 0.34, 0.22, 0.04, shirt, 0, 0.52, 0);
+  const head = rbox(0.30, 0.28, 0.28, 0.05, skin, 0, 0.86, 0);
+  const cap  = rbox(0.32, 0.10, 0.30, 0.03, hair, 0, 1.02, 0);
+  const legL = box(0.11, 0.32, 0.13, pants, -0.08, 0.20, 0);
+  const legR = box(0.11, 0.32, 0.13, pants,  0.08, 0.20, 0);
+  legL.add(box(0.12, 0.07, 0.16, shoe, 0, -0.15, 0.02));
+  legR.add(box(0.12, 0.07, 0.16, shoe, 0, -0.15, 0.02));
+  const armL = rbox(0.09, 0.26, 0.10, 0.025, shirt, -0.21, 0.53, 0);
+  const armR = rbox(0.09, 0.26, 0.10, 0.025, shirt,  0.21, 0.53, 0);
+  // Voxel coffee cup (visible when visiting Block Street Cafe)
+  const cup = new THREE.Group();
+  cup.add(box(0.09, 0.13, 0.09, vmat(0xffffff, { rough: 0.25 }), 0, 0, 0));
+  cup.add(box(0.11, 0.028, 0.11, vmat(0x6b3f1d, { rough: 0.4 }), 0, 0.075, 0));
+  cup.position.set(0.22, 0.48, 0.16);
+  cup.visible = false;
+  // Cute eyes
   const eyeM = new THREE.MeshBasicMaterial({ color: 0x1a1030 });
-  const eL = box(0.035, 0.05, 0.02, eyeM, -0.06, 1.0, 0.125);
-  const eR = box(0.035, 0.05, 0.02, eyeM,  0.06, 1.0, 0.125);
-  g.add(body, head, legL, legR, eL, eR);
-  g.userData = { legL, legR, body, head, phase: Math.random()*6.28, name, bubbleT: 0, chatting: false };
+  const eL = box(0.038, 0.052, 0.02, eyeM, -0.068, 0.87, 0.142);
+  const eR = box(0.038, 0.052, 0.02, eyeM,  0.068, 0.87, 0.142);
+  g.add(body, head, cap, legL, legR, armL, armR, cup, eL, eR);
+  g.userData = { legL, legR, armL, armR, body, head, cup, name };
   return g;
 }
 
+// ---------- Clean Portrait Backdrop (Village/Dragon decor removed -> 0 WebGL draw calls, CSS purple-blue gradient!) ----------
 export function buildVillage(scene){
   const g = new THREE.Group();
-  scene.add(g);
-  const V = VB;
-  const M = i => vmat(V[i % V.length]);
-
-  // ground: big block plaza
-  const ground = box(30, 0.6, 22, vmat(0x3fae5a, { rough: 0.8 }), 0, -0.55, 2);
-  g.add(ground);
-  // checker plaza tiles
-  for(let ix=-4;ix<=4;ix++) for(let iz=-2;iz<=3;iz++){
-    if((ix+iz)%2===0) continue;
-    const t = box(1.4, 0.06, 1.4, vmat(ix%2?0x359a4e:0x46b968,{rough:0.85}), ix*1.45, -0.21, iz*1.45+1);
-    g.add(t);
-  }
-
-  // ---- block houses (walls + slab roofs + door + windows) ----
-  function house(x, z, w, d, h, wallC, roofC, ry=0){
-    const grp = new THREE.Group(); grp.position.set(x,0,z); grp.rotation.y = ry;
-    grp.add(box(w, h, d, M(wallC), 0, h/2-0.2, 0));
-    grp.add(box(w+0.3, 0.22, d+0.3, M(roofC), 0, h-0.2+0.11, 0));       // roof slab
-    grp.add(box(w*0.5, h*0.55, 0.1, M(2), 0, h*0.3-0.2, d/2+0.02));    // door
-    grp.add(box(0.3, 0.3, 0.1, vmat(0xbfe8ff,{rough:0.1,emissive:0x88ccff,ei:0.35}), -w*0.25, h*0.62, d/2+0.02));
-    grp.add(box(0.3, 0.3, 0.1, vmat(0xbfe8ff,{rough:0.1,emissive:0x88ccff,ei:0.35}),  w*0.25, h*0.62, d/2+0.02));
-    g.add(grp);
-  }
-  house(-6.5, -4.5, 2.2, 1.8, 2.2, 0, 4, 0.15);
-  house(-2.8, -5.6, 1.8, 1.6, 1.8, 5, 2, -0.1);
-  house( 3.4, -5.2, 2.4, 1.9, 2.4, 2, 0, 0.08);
-  house( 7.2, -3.6, 1.9, 1.7, 2.0, 4, 5, -0.2);
-  house(-8.5,  0.5, 2.0, 1.8, 2.1, 5, 4, 0.3);
-  house( 8.8,  0.8, 2.1, 1.8, 2.2, 0, 2, -0.25);
-
-  // ---- block trees (trunk + cube canopy tiers) ----
-  function tree(x, z, c){
-    const grp = new THREE.Group(); grp.position.set(x,0,z);
-    grp.add(box(0.4, 1.0, 0.4, vmat(0x8a5a2e,{rough:0.8}), 0, 0.3, 0));
-    grp.add(box(1.1, 0.8, 1.1, M(c), 0, 1.25, 0));
-    grp.add(box(0.8, 0.6, 0.8, M((c+2)%6), 0, 1.85, 0));
-    g.add(grp);
-  }
-  tree(-5.4,-2.2,3); tree(5.8,-2.8,1); tree(-7.8,2.6,4); tree(6.9,3.0,0); tree(1.8,-6.6,2); tree(-1.5,-1.7,5);
-
-  // ---- block cafe + trash bin ----
-  const cafe = new THREE.Group(); cafe.position.set(-4.4, 0, 3.6);
-  cafe.add(box(2.0, 1.5, 1.6, M(5), 0, 0.55, 0));
-  cafe.add(box(2.3, 0.18, 1.9, M(0), 0, 1.38, 0));
-  // awning stripes
-  for(let i=0;i<5;i++) cafe.add(box(0.4, 0.06, 0.9, M(i%2?0:3), -0.9+i*0.45, 1.2, 0.85));
-  cafe.add(box(0.5, 0.8, 0.1, M(1), 0, 0.2, 0.82));
-  g.add(cafe);
-  const bin = new THREE.Group(); bin.position.set(-3.0, 0, 4.4);
-  bin.add(box(0.5, 0.8, 0.5, vmat(0x3a4a5a), 0, 0.2, 0));
-  g.add(bin);
-
-  // ---- block citizens walking the plaza ----
-  const citizens = [];
-  const paths = [
-    { pts: [[-6,-2.6],[6,-2.6]], speed: 0.7 },
-    { pts: [[-6,-3.6],[ 6,-3.6]], speed: 0.55 },
-    { pts: [[-5,3.4],[-3.6,3.4]], speed: 0.4 },
-  ];
-  const palettes = [[0,4],[1,5],[2,0]];
-  for(let i=0;i<3;i++){
-    const c = makeCitizen(palettes[i], "cit"+i);
-    c.position.set(paths[i].pts[0][0], 0, paths[i].pts[0][1]);
-    g.add(c); citizens.push({ mesh: c, path: paths[i], t: Math.random(), dir: 1, pause: 0 });
-  }
-  const bubbleTex = (()=>{
-    const cv=document.createElement("canvas"); cv.width=128; cv.height=128;
-    const x=cv.getContext("2d");
-    x.fillStyle="#fff"; x.beginPath(); x.arc(64,56,44,0,7); x.fill();
-    x.beginPath(); x.moveTo(48,96); x.lineTo(64,124); x.lineTo(80,96); x.fill();
-    x.fillStyle="#333"; x.font="bold 34px sans-serif"; x.textAlign="center"; x.textBaseline="middle";
-    x.fillText("...",64,58);
-    const tx=new THREE.CanvasTexture(cv); tx.colorSpace=THREE.SRGBColorSpace; return tx;
-  })();
-  const bubbles = citizens.map(()=>{
-    const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:bubbleTex,transparent:true,depthWrite:false}));
-    sp.scale.set(0.7,0.7,1); sp.visible=false; sp.position.y=1.7;
-    g.add(sp); return sp;
-  });
-
-  // ---- flying Block Dragon ----
-  let dragon = buildBlockDragon(VB[4]);
-  dragon.position.set(0, 3.5, -4.8);
-  g.add(dragon);
-
-  function update(dt, t){
-    for(let i=0;i<citizens.length;i++){
-      const c=citizens[i], u=c.mesh.userData, p=c.path;
-      if(c.pause>0){ c.pause-=dt; if(c.pause<=0) u.chatting=false; bubbles[i].visible=false; }
-      else {
-        c.t += dt * p.speed * 0.14 * c.dir;
-        if(c.t>=1){ c.t=1; c.dir=-1; c.pause=1+Math.random()*2; u.chatting=true; bubbles[i].visible=true; }
-        if(c.t<=0){ c.t=0; c.dir=1; c.pause=0.6+Math.random()*1.6; }
-        const [x0,z0]=p.pts[0], [x1,z1]=p.pts[1];
-        const x=x0+(x1-x0)*c.t, z=z0+(z1-z0)*c.t;
-        c.mesh.position.x=x; c.mesh.position.z=z;
-        c.mesh.rotation.y = c.dir>0 ? Math.PI/2 : -Math.PI/2;
-        const sw=Math.sin(t*10+i)*0.5;
-        u.legL.rotation.x=sw; u.legR.rotation.x=-sw;
-        u.body.position.y=0.62+Math.abs(Math.sin(t*10+i))*0.03;
-        bubbles[i].position.set(x, 1.75+Math.sin(t*3+i)*0.06, z);
+  return {
+    group: g,
+    update(){},
+    dragon: () => null,
+    citizens: [],
+    setDragon(){},
+    celebrate(rocketPool){
+      if (!rocketPool) return;
+      for (let k = 0; k < 3; k++) {
+        gsap.delayedCall(k * 0.08, () => {
+          rocketPool.emitDragonFire((Math.random() - 0.5) * 3.0, 2.2, 0.5, (Math.random() - 0.5) * 3.0, 4.5, 0.5, 5);
+        });
       }
+    },
+    swoopAndBreathe(targetZ, rocketPool, onImpact){
+      if (rocketPool) {
+        for (let k = 0; k < 6; k++) {
+          gsap.delayedCall(k * 0.06, () => {
+            rocketPool.emitDragonFire(0, 3.2, targetZ - 2.6, (Math.random() - 0.5) * 3.6, 0.35, targetZ + (Math.random() - 0.5) * 3.2, 10);
+          });
+        }
+      }
+      gsap.delayedCall(0.32, () => { if (onImpact) onImpact(); });
     }
-    dragon.position.y = 3.5 + Math.sin(t*1.4)*0.35;
-    dragon.position.x = Math.sin(t*0.4)*2.2;
-    dragon.rotation.z = Math.sin(t*1.1)*0.08;
-    const wingL = dragon.userData.wingL, wingR = dragon.userData.wingR;
-    if(wingL){ wingL.rotation.z = 0.5+Math.sin(t*7)*0.5; wingR.rotation.z = -0.5-Math.sin(t*7)*0.5; }
-    if(dragon.userData.tail) dragon.userData.tail.rotation.y = Math.sin(t*2.2)*0.3;
-    if(dragon.userData.head) dragon.userData.head.rotation.y = Math.sin(t*1.8)*0.25;
-  }
-  function setDragon(color){
-    if(dragon.parent) dragon.parent.remove(dragon);
-    dragon = buildBlockDragon(color);
-    dragon.position.set(0, 3.5, -4.8);
-    g.add(dragon);
-  }
-  return { group: g, update, dragon: () => dragon, citizens, setDragon };
+  };
 }
 
-// ---------- Block Dragon (voxel) ----------
-export function buildBlockDragon(color = 0x9d17eb){
+// ---------- Block Dragon (used in 3D Shop Preview only — zero gameplay scene draw calls!) ----------
+export function buildBlockDragon(color = 0xB02BE0){
   const g = new THREE.Group();
-  const body = vmat(color, { rough: 0.22 });
-  const belly = vmat(0xffd24a, { rough: 0.3 });
-  const horn = vmat(0xffe9a8, { rough: 0.35 });
-  const dark = vmat(0x1a1030, { rough: 0.4 });
-
-  const torso = box(0.9, 0.7, 1.5, body, 0, 0, 0);
-  const chest = box(0.7, 0.5, 0.6, belly, 0, -0.05, 0.45);
-  const head = new THREE.Group(); head.position.set(0, 0.25, 0.95);
-  head.add(box(0.62, 0.55, 0.6, body, 0, 0, 0));
-  head.add(box(0.4, 0.3, 0.34, belly, 0, -0.12, 0.38));
-  head.add(box(0.1, 0.16, 0.1, horn, -0.2, 0.4, -0.1));
-  head.add(box(0.1, 0.16, 0.1, horn,  0.2, 0.4, -0.1));
-  const eyeM = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const pupM = new THREE.MeshBasicMaterial({ color: 0x1a1030 });
-  [-0.16,0.16].forEach(sx=>{
-    head.add(box(0.14,0.14,0.06,eyeM,sx,0.1,0.31));
-    head.add(box(0.07,0.07,0.04,pupM,sx,0.1,0.35));
-  });
-  head.add(box(0.34,0.06,0.05,dark,0,-0.24,0.4));
-  g.add(torso, chest, head);
-  g.userData.head = head;
-
-  const tail = new THREE.Group(); tail.position.set(0,0.05,-0.85);
-  for(let i=0;i<4;i++){
-    const sz = 0.5 - i*0.08;
-    const seg = box(sz, sz, 0.55, body, 0, 0, -0.3 - i*0.1);
-    const holder = new THREE.Group();
-    holder.position.set(0, i===0?0:Math.sin(i*0.9)*0.1, -i*0.16);
-    holder.add(seg);
-    if(i===3) holder.add(box(0.2,0.2,0.28,horn,0,0.06,-0.4));
-    tail.add(holder);
-  }
-  g.add(tail); g.userData.tail = tail;
-
-  const wingGeo = new THREE.BoxGeometry(1.15, 0.08, 0.75);
-  const wingMat = vmat(0xff7a4d,{rough:0.3});
-  const wingL = new THREE.Mesh(wingGeo, wingMat);
-  wingL.position.set(-0.9, 0.32, -0.1); wingL.rotation.z = 0.55;
-  const wingR = new THREE.Mesh(wingGeo, wingMat);
-  wingR.position.set(0.9, 0.32, -0.1); wingR.rotation.z = -0.55; wingR.scale.x=-1;
+  const body  = pmat(color, { rough: 0.22, cc: 0.85 });
+  const belly = vmat(0xffd24a, { rough: 0.30 });
+  const horn  = vmat(0xffe9a8, { rough: 0.32 });
+  const dark  = vmat(0x1a1030, { rough: 0.40 });
+  g.add(box(0.95, 0.72, 1.55, body, 0, 0, 0), box(0.74, 0.50, 0.65, belly, 0, -0.06, 0.46));
+  for (let i = 0; i < 4; i++) g.add(box(0.18, 0.22, 0.22, horn, 0, 0.46, 0.42 - i * 0.34));
+  const head = new THREE.Group(); head.position.set(0, 0.26, 0.98);
+  head.add(box(0.64, 0.56, 0.62, body, 0, 0, 0), box(0.44, 0.30, 0.36, belly, 0, -0.12, 0.38));
+  head.add(box(0.12, 0.22, 0.12, horn, -0.22, 0.40, -0.10), box(0.12, 0.22, 0.12, horn, 0.22, 0.40, -0.10));
+  const eyeM = new THREE.MeshBasicMaterial({ color: 0xffffff }), pupM = new THREE.MeshBasicMaterial({ color: 0x1a1030 });
+  [-0.17, 0.17].forEach(sx => { head.add(box(0.15, 0.15, 0.06, eyeM, sx, 0.10, 0.32), box(0.075, 0.075, 0.04, pupM, sx, 0.10, 0.36)); });
+  g.add(head); g.userData.head = head;
+  const wingMat = vmat(0xff7a33, { rough: 0.28 });
+  const wingL = new THREE.Group(); wingL.position.set(-0.46, 0.30, -0.08); wingL.add(box(1.18, 0.10, 0.78, wingMat, -0.58, 0, 0)); wingL.rotation.z = 0.48;
+  const wingR = new THREE.Group(); wingR.position.set(0.46, 0.30, -0.08); wingR.add(box(1.18, 0.10, 0.78, wingMat, 0.58, 0, 0)); wingR.rotation.z = -0.48;
   g.add(wingL, wingR); g.userData.wingL = wingL; g.userData.wingR = wingR;
-
-  [-0.3,0.3].forEach(sx=>{
-    g.add(box(0.22,0.5,0.3,body,sx,-0.55,0.3));
-    g.add(box(0.26,0.12,0.36,dark,sx,-0.82,0.32));
-  });
-  const fireM = new THREE.MeshBasicMaterial({ color: 0xff8830 });
-  [-0.1,0.1].forEach(sx=>{ g.add(box(0.05,0.05,0.05,fireM,sx,-0.02,1.28)); });
   return g;
 }
 
-// ---------- Game Backdrop ----------
-export function buildGameBackdrop(scene){
-  const g = new THREE.Group(); scene.add(g);
-  scene.background = IS_MOBILE_GPU ? new THREE.Color(0x9fdcff) : new THREE.Color(0xbfe6ff);
-  const hillM = [vmat(0x2e8f4e,{rough:0.9}), vmat(0x3aa85e,{rough:0.9}), vmat(0x57c474,{rough:0.9})];
-  for(let i=0;i<14;i++){
-    const h = 1.5 + Math.sin(i*2.7)*1.2 + (i%3)*0.5;
-    g.add(box(2.2+((i*7)%3), h, 2.0, hillM[i%3], -14 + i*2.2, h/2-0.6, -12 - (i%3)*1.5));
+// ---------- Pooled Dragon Fire Melting System (0.9s melt + glowing puddle + 40-point spark Points -> ZERO allocations!) ----------
+export class DragonFireMelt {
+  constructor(scene){
+    this.scene = scene;
+    this.active = [];
+    this.meltPool = [];
+    this.puddlePool = [];
+    const puddleGeo = new THREE.CircleGeometry(CELL * 0.46, 18);
+    puddleGeo.rotateX(-Math.PI / 2);
+
+    for (let i = 0; i < 12; i++) {
+      const mMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff, roughness: 0.25, metalness: 0.05,
+        emissive: 0xff4500, emissiveIntensity: 0, transparent: true, opacity: 1
+      });
+      const grp = new THREE.Group();
+      grp.add(new THREE.Mesh(BLOCK_GEO, mMat), new THREE.Mesh(STUD_GEO, mMat));
+      grp.visible = false;
+      grp.userData.mat = mMat;
+      scene.add(grp);
+      this.meltPool.push(grp);
+
+      const pMat = new THREE.MeshBasicMaterial({
+        color: 0xff6a00, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending
+      });
+      const pud = new THREE.Mesh(puddleGeo, pMat);
+      pud.visible = false;
+      pud.userData.mat = pMat;
+      scene.add(pud);
+      this.puddlePool.push(pud);
+    }
+
+    // Single THREE.Points spark emitter (40 fiery sparks max -> 1 draw call!)
+    this.MAX_SPARKS = 40;
+    this.spPos = new Float32Array(this.MAX_SPARKS * 3);
+    this.spVel = new Float32Array(this.MAX_SPARKS * 3);
+    this.spLife = new Float32Array(this.MAX_SPARKS);
+    this.spGeo = new THREE.BufferGeometry();
+    this.spGeo.setAttribute("position", new THREE.BufferAttribute(this.spPos, 3));
+    const spMat = new THREE.PointsMaterial({
+      color: 0xffb833, size: 0.22, transparent: true, opacity: 0.92,
+      depthWrite: false, blending: THREE.AdditiveBlending
+    });
+    this.sparks = new THREE.Points(this.spGeo, spMat);
+    this.sparks.frustumCulled = false;
+    this.sparks.visible = false;
+    scene.add(this.sparks);
+    this.sparkCount = 0;
   }
-  return { group: g, update(){} };
+
+  triggerMelt(items, onDone){
+    // items: [{ x, y, z, colorHex }]
+    let spIdx = 0;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const grp = this.meltPool.pop();
+      const pud = this.puddlePool.pop();
+      if (!grp || !pud) continue;
+      const m = grp.userData.mat;
+      m.color.setHex(it.colorHex);
+      m.emissive.setHex(0xff3d00);
+      m.emissiveIntensity = 0;
+      m.opacity = 1;
+      grp.position.set(it.x, it.y, it.z);
+      grp.scale.set(1, 1, 1);
+      grp.visible = true;
+
+      const pm = pud.userData.mat;
+      pm.opacity = 0;
+      pud.position.set(it.x, it.y + 0.025, it.z);
+      pud.scale.setScalar(0.15);
+      pud.visible = true;
+
+      this.active.push({ grp, pud, age: 0, dur: 0.92, baseHex: it.colorHex });
+
+      // Spawn 4 sparks per melting block (capped at 40)
+      for (let k = 0; k < 4 && spIdx < this.MAX_SPARKS; k++, spIdx++) {
+        this.spPos[spIdx * 3]     = it.x + (Math.random() - 0.5) * 0.45;
+        this.spPos[spIdx * 3 + 1] = it.y + 0.2 + Math.random() * 0.25;
+        this.spPos[spIdx * 3 + 2] = it.z + (Math.random() - 0.5) * 0.45;
+        this.spVel[spIdx * 3]     = (Math.random() - 0.5) * 1.1;
+        this.spVel[spIdx * 3 + 1] = 1.6 + Math.random() * 2.0;
+        this.spVel[spIdx * 3 + 2] = (Math.random() - 0.5) * 1.1;
+        this.spLife[spIdx] = 0.55 + Math.random() * 0.42;
+      }
+    }
+    this.sparkCount = spIdx;
+    this.sparks.visible = spIdx > 0;
+    this.spGeo.setDrawRange(0, spIdx);
+    this.spGeo.attributes.position.needsUpdate = true;
+    if (onDone) gsap.delayedCall(0.95, onDone);
+  }
+
+  isActive(){ return this.active.length > 0 || this.sparkCount > 0; }
+
+  update(dt){
+    if (!this.active.length && !this.sparkCount) return;
+    // Update melting blocks & molten puddles
+    for (let i = this.active.length - 1; i >= 0; i--) {
+      const a = this.active[i];
+      a.age += dt;
+      const t = Math.min(1, a.age / a.dur);
+      const m = a.grp.userData.mat;
+      const pm = a.pud.userData.mat;
+      if (t < 0.25) {
+        // Phase 1: Fiery orange-red emissive glow-up
+        const p = t / 0.25;
+        m.emissiveIntensity = p * 2.6;
+        pm.opacity = p * 0.65;
+        a.pud.scale.setScalar(0.15 + p * 0.65);
+      } else {
+        // Phase 2: Melt downward (scale.y shrinks, scale.x/z spread like molten wax, darkens & fades!)
+        const p = (t - 0.25) / 0.75;
+        const sy = Math.max(0.05, 1.0 - p * 0.94);
+        const sxz = 1.0 + p * 0.38;
+        a.grp.scale.set(sxz, sy, sxz);
+        m.emissiveIntensity = (1 - p) * 2.4 + 0.3;
+        m.color.setRGB(
+          ((a.baseHex >> 16) & 255) / 255 * (1 - p * 0.65),
+          ((a.baseHex >> 8) & 255) / 255 * (1 - p * 0.75),
+          (a.baseHex & 255) / 255 * (1 - p * 0.85)
+        );
+        m.opacity = Math.max(0, 1.0 - p * 1.15);
+        // Molten puddle spreads then fades away
+        const pudFade = p < 0.5 ? 1.0 : Math.max(0, 1.0 - (p - 0.5) * 2.0);
+        pm.opacity = 0.78 * pudFade;
+        a.pud.scale.setScalar(0.8 + p * 0.55);
+      }
+      if (a.age >= a.dur) {
+        a.grp.visible = false;
+        a.pud.visible = false;
+        this.meltPool.push(a.grp);
+        this.puddlePool.push(a.pud);
+        this.active.splice(i, 1);
+      }
+    }
+    // Update single Points sparks
+    if (this.sparkCount > 0) {
+      let alive = 0;
+      for (let i = 0; i < this.sparkCount; i++) {
+        if (this.spLife[i] <= 0) continue;
+        this.spLife[i] -= dt;
+        if (this.spLife[i] > 0) {
+          this.spPos[i * 3]     += this.spVel[i * 3] * dt;
+          this.spPos[i * 3 + 1] += this.spVel[i * 3 + 1] * dt;
+          this.spPos[i * 3 + 2] += this.spVel[i * 3 + 2] * dt;
+          alive++;
+        } else {
+          this.spPos[i * 3 + 1] = -999;
+        }
+      }
+      this.spGeo.attributes.position.needsUpdate = true;
+      if (alive === 0) { this.sparkCount = 0; this.sparks.visible = false; }
+    }
+  }
 }
 
-// ---------- Dragon Preview (shop) ----------
-export function createDragonPreview(canvas){
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !IS_MOBILE_GPU, alpha: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, IS_MOBILE_GPU?1.5:2));
-  renderer.setSize(canvas.clientWidth||260, canvas.clientHeight||210, false);
+// ---------- Pooled LEGO Hammer Smash Animation (1 pre-allocated Hammer mesh + 1 InstancedMesh of 40 crumbs/dust -> <= +2 draw calls, ZERO allocations!) ----------
+const _hDummy = new THREE.Object3D();
+const _hCol = new THREE.Color();
+
+function paintGeoColor(geo, hex){
+  const ni = geo.index ? geo.toNonIndexed() : geo;
+  if (ni !== geo) geo.dispose();
+  const pos = ni.attributes.position;
+  const norm = ni.attributes.normal;
+  const cols = new Float32Array(pos.count * 3);
+  _hCol.setHex(hex);
+  for (let i = 0; i < pos.count; i++) {
+    const ny = norm ? norm.getY(i) : 0.5;
+    const shade = ny > 0.65 ? 1.08 : (ny < -0.5 ? 0.68 : 0.86);
+    cols[i * 3]     = Math.min(1, _hCol.r * shade);
+    cols[i * 3 + 1] = Math.min(1, _hCol.g * shade);
+    cols[i * 3 + 2] = Math.min(1, _hCol.b * shade);
+  }
+  ni.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+  return ni;
+}
+
+function buildLegoHammerGeo(){
+  const parts = [];
+  // Thick LEGO wooden handle (pivot at y = 0, extends up to ~2.1*CELL)
+  const hLen = CELL * 2.15;
+  const handle = new THREE.CylinderGeometry(CELL * 0.14, CELL * 0.16, hLen, 10);
+  handle.translate(0, hLen * 0.5, 0);
+  parts.push(paintGeoColor(handle, 0xd48a3b));
+
+  // Dark rubber grip at bottom of handle
+  const grip = new THREE.CylinderGeometry(CELL * 0.175, CELL * 0.175, CELL * 0.58, 10);
+  grip.translate(0, CELL * 0.30, 0);
+  parts.push(paintGeoColor(grip, 0x2a334a));
+
+  // Chunky rectangular LEGO hammer head (width ~1.55*CELL, height ~0.82*CELL, depth ~0.82*CELL)
+  const headY = hLen + CELL * 0.20;
+  const head = new RoundedBoxGeometry(CELL * 1.58, CELL * 0.82, CELL * 0.82, 2, 0.06);
+  head.translate(0, headY, 0);
+  parts.push(paintGeoColor(head, 0x4b5c7a));
+
+  // Bright silver-steel striking faces on both ends of head
+  for (const sx of [-1, 1]) {
+    const cap = new RoundedBoxGeometry(CELL * 0.22, CELL * 0.88, CELL * 0.88, 2, 0.05);
+    cap.translate(sx * CELL * 0.78, headY, 0);
+    parts.push(paintGeoColor(cap, 0xdce6f5));
+  }
+
+  // Gold collar ring where handle meets head
+  const collar = new THREE.BoxGeometry(CELL * 0.48, CELL * 0.16, CELL * 0.48);
+  collar.translate(0, hLen - CELL * 0.16, 0);
+  parts.push(paintGeoColor(collar, 0xf5c542));
+
+  // 2x2 LEGO studs on top of the hammer head
+  const sOff = CELL * 0.22;
+  for (const dx of [-sOff, sOff]) {
+    for (const dz of [-sOff, sOff]) {
+      const st = new THREE.CylinderGeometry(CELL * 0.13, CELL * 0.13, CELL * 0.10, 10);
+      st.translate(dx, headY + CELL * 0.44, dz);
+      parts.push(paintGeoColor(st, 0x5c7094));
+    }
+  }
+
+  const merged = mergeGeometries(parts, false);
+  parts.forEach(p => p.dispose());
+  return merged;
+}
+
+export class HammerSmash {
+  constructor(scene){
+    this.scene = scene;
+    // 1) Pre-allocated single LEGO Hammer mesh (pivot at handle bottom)
+    const hGeo = buildLegoHammerGeo();
+    const hMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff, vertexColors: true, roughness: 0.28, metalness: 0.25, envMapIntensity: 0.85
+    });
+    this.hammer = new THREE.Mesh(hGeo, hMat);
+    this.hammer.castShadow = false;
+    this.hammer.receiveShadow = false;
+    this.hammer.visible = false;
+    scene.add(this.hammer);
+
+    // 2) Pre-allocated single InstancedMesh for brick crumbs + dust ring puffs (max 40 -> 1 draw call!)
+    this.MAX = 40;
+    this.count = 0;
+    this.px = new Float32Array(this.MAX); this.py = new Float32Array(this.MAX); this.pz = new Float32Array(this.MAX);
+    this.vx = new Float32Array(this.MAX); this.vy = new Float32Array(this.MAX); this.vz = new Float32Array(this.MAX);
+    this.rx = new Float32Array(this.MAX); this.ry = new Float32Array(this.MAX); this.rz = new Float32Array(this.MAX);
+    this.avx = new Float32Array(this.MAX); this.avy = new Float32Array(this.MAX);
+    this.life = new Float32Array(this.MAX); this.maxLife = new Float32Array(this.MAX);
+    this.sc0 = new Float32Array(this.MAX);
+    this.isDust = new Uint8Array(this.MAX);
+    this.floorY = 0.12;
+
+    const cGeo = new THREE.BoxGeometry(CELL * 0.24, CELL * 0.18, CELL * 0.24);
+    const cMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff, roughness: 0.24, metalness: 0.05, envMapIntensity: 0.75
+    });
+    this.crumbs = new THREE.InstancedMesh(cGeo, cMat, this.MAX);
+    this.crumbs.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.crumbs.frustumCulled = false;
+    this.crumbs.count = 0;
+    _hCol.setHex(0xffffff);
+    for (let i = 0; i < this.MAX; i++) this.crumbs.setColorAt(i, _hCol);
+    if (this.crumbs.instanceColor) this.crumbs.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    scene.add(this.crumbs);
+
+    this.anim = null;
+  }
+
+  _emit(x, y, z, vx, vy, vz, hex, sc, dur, dust){
+    if (this.count >= this.MAX) return;
+    const i = this.count++;
+    this.px[i] = x; this.py[i] = y; this.pz[i] = z;
+    this.vx[i] = vx; this.vy[i] = vy; this.vz[i] = vz;
+    this.rx[i] = Math.random() * 6.28; this.ry[i] = Math.random() * 6.28; this.rz[i] = Math.random() * 6.28;
+    this.avx[i] = (Math.random() - 0.5) * 14;
+    this.avy[i] = (Math.random() - 0.5) * 14;
+    this.life[i] = dur; this.maxLife[i] = dur;
+    this.sc0[i] = sc; this.isDust[i] = dust ? 1 : 0;
+    _hCol.setHex(hex);
+    this.crumbs.setColorAt(i, _hCol);
+    if (this.crumbs.instanceColor) this.crumbs.instanceColor.needsUpdate = true;
+  }
+
+  spawnCrumbs(x, y, z, colorHex){
+    // 10-12 colored brick crumbs popping sideways & slightly up (max ~1 cell height), tumbling back to board!
+    const n = 10 + (Math.random() > 0.5 ? 2 : 0);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * 6.283 + (Math.random() - 0.5) * 0.45;
+      const spd = 1.6 + Math.random() * 1.9;
+      const vy = 2.4 + Math.random() * 1.3; // peak height ~vy^2/(2*14.5) <= 0.47 <= 1 cell!
+      this._emit(
+        x + (Math.random() - 0.5) * CELL * 0.45,
+        y + 0.08,
+        z + (Math.random() - 0.5) * CELL * 0.45,
+        Math.cos(a) * spd, vy, Math.sin(a) * spd,
+        colorHex, 0.82 + Math.random() * 0.45, 0.56 + Math.random() * 0.14, false
+      );
+    }
+  }
+
+  spawnDustRing(x, y, z){
+    // 10 pale dust ring puffs expanding outward around impact point
+    const n = 10;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * 6.283;
+      const spd = 2.2 + Math.random() * 0.6;
+      this._emit(
+        x + Math.cos(a) * CELL * 0.25,
+        y + 0.05,
+        z + Math.sin(a) * CELL * 0.25,
+        Math.cos(a) * spd, 0.45 + Math.random() * 0.25, Math.sin(a) * spd,
+        i % 2 === 0 ? 0xf2f6ff : 0xdbe6ff, 0.75, 0.34, true
+      );
+    }
+  }
+
+  trigger(wx, wy, wz, colorHex, onImpact, onSquash, onShatter, onDone){
+    // Position hammer pivot to the right-front of the target block so the head slams cleanly onto (wx, wy, wz) facing camera
+    this.floorY = wy + 0.06;
+    this.hammer.visible = true;
+    this.hammer.position.set(wx + CELL * 1.75, wy + 1.05, wz + CELL * 0.35);
+    this.hammer.rotation.set(0.18, -0.15, 0.35);
+    this.hammer.scale.setScalar(0.01);
+    this.anim = {
+      wx, wy, wz, colorHex, age: 0,
+      impacted: false, shattered: false,
+      onImpact, onSquash, onShatter, onDone
+    };
+  }
+
+  isActive(){ return !!this.anim || this.count > 0; }
+
+  update(dt){
+    if (!this.anim && !this.count) return;
+    // 1) Drive hammer smash timeline (~0.90s total)
+    const a = this.anim;
+    if (a) {
+      a.age += dt;
+      const t = a.age;
+      if (t < 0.12) {
+        // Phase 1 (0..120ms): Appear & pull back (anticipation)
+        const p = t / 0.12;
+        const ep = 1 - (1 - p) * (1 - p);
+        const sc = 0.35 + ep * 0.65;
+        this.hammer.scale.setScalar(sc);
+        this.hammer.position.set(a.wx + CELL * 1.75, a.wy + 0.95 + ep * 0.45, a.wz + CELL * 0.35);
+        this.hammer.rotation.set(0.18, -0.15, 0.10 - ep * 0.48); // pull back right/up
+      } else if (t < 0.22) {
+        // Phase 2 (120..220ms): Fast slam down (ease-in)
+        const p = (t - 0.12) / 0.10;
+        const ep = p * p * p; // strong ease-in
+        this.hammer.scale.setScalar(1);
+        this.hammer.position.set(a.wx + CELL * 1.75, a.wy + 1.40 - ep * 1.02, a.wz + CELL * 0.35);
+        this.hammer.rotation.set(0.18, -0.15, -0.38 + ep * 1.72); // swing head down onto block!
+      } else if (t < 0.32) {
+        // Phase 3 (220..320ms): IMPACT & rapid block squash (1 -> 0.15 y, 1 -> 1.15 xz)
+        if (!a.impacted) {
+          a.impacted = true;
+          this.spawnDustRing(a.wx, a.wy + 0.04, a.wz);
+          if (a.onImpact) a.onImpact();
+        }
+        const p = (t - 0.22) / 0.10;
+        const sy = Math.max(0.15, 1.0 - p * 0.85);
+        const sxz = 1.0 + p * 0.15;
+        if (a.onSquash) a.onSquash(sxz, sy);
+        // Hammer holds firm on crushed block with tiny recoil
+        this.hammer.position.set(a.wx + CELL * 1.75, a.wy + 0.38 - Math.sin(p * Math.PI) * 0.08, a.wz + CELL * 0.35);
+        this.hammer.rotation.set(0.18, -0.15, 1.34 + p * 0.12);
+      } else if (t < 0.90) {
+        // Phase 4 (320..900ms): Shatter into crumbs + hammer lifts up & disappears
+        if (!a.shattered) {
+          a.shattered = true;
+          if (a.onShatter) a.onShatter();
+          this.spawnCrumbs(a.wx, a.wy + 0.10, a.wz, a.colorHex);
+        }
+        const p = (t - 0.32) / 0.58;
+        const lift = p < 0.45 ? (p / 0.45) : 1.0;
+        const fade = p < 0.55 ? 1.0 : Math.max(0.001, 1.0 - (p - 0.55) / 0.45);
+        this.hammer.position.set(a.wx + CELL * 1.75, a.wy + 0.38 + lift * 1.55, a.wz + CELL * 0.35);
+        this.hammer.rotation.set(0.18, -0.15, 1.46 - lift * 0.95);
+        this.hammer.scale.setScalar(fade);
+      } else {
+        this.hammer.visible = false;
+        const done = a.onDone;
+        this.anim = null;
+        if (done) done();
+      }
+    }
+
+    // 2) Update pooled brick crumbs & dust ring puffs (ZERO allocations!)
+    let i = this.count - 1;
+    while (i >= 0) {
+      const lf = this.life[i] - dt;
+      if (lf <= 0) {
+        const last = this.count - 1;
+        if (i !== last) {
+          this.px[i] = this.px[last]; this.py[i] = this.py[last]; this.pz[i] = this.pz[last];
+          this.vx[i] = this.vx[last]; this.vy[i] = this.vy[last]; this.vz[i] = this.vz[last];
+          this.rx[i] = this.rx[last]; this.ry[i] = this.ry[last]; this.rz[i] = this.rz[last];
+          this.avx[i] = this.avx[last]; this.avy[i] = this.avy[last];
+          this.life[i] = this.life[last]; this.maxLife[i] = this.maxLife[last];
+          this.sc0[i] = this.sc0[last]; this.isDust[i] = this.isDust[last];
+          this.crumbs.getColorAt(last, _hCol);
+          this.crumbs.setColorAt(i, _hCol);
+          if (this.crumbs.instanceColor) this.crumbs.instanceColor.needsUpdate = true;
+        }
+        this.count--; i--; continue;
+      }
+      this.life[i] = lf;
+      if (this.isDust[i]) {
+        this.px[i] += this.vx[i] * dt;
+        this.py[i] += this.vy[i] * dt;
+        this.pz[i] += this.vz[i] * dt;
+        this.vx[i] *= 0.88; this.vz[i] *= 0.88;
+      } else {
+        this.vy[i] -= 14.5 * dt;
+        this.px[i] += this.vx[i] * dt;
+        this.py[i] += this.vy[i] * dt;
+        this.pz[i] += this.vz[i] * dt;
+        if (this.py[i] < this.floorY) {
+          this.py[i] = this.floorY;
+          this.vy[i] = Math.abs(this.vy[i]) * 0.34;
+          this.vx[i] *= 0.72; this.vz[i] *= 0.72;
+        }
+      }
+      this.rx[i] += this.avx[i] * dt;
+      this.ry[i] += this.avy[i] * dt;
+      const r = lf / this.maxLife[i];
+      const sc = this.sc0[i] * (this.isDust[i] ? (1.15 - r * 0.4) * r : Math.min(1, r * 2.2));
+      _hDummy.position.set(this.px[i], this.py[i], this.pz[i]);
+      _hDummy.rotation.set(this.rx[i], this.ry[i], this.rz[i]);
+      _hDummy.scale.set(sc, this.isDust[i] ? sc * 0.45 : sc, sc);
+      _hDummy.updateMatrix();
+      this.crumbs.setMatrixAt(i, _hDummy.matrix);
+      i--;
+    }
+    this.crumbs.count = this.count;
+    if (this.count > 0) this.crumbs.instanceMatrix.needsUpdate = true;
+  }
+}
+
+// ---------- Pooled Line-Clear Peak Burst System (3 pre-allocated InstancedMeshes: crumbs max 150, sparks max 100, shockwave rings max 16 -> <= +3 draw calls, ZERO allocations!) ----------
+const _bDummy2 = new THREE.Object3D();
+const _bCol2 = new THREE.Color();
+
+export class LineClearBurstPool {
+  constructor(scene){
+    this.C_MAX = 150;
+    this.S_MAX = 100;
+    this.R_MAX = 16;
+
+    // 1) Brick Crumbs (max 150)
+    this.cCount = 0;
+    this.cpx = new Float32Array(this.C_MAX); this.cpy = new Float32Array(this.C_MAX); this.cpz = new Float32Array(this.C_MAX);
+    this.cvx = new Float32Array(this.C_MAX); this.cvy = new Float32Array(this.C_MAX); this.cvz = new Float32Array(this.C_MAX);
+    this.crx = new Float32Array(this.C_MAX); this.cry = new Float32Array(this.C_MAX);
+    this.cavx = new Float32Array(this.C_MAX); this.cavy = new Float32Array(this.C_MAX);
+    this.clife = new Float32Array(this.C_MAX); this.cmax = new Float32Array(this.C_MAX); this.csc = new Float32Array(this.C_MAX);
+    const cGeo = new THREE.BoxGeometry(CELL * 0.22, CELL * 0.18, CELL * 0.22);
+    const cMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.24, metalness: 0.05, envMapIntensity: 0.75 });
+    this.crumbMesh = new THREE.InstancedMesh(cGeo, cMat, this.C_MAX);
+    this.crumbMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.crumbMesh.frustumCulled = false;
+    this.crumbMesh.count = 0;
+
+    // 2) White-Yellow Sparks (max 100)
+    this.sCount = 0;
+    this.spx = new Float32Array(this.S_MAX); this.spy = new Float32Array(this.S_MAX); this.spz = new Float32Array(this.S_MAX);
+    this.svx = new Float32Array(this.S_MAX); this.svy = new Float32Array(this.S_MAX); this.svz = new Float32Array(this.S_MAX);
+    this.slife = new Float32Array(this.S_MAX); this.smax = new Float32Array(this.S_MAX); this.ssc = new Float32Array(this.S_MAX);
+    const sGeo = new THREE.OctahedronGeometry(CELL * 0.11, 0);
+    const sMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+    this.sparkMesh = new THREE.InstancedMesh(sGeo, sMat, this.S_MAX);
+    this.sparkMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.sparkMesh.frustumCulled = false;
+    this.sparkMesh.count = 0;
+
+    // 3) Shockwave Rings + Brief Flash (max 16, additive)
+    this.rCount = 0;
+    this.rpx = new Float32Array(this.R_MAX); this.rpy = new Float32Array(this.R_MAX); this.rpz = new Float32Array(this.R_MAX);
+    this.rlife = new Float32Array(this.R_MAX); this.rmax = new Float32Array(this.R_MAX); this.rsc = new Float32Array(this.R_MAX);
+    const rGeo = new THREE.RingGeometry(CELL * 0.34, CELL * 0.48, 16);
+    rGeo.rotateX(-Math.PI / 2);
+    const rMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff, transparent: true, opacity: 0.72, side: THREE.DoubleSide,
+      depthWrite: false, blending: THREE.AdditiveBlending
+    });
+    this.ringMesh = new THREE.InstancedMesh(rGeo, rMat, this.R_MAX);
+    this.ringMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.ringMesh.frustumCulled = false;
+    this.ringMesh.count = 0;
+
+    _bCol2.setHex(0xffffff);
+    for (let i = 0; i < this.C_MAX; i++) this.crumbMesh.setColorAt(i, _bCol2);
+    for (let i = 0; i < this.S_MAX; i++) this.sparkMesh.setColorAt(i, _bCol2);
+    for (let i = 0; i < this.R_MAX; i++) this.ringMesh.setColorAt(i, _bCol2);
+    if (this.crumbMesh.instanceColor) this.crumbMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    if (this.sparkMesh.instanceColor) this.sparkMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    if (this.ringMesh.instanceColor) this.ringMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    scene.add(this.crumbMesh, this.sparkMesh, this.ringMesh);
+  }
+
+  spawnBurst(x, y, z, colorHex, isCombo = false, isLow = false){
+    const crumbN = isLow ? 4 : (isCombo ? 10 : 8);
+    const sparkN = isLow ? 3 : (isCombo ? 8 : 6);
+    // Brick crumbs radially outward + gentle upward arc (~600ms)
+    for (let k = 0; k < crumbN && this.cCount < this.C_MAX; k++) {
+      const i = this.cCount++;
+      const a = (k / crumbN) * 6.283 + (Math.random() - 0.5) * 0.5;
+      const spd = 1.7 + Math.random() * 2.3;
+      this.cpx[i] = x + (Math.random() - 0.5) * 0.25;
+      this.cpy[i] = y + (Math.random() - 0.5) * 0.2;
+      this.cpz[i] = z + (Math.random() - 0.5) * 0.25;
+      this.cvx[i] = Math.cos(a) * spd;
+      this.cvy[i] = 1.4 + Math.random() * 1.9;
+      this.cvz[i] = Math.sin(a) * spd;
+      this.crx[i] = Math.random() * 6.28; this.cry[i] = Math.random() * 6.28;
+      this.cavx[i] = (Math.random() - 0.5) * 14; this.cavy[i] = (Math.random() - 0.5) * 14;
+      const dur = 0.56 + Math.random() * 0.12;
+      this.clife[i] = dur; this.cmax[i] = dur;
+      this.csc[i] = 0.85 + Math.random() * 0.45;
+      _bCol2.setHex(colorHex);
+      this.crumbMesh.setColorAt(i, _bCol2);
+    }
+    if (this.crumbMesh.instanceColor) this.crumbMesh.instanceColor.needsUpdate = true;
+
+    // Bright white-yellow radial sparks + short center flash
+    for (let k = 0; k < sparkN && this.sCount < this.S_MAX; k++) {
+      const i = this.sCount++;
+      const a = Math.random() * 6.283;
+      const spd = k === 0 ? 0.2 : (2.4 + Math.random() * 2.8);
+      this.spx[i] = x; this.spy[i] = y; this.spz[i] = z;
+      this.svx[i] = Math.cos(a) * spd;
+      this.svy[i] = k === 0 ? 0.2 : (1.5 + Math.random() * 2.4);
+      this.svz[i] = Math.sin(a) * spd;
+      const dur = k === 0 ? 0.14 : (0.38 + Math.random() * 0.20);
+      this.slife[i] = dur; this.smax[i] = dur;
+      this.ssc[i] = k === 0 ? 2.4 : (0.85 + Math.random() * 0.55);
+      _bCol2.setHex(k % 2 === 0 ? 0xffffff : 0xffe066);
+      this.sparkMesh.setColorAt(i, _bCol2);
+    }
+    if (this.sparkMesh.instanceColor) this.sparkMesh.instanceColor.needsUpdate = true;
+
+    // Expanding shockwave ring (~250ms, capped at R_MAX=16)
+    if (this.rCount < this.R_MAX) {
+      const i = this.rCount++;
+      this.rpx[i] = x; this.rpy[i] = y; this.rpz[i] = z;
+      this.rlife[i] = 0.25; this.rmax[i] = 0.25;
+      this.rsc[i] = isCombo ? 2.2 : 1.65;
+      _bCol2.setHex(isCombo ? 0xffe97a : 0xdff6ff);
+      this.ringMesh.setColorAt(i, _bCol2);
+      if (this.ringMesh.instanceColor) this.ringMesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  isActive(){ return this.cCount > 0 || this.sCount > 0 || this.rCount > 0; }
+
+  update(dt){
+    if (!this.cCount && !this.sCount && !this.rCount) return;
+    // 1) Crumbs
+    let i = this.cCount - 1;
+    while (i >= 0) {
+      const lf = this.clife[i] - dt;
+      if (lf <= 0) {
+        const last = this.cCount - 1;
+        if (i !== last) {
+          this.cpx[i] = this.cpx[last]; this.cpy[i] = this.cpy[last]; this.cpz[i] = this.cpz[last];
+          this.cvx[i] = this.cvx[last]; this.cvy[i] = this.cvy[last]; this.cvz[i] = this.cvz[last];
+          this.crx[i] = this.crx[last]; this.cry[i] = this.cry[last];
+          this.cavx[i] = this.cavx[last]; this.cavy[i] = this.cavy[last];
+          this.clife[i] = this.clife[last]; this.cmax[i] = this.cmax[last]; this.csc[i] = this.csc[last];
+          this.crumbMesh.getColorAt(last, _bCol2); this.crumbMesh.setColorAt(i, _bCol2);
+          if (this.crumbMesh.instanceColor) this.crumbMesh.instanceColor.needsUpdate = true;
+        }
+        this.cCount--; i--; continue;
+      }
+      this.clife[i] = lf;
+      this.cvy[i] -= 11.5 * dt;
+      this.cpx[i] += this.cvx[i] * dt;
+      this.cpy[i] += this.cvy[i] * dt;
+      this.cpz[i] += this.cvz[i] * dt;
+      this.crx[i] += this.cavx[i] * dt;
+      this.cry[i] += this.cavy[i] * dt;
+      const r = lf / this.cmax[i];
+      const sc = this.csc[i] * Math.min(1, r * 1.8);
+      _bDummy2.position.set(this.cpx[i], this.cpy[i], this.cpz[i]);
+      _bDummy2.rotation.set(this.crx[i], this.cry[i], 0);
+      _bDummy2.scale.setScalar(sc);
+      _bDummy2.updateMatrix();
+      this.crumbMesh.setMatrixAt(i, _bDummy2.matrix);
+      i--;
+    }
+    this.crumbMesh.count = this.cCount;
+    if (this.cCount > 0) this.crumbMesh.instanceMatrix.needsUpdate = true;
+
+    // 2) Sparks
+    i = this.sCount - 1;
+    while (i >= 0) {
+      const lf = this.slife[i] - dt;
+      if (lf <= 0) {
+        const last = this.sCount - 1;
+        if (i !== last) {
+          this.spx[i] = this.spx[last]; this.spy[i] = this.spy[last]; this.spz[i] = this.spz[last];
+          this.svx[i] = this.svx[last]; this.svy[i] = this.svy[last]; this.svz[i] = this.svz[last];
+          this.slife[i] = this.slife[last]; this.smax[i] = this.smax[last]; this.ssc[i] = this.ssc[last];
+          this.sparkMesh.getColorAt(last, _bCol2); this.sparkMesh.setColorAt(i, _bCol2);
+          if (this.sparkMesh.instanceColor) this.sparkMesh.instanceColor.needsUpdate = true;
+        }
+        this.sCount--; i--; continue;
+      }
+      this.slife[i] = lf;
+      this.svy[i] -= 8.5 * dt;
+      this.spx[i] += this.svx[i] * dt;
+      this.spy[i] += this.svy[i] * dt;
+      this.spz[i] += this.svz[i] * dt;
+      const r = lf / this.smax[i];
+      _bDummy2.position.set(this.spx[i], this.spy[i], this.spz[i]);
+      _bDummy2.rotation.set(r * 6, r * 8, 0);
+      _bDummy2.scale.setScalar(this.ssc[i] * r);
+      _bDummy2.updateMatrix();
+      this.sparkMesh.setMatrixAt(i, _bDummy2.matrix);
+      i--;
+    }
+    this.sparkMesh.count = this.sCount;
+    if (this.sCount > 0) this.sparkMesh.instanceMatrix.needsUpdate = true;
+
+    // 3) Shockwave Rings
+    i = this.rCount - 1;
+    while (i >= 0) {
+      const lf = this.rlife[i] - dt;
+      if (lf <= 0) {
+        const last = this.rCount - 1;
+        if (i !== last) {
+          this.rpx[i] = this.rpx[last]; this.rpy[i] = this.rpy[last]; this.rpz[i] = this.rpz[last];
+          this.rlife[i] = this.rlife[last]; this.rmax[i] = this.rmax[last]; this.rsc[i] = this.rsc[last];
+          this.ringMesh.getColorAt(last, _bCol2); this.ringMesh.setColorAt(i, _bCol2);
+          if (this.ringMesh.instanceColor) this.ringMesh.instanceColor.needsUpdate = true;
+        }
+        this.rCount--; i--; continue;
+      }
+      this.rlife[i] = lf;
+      const p = 1 - lf / this.rmax[i]; // 0 -> 1
+      const sc = 0.35 + p * this.rsc[i];
+      _bDummy2.position.set(this.rpx[i], this.rpy[i], this.rpz[i]);
+      _bDummy2.rotation.set(0, 0, 0);
+      _bDummy2.scale.set(sc, 1, sc);
+      _bDummy2.updateMatrix();
+      this.ringMesh.setMatrixAt(i, _bDummy2.matrix);
+      i--;
+    }
+    this.ringMesh.count = this.rCount;
+    if (this.rCount > 0) this.ringMesh.instanceMatrix.needsUpdate = true;
+  }
+}
+
+// ---------- Game Backdrop (100% CSS layered gradient + radial halo + bokeh + stars -> 0 WebGL draw calls, 0 per-frame buffer uploads!) ----------
+export function buildGameBackdrop(scene){
+  scene.background = null;
+  return { group: null, update(){} };
+}
+
+// ---------- Unified Live 3D Shop Preview (Handles BOTH Dragons & Block Skins on 1 WebGL Canvas!) ----------
+export function createShopPreview(canvas){
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.8));
+  renderer.setSize(canvas.clientWidth || 260, canvas.clientHeight || 210, false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.02;
+
   const scene = new THREE.Scene();
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, IS_MOBILE_GPU?1.2:0.9));
-  const key = new THREE.DirectionalLight(0xffffff, IS_MOBILE_GPU?1.4:1.0); key.position.set(3,6,4); scene.add(key);
-  const cam = new THREE.PerspectiveCamera(40, 1.24, 0.1, 50); cam.position.set(0,1.2,4.2); cam.lookAt(0,0.4,0);
-  let dragon=null, raf=0;
+  scene.add(new THREE.AmbientLight(0xffffff, 0.58));
+  const key = new THREE.DirectionalLight(0xfffaf2, 1.85); key.position.set(3.5, 6.5, 5); scene.add(key);
+  const fill = new THREE.DirectionalLight(0xd8e8ff, 0.48); fill.position.set(-4, 5, -4); scene.add(fill);
+  const cam = new THREE.PerspectiveCamera(40, (canvas.clientWidth || 260) / (canvas.clientHeight || 210), 0.1, 50);
+  cam.position.set(0, 1.35, 4.1); cam.lookAt(0, 0.25, 0);
+
+  let current = null, mode = "dragon", raf = 0;
+
+  function tick(){
+    raf = requestAnimationFrame(tick);
+    const t = performance.now() * 0.001;
+    if (current) {
+      if (mode === "dragon") {
+        if (current.userData.wingL) {
+          current.userData.wingL.rotation.z = 0.5 + Math.sin(t * 7) * 0.55;
+          current.userData.wingR.rotation.z = -0.5 - Math.sin(t * 7) * 0.55;
+        }
+        current.rotation.y = Math.sin(t * 0.9) * 0.65;
+        current.position.y = -0.25 + Math.sin(t * 1.8) * 0.09;
+      } else {
+        current.rotation.y = t * 0.95;
+        current.rotation.x = 0.28 + Math.sin(t * 1.2) * 0.1;
+        current.position.y = 0.1 + Math.sin(t * 2.0) * 0.07;
+      }
+    }
+    renderer.render(scene, cam);
+  }
+
   return {
-    start(color){
-      if(dragon) scene.remove(dragon);
-      const hex = (typeof color === "number" && color > 0xffffff) ? color : VB[(color|0) % VB.length];
-      dragon = buildBlockDragon(hex);
-      dragon.scale.setScalar(0.9); dragon.position.y = -0.4;
-      scene.add(dragon);
-      const tick = ()=>{ raf=requestAnimationFrame(tick);
-        const t = performance.now()*0.001;
-        if(dragon.userData.wingL){ dragon.userData.wingL.rotation.z=0.5+Math.sin(t*7)*0.55; dragon.userData.wingR.rotation.z=-0.5-Math.sin(t*7)*0.55; }
-        dragon.rotation.y = Math.sin(t*0.8)*0.5;
-        dragon.position.y = -0.4 + Math.sin(t*1.6)*0.08;
-        renderer.render(scene,cam);
-      };
+    showDragon(colorHex){
+      cancelAnimationFrame(raf);
+      if (current) scene.remove(current);
+      mode = "dragon";
+      current = buildBlockDragon(colorHex);
+      current.scale.setScalar(0.92);
+      current.position.y = -0.25;
+      scene.add(current);
+      tick();
+    },
+    showBlockSkin(skinId){
+      cancelAnimationFrame(raf);
+      if (current) scene.remove(current);
+      mode = "block";
+      const grp = new THREE.Group();
+      // 3x2 showcase cluster displaying 6 thick raised-stud Color Block Jam bricks!
+      const coords = [[-1,0],[0,0],[1,0],[-1,1],[0,1],[1,1]];
+      coords.forEach(([gx, gz], idx) => {
+        const tile = new THREE.Group();
+        tile.add(new THREE.Mesh(BLOCK_GEO, blockMat(skinId, idx)));
+        tile.add(new THREE.Mesh(STUD_GEO, blockTopMat(skinId, idx)));
+        tile.position.set(gx * CELL * 1.06, -0.22, (gz - 0.5) * CELL * 1.06);
+        grp.add(tile);
+      });
+      grp.scale.setScalar(1.06);
+      current = grp;
+      scene.add(current);
       tick();
     },
     stop(){ cancelAnimationFrame(raf); }
   };
 }
+export const createDragonPreview = createShopPreview;
 
 export const DRAGON_SKIN_STYLES = [
-  { id:"ruby",    color: VB[0], swatch:"#e6192e", name:"Ruby" },
-  { id:"cobalt",  color: VB[1], swatch:"#0066ff", name:"Cobalt" },
-  { id:"emerald", color: VB[2], swatch:"#00b84d", name:"Emerald" },
-  { id:"gold",    color: VB[3], swatch:"#ffb800", name:"Gold" },
-  { id:"royal",   color: VB[4], swatch:"#9d17eb", name:"Royal" },
+  { id:"ruby",     color: VB[0], swatch:"#e6192e", name:"Ruby" },
+  { id:"sapphire", color: VB[1], swatch:"#0066ff", name:"Sapphire" },
+  { id:"emerald",  color: VB[2], swatch:"#00b84d", name:"Emerald" },
+  { id:"gold",     color: VB[3], swatch:"#ffb800", name:"Gold" },
+  { id:"cosmic",   color: VB[4], swatch:"#9d17eb", name:"Cosmic" },
 ];
