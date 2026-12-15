@@ -48,6 +48,13 @@ export const save = {
   ownedSkins: ["ruby"],
   activeSkin: "ruby",
   rentedSkin: null,   // temporary 1-level rented skin via Rewarded Ad
+  bgTheme: {                       // background theme system
+    selected: "varsayilan_acik_mavi",
+    owned: ["varsayilan_acik_mavi"],
+    bgAll: false,                  // "Tüm Arka Planlar" bundle
+    rent: {},                      // id -> { start: ms, hours: n } (anti-rollback via _clockFloor)
+    _clockFloor: 0
+  },
   sessionStartAt: 0,  // ms timestamp — first 90s of session is ad-free
   dragonPass: false,          // $4.99 season pass ownership
   dragonPassClaims: [],       // claimed tier numbers 1..20
@@ -91,6 +98,7 @@ export function resetSave(){
     receipts:[], sound:true, music:true, haptics:true, lives:5, nextLifeAt:0, lang:"en", lastInterstitialAt:0,
     levelsSinceAd:0, adImmunityUntil:0, rewardedShield:false, winStreak:0,
     ownedSkins:["ruby"], activeSkin:"ruby", rentedSkin:null,
+    bgTheme:{selected:"varsayilan_acik_mavi",owned:["varsayilan_acik_mavi"],bgAll:false,rent:{},_clockFloor:0},
     dragonPass:false, dragonPassClaims:[], wheelDay:"", noAds:false, consecLoss:{level:0,count:0}
   });
   setLang("en"); persist();
@@ -127,6 +135,74 @@ export function rentSkin(id){
 export function clearRentedSkin(){
   if(save.rentedSkin){ save.rentedSkin = null; persist(); }
 }
+
+// ---------- Background themes (data-driven, free/rent/IAP) ----------
+// Anti-rollback clock: _clockFloor only ever moves forward; if the user sets the
+// device clock back, effective "now" stays at the floor so rentals can't be extended.
+export function nowSecure(){
+  if(!save.bgTheme) save.bgTheme = { selected:"varsayilan_acik_mavi", owned:["varsayilan_acik_mavi"], bgAll:false, rent:{}, _clockFloor:0 };
+  const n = Date.now();
+  if(n > (save.bgTheme._clockFloor || 0)) save.bgTheme._clockFloor = n;
+  return Math.max(n, save.bgTheme._clockFloor || 0);
+}
+export function bgThemeOwned(id, access){
+  if(!save.bgTheme) return false;
+  if(access === "free") return true;
+  if(save.bgTheme.bgAll) return true;
+  return Array.isArray(save.bgTheme.owned) && save.bgTheme.owned.includes(id);
+}
+export function bgThemeRentInfo(id){
+  const r = save.bgTheme && save.bgTheme.rent ? save.bgTheme.rent[id] : null;
+  if(!r) return { active:false, hoursLeft:0, totalHours:0 };
+  const end = r.start + r.hours * 3600_000;
+  const now = nowSecure();
+  return { active: now < end, hoursLeft: Math.max(0, (end - now) / 3600_000), totalHours: r.hours };
+}
+// +3h per rewarded ad, hard cap 24h accumulated per theme. Returns false when capped.
+export function rentBgTheme(id, hoursToAdd = 3, capHours = 24){
+  if(!save.bgTheme) save.bgTheme = { selected:"varsayilan_acik_mavi", owned:["varsayilan_acik_mavi"], bgAll:false, rent:{}, _clockFloor:0 };
+  const now = nowSecure();
+  const r = save.bgTheme.rent[id];
+  const info = bgThemeRentInfo(id);
+  if(info.active){
+    const add = Math.min(hoursToAdd, capHours - info.totalHours);
+    if(add <= 0) return false;
+    // keep remaining time, append `add` hours, cap total accumulated at capHours
+    r.start = now - info.hoursLeft * 3600_000;
+    r.hours = Math.min(capHours, info.totalHours + add);
+    persist();
+    return true;
+  }
+  save.bgTheme.rent[id] = { start: now, hours: Math.min(capHours, hoursToAdd) };
+  persist();
+  return true;
+}
+export function ownBgTheme(id){
+  if(!save.bgTheme) save.bgTheme = { selected:"varsayilan_acik_mavi", owned:["varsayilan_acik_mavi"], bgAll:false, rent:{}, _clockFloor:0 };
+  if(!Array.isArray(save.bgTheme.owned)) save.bgTheme.owned = ["varsayilan_acik_mavi"];
+  if(!save.bgTheme.owned.includes(id)) save.bgTheme.owned.push(id);
+  delete save.bgTheme.rent[id]; // owned beats rental
+  persist();
+}
+export function selectBgTheme(id){
+  if(!save.bgTheme) return false;
+  save.bgTheme.selected = id; persist(); return true;
+}
+// Which theme may actually be shown right now (falls back to free default)
+export function activeBgThemeId(){
+  const sel = save.bgTheme && save.bgTheme.selected ? save.bgTheme.selected : "varsayilan_acik_mavi";
+  const t = bgThemeMeta(sel);
+  if(!t || t.erisim === "free" || bgThemeOwned(sel, t.erisim)) return sel;
+  const ri = bgThemeRentInfo(sel);
+  if(ri.active) return sel;
+  return "varsayilan_acik_mavi";
+}
+let _bgMetaCache = null;
+export function bgThemeMeta(id){
+  if(!_bgMetaCache){ try{ _bgMetaCache = (JSON.parse(localStorage.getItem("rocketblock_themes_v1")||"{}")||{}).themes||[]; }catch(e){ _bgMetaCache=[]; } }
+  return _bgMetaCache.find(t => t.id === id) || null;
+}
+export function setBgThemeMeta(themes){ _bgMetaCache = themes || []; }
 // ---------- Block skins (6 voxel looks; gold or rewarded ad) ----------
 export function getBlockSkin(){ return save.blockSkin || "classic"; }
 export function isBlockSkinOwned(id){
@@ -440,6 +516,8 @@ export const iap = {
     }
     if(p==="piggy"){ save.piggyFilled = false; save.piggyGold = 0; }
     if(def.noAds){ save.noAds = true; }
+    if(def.bgTheme){ ownBgTheme(def.bgTheme); }
+    if(def.bgBundle){ if(save.bgTheme) save.bgTheme.bgAll = true; persist(); }
     this._recordReceipt(p, token);
     persist();
     ev.iapSuccess(IAP_PRODUCTS[p]?.sku, IAP_PRODUCTS[p]?.price);
@@ -494,6 +572,8 @@ export const iap = {
     }
     // Local receipt check
     if(save.receipts.some(r => r.p === "vip")){ save.vip = true; persist(); }
+    for(const r of save.receipts||[]){ const d = IAP_PRODUCTS[r.p]; if(d && d.bgTheme) ownBgTheme(d.bgTheme); if(d && d.bgBundle && save.bgTheme) save.bgTheme.bgAll = true; }
+    persist();
     return true;
   }
 };

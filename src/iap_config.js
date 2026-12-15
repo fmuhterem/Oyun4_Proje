@@ -148,7 +148,14 @@ export const IAP_PRODUCTS = {
     gold: 25000,
     boosters: { hammer: 8, shuffle: 8, hline: 4, vline: 4, dragonFire: 5 },
     badgeKey: "badgeBest"
-  }
+  },
+  // ---- Background themes (non-consumable; SKUs must be created in Play Console) ----
+  bg_dragon_cave:   { sku: "com.rocketblock.bg_dragon_cave",   entitlement: "bg_dragon_cave",   price: "$1.99", nonConsumable: true, bgTheme: "ejderha_dagi_magarasi" },
+  bg_emerald_meadow:{ sku: "com.rocketblock.bg_emerald_meadow",entitlement: "bg_emerald_meadow",price: "$1.99", nonConsumable: true, bgTheme: "zumrut_ova" },
+  bg_volcano_heart: { sku: "com.rocketblock.bg_volcano_heart", entitlement: "bg_volcano_heart", price: "$1.99", nonConsumable: true, bgTheme: "volkan_kalbi" },
+  bg_snowy_summit:  { sku: "com.rocketblock.bg_snowy_summit",  entitlement: "bg_snowy_summit",  price: "$1.99", nonConsumable: true, bgTheme: "karli_zirve" },
+  bg_cloud_isles:   { sku: "com.rocketblock.bg_cloud_isles",   entitlement: "bg_cloud_isles",   price: "$1.99", nonConsumable: true, bgTheme: "bulut_adalari" },
+  bg_bundle_all:    { sku: "com.rocketblock.bg_bundle_all",    entitlement: "bg_bundle_all",    price: "$4.99", nonConsumable: true, bgBundle: true }
 };
 
 export const PURCHASE_STATE_PURCHASED = 1;

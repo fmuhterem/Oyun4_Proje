@@ -13,80 +13,18 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
 <style>
   * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html,body { width:100%; height:100%; overflow:hidden;
-    background:#0A1038;
+    background:#cfe6ff;
     font-family:'Trebuchet MS','Segoe UI',system-ui,sans-serif; user-select:none; -webkit-user-select:none; touch-action:none; }
-  /* Deep, calming, reactive CSS-only backdrop (0 WebGL cost!) */
+  /* Static data-driven backdrop: 2 stacked theme layers, 250ms opacity crossfade on theme
+     change ONLY. Zero animations, zero blur, zero WebGL cost — drag frames stay cheap. */
   #bgFX { position:fixed; inset:0; overflow:hidden; pointer-events:none; z-index:0;
-    background:#0A1038; }
-  /* Two stacked gradient layers -> true 3s opacity crossfade on score theme shifts
-     (CSS gradients themselves are NOT transitionable, opacity IS!) */
-  .bg-grad { position:absolute; inset:0; pointer-events:none; opacity:1;
-    transition:opacity 3s ease; }
-  .bg-grad.theme-0 { background:
-      radial-gradient(ellipse 95% 88% at 50% 48%, rgba(0,0,0,0) 46%, rgba(4,6,22,0.58) 100%),
-      linear-gradient(180deg,#1A1245 0%,#16164D 52%,#0A1038 100%); }
-  .bg-grad.theme-1 { background:
-      radial-gradient(ellipse 95% 88% at 50% 48%, rgba(0,0,0,0) 46%, rgba(4,8,24,0.58) 100%),
-      linear-gradient(180deg,#0E1E52 0%,#122866 52%,#08143B 100%); }
-  .bg-grad.theme-2 { background:
-      radial-gradient(ellipse 95% 88% at 50% 48%, rgba(0,0,0,0) 46%, rgba(4,12,24,0.58) 100%),
-      linear-gradient(180deg,#0E284D 0%,#14235C 52%,#08163A 100%); }
-  .bg-grad.theme-3 { background:
-      radial-gradient(ellipse 95% 88% at 50% 48%, rgba(0,0,0,0) 46%, rgba(12,4,22,0.58) 100%),
-      linear-gradient(180deg,#2A1248 0%,#221552 52%,#0F0D38 100%); }
-
-  /* Breathing board aura (#5B3FD0 35% + warm gold-purple glow, ~6s pulse, reacts to line-clear & 80%-full danger!) */
-  #bgHalo { position:absolute; left:50%; top:45%; width:92vmax; height:76vmax;
-    transform:translate(-50%,-50%) scale(1); pointer-events:none; will-change:transform,opacity;
-    background:
-      radial-gradient(ellipse 46% 38% at 50% 50%, rgba(255,204,92,0.16) 0%, rgba(130,96,255,0.22) 42%, rgba(91,63,208,0) 72%),
-      radial-gradient(circle 50% at 50% 50%, rgba(91,63,208,0.35) 0%, rgba(91,63,208,0) 70%);
-    animation:haloBreath 6s ease-in-out infinite alternate;
-    transition:opacity .3s ease, filter .6s ease; }
-  @keyframes haloBreath {
-    from { transform:translate(-50%,-50%) scale(0.96); opacity:0.86; }
-    to   { transform:translate(-50%,-50%) scale(1.04); opacity:1.0; }
-  }
-  #bgFX.burst #bgHalo { opacity:1 !important; transform:translate(-50%,-50%) scale(1.12); transition:transform .16s ease-out, opacity .16s ease-out; }
-  #bgFX.combo-burst #bgHalo { opacity:1 !important; transform:translate(-50%,-50%) scale(1.20);
-    background:
-      radial-gradient(ellipse 50% 42% at 50% 50%, rgba(255,216,102,0.28) 0%, rgba(145,108,255,0.34) 44%, rgba(91,63,208,0) 72%),
-      radial-gradient(circle 54% at 50% 50%, rgba(112,82,255,0.44) 0%, rgba(91,63,208,0) 72%); }
-  #bgFX.danger #bgHalo {
-    background:
-      radial-gradient(ellipse 48% 40% at 50% 50%, rgba(255,112,67,0.22) 0%, rgba(214,62,82,0.26) 44%, rgba(91,63,208,0) 72%),
-      radial-gradient(circle 50% at 50% 50%, rgba(196,56,74,0.32) 0%, rgba(91,63,208,0) 70%); }
-
-  /* 3-Layer Parallax Bokeh (6 large soft glowing orbs, purple/blue/pink-orange, opacity 0.08-0.18, 20-40s slow drift) */
-  .bg-orb { position:absolute; border-radius:50%; pointer-events:none; will-change:transform;
-    animation:orbDrift 26s ease-in-out infinite alternate; }
-  .bg-orb.o1 { width:260px; height:260px; left:-70px; top:8%; opacity:0.15; animation-duration:28s;
-    background:radial-gradient(circle, rgba(138,108,255,0.95) 0%, rgba(91,63,208,0.28) 50%, transparent 72%); }
-  .bg-orb.o2 { width:300px; height:300px; right:-95px; top:18%; opacity:0.14; animation-duration:36s; animation-delay:-7s;
-    background:radial-gradient(circle, rgba(255,148,178,0.90) 0%, rgba(255,168,102,0.24) 52%, transparent 72%); }
-  .bg-orb.o3 { width:220px; height:220px; left:6%; bottom:10%; opacity:0.13; animation-duration:24s; animation-delay:-12s;
-    background:radial-gradient(circle, rgba(82,164,255,0.95) 0%, rgba(58,102,224,0.24) 50%, transparent 72%); }
-  .bg-orb.o4 { width:240px; height:240px; right:4%; bottom:14%; opacity:0.12; animation-duration:32s; animation-delay:-16s;
-    background:radial-gradient(circle, rgba(168,112,255,0.90) 0%, rgba(108,72,220,0.22) 52%, transparent 72%); }
-  .bg-orb.o5 { width:170px; height:170px; left:38%; top:4%; opacity:0.10; animation-duration:22s; animation-delay:-4s;
-    background:radial-gradient(circle, rgba(255,196,118,0.85) 0%, rgba(255,130,150,0.20) 50%, transparent 72%); }
-  .bg-orb.o6 { width:190px; height:190px; left:52%; bottom:4%; opacity:0.11; animation-duration:39s; animation-delay:-20s;
-    background:radial-gradient(circle, rgba(102,196,255,0.85) 0%, rgba(72,118,240,0.20) 50%, transparent 72%); }
-  @keyframes orbDrift {
-    from { transform:translate3d(0, 0, 0) scale(0.96); }
-    to   { transform:translate3d(26px, -30px, 0) scale(1.08); }
-  }
-
-  /* 28 Subtle CSS Stars (some gently twinkling, low-profile halves count to 14 & hides bokeh!) */
-  #bgStars { position:absolute; inset:0; pointer-events:none; }
-  .bg-star { position:absolute; width:2.5px; height:2.5px; border-radius:50%; background:#e6ecff; opacity:0.32; }
-  .bg-star.big { width:3.5px; height:3.5px; background:#fff4cc; opacity:0.42; }
-  .bg-star.twk { animation:starTwinkle 5.5s ease-in-out infinite alternate; will-change:opacity; }
-  @keyframes starTwinkle { from{opacity:0.14} to{opacity:0.62} }
-  body.low-profile .bg-orb { display:none; }
-  body.low-profile .bg-star:nth-child(even) { display:none; }
-  /* While dragging: freeze ALL backdrop CSS animations (zero compositor cost) */
-  body.bg-paused .bg-orb, body.bg-paused .bg-star.twk, body.bg-paused #bgHalo { animation-play-state:paused !important; }
+    background:#bcd9f7; }
+  .bg-stack { position:absolute; inset:0; opacity:0; }
+  .bg-stack-inner { position:absolute; inset:0; }
+  .bg-layer { position:absolute; inset:0; }
+  /* subtle dark contour behind the board so it pops on light themes */
+  #bgFX::after { content:""; position:absolute; inset:0; pointer-events:none;
+    background:radial-gradient(ellipse 78% 66% at 50% 46%, rgba(20,30,60,0) 58%, rgba(20,30,60,0.16) 100%); }
   /* ?debug pad hit-area overlay */
   .pad-debug { position:fixed; z-index:80; pointer-events:none; display:none;
     border:2px dashed rgba(77,255,158,.75); background:rgba(77,255,158,.10); border-radius:10px; }
@@ -341,12 +279,8 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   <div class="boot-label">YÜKLENİYOR…</div>
 </div>
 <div id="bgFX">
-  <div class="bg-grad theme-0" id="bgGradA"></div>
-  <div class="bg-grad" id="bgGradB" style="opacity:0"></div>
-  <div id="bgHalo"></div>
-  <div class="bg-orb o1"></div><div class="bg-orb o2"></div><div class="bg-orb o3"></div>
-  <div class="bg-orb o4"></div><div class="bg-orb o5"></div><div class="bg-orb o6"></div>
-  <div id="bgStars"></div>
+  <div class="bg-stack" id="bgStackA"></div>
+  <div class="bg-stack" id="bgStackB"></div>
 </div>
 <div id="app"></div>
 <div id="hud" style="display:none">
@@ -357,6 +291,7 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     <div class="pill-stat" id="scorePillTap" style="cursor:pointer;pointer-events:auto">🏆 <b id="scoreBig">0</b></div>
     <div class="pill-stat" id="scoreSub">Best 0</div>
     <div class="chip clickable" id="hudGoldChip" style="padding:5px 10px;font-size:13px">🪙 <b id="hudGoldVal">0</b><span class="plus-dot">+</span></div>
+    <div class="chip" id="bgRentBadge" style="display:none;padding:5px 10px;font-size:12px;pointer-events:none">🌄 <b id="bgRentVal"></b></div>
     <div style="flex:1"></div>
     <button class="btn small secondary" id="btnPause" style="padding:6px 10px">⏸</button>
     <button class="btn small secondary" id="btnSound" style="padding:6px 10px">🔊</button>
@@ -439,6 +374,8 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     <div class="skin-grid" id="dragonSkinsGrid"></div>
     <div class="shop-section"><span id="s_skinsTitle">🧱 BLOCK SKINS</span></div>
     <div class="grid2" id="blockSkinsGrid"></div>
+    <div class="shop-section"><span id="s_bgTitle">🌄 BACKGROUNDS</span></div>
+    <div class="skin-grid" id="bgThemesGrid" style="grid-template-columns:repeat(3,1fr)"></div>
     <div class="shop-section"><span id="s_packsTitle">💎 PREMIUM PACKS</span></div>
     <div class="grid2">
       <div class="shop-card gold"><span class="shop-badge" id="b_first">%75 İNDİRİM</span>
@@ -529,6 +466,29 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
       <button class="btn" id="btnBsGold" style="flex:1;font-size:12.5px;padding:10px 8px;background:linear-gradient(180deg,#f5c04e,#b8862f)"></button>
       <button class="btn secondary" id="btnBsAd" style="flex:1;font-size:12.5px;padding:10px 8px">🎬 Ad</button>
     </div>
+  </div>
+</div>
+
+<div class="overlay" id="bgPreviewOverlay">
+  <div class="panel royal" style="max-width:min(94vw,560px);position:relative">
+    <button id="btnBgClose" style="position:absolute;top:12px;right:12px;width:36px;height:36px;border-radius:50%;border:2px solid #ffd24a;background:#c7002b;color:#fff;font-weight:900;font-size:18px;cursor:pointer;z-index:2">✕</button>
+    <h2 id="bp_title" style="margin-top:0">🌄 Background</h2>
+    <p id="bp_desc" style="margin:2px 0 8px;font-size:12.5px"></p>
+    <div id="bp_preview" style="position:relative;border-radius:16px;overflow:hidden;border:2px solid rgba(255,210,74,.55);height:180px;margin-bottom:10px">
+      <div id="bp_preview_bg" style="position:absolute;inset:0"></div>
+      <div style="position:absolute;left:50%;bottom:8px;transform:translateX(-50%);display:flex;gap:5px">
+        <div style="width:34px;height:34px;border-radius:9px;background:linear-gradient(180deg,#3fa9f5,#1c64c8);border:2px solid #fff3b0;box-shadow:0 3px 8px rgba(0,0,0,.4)"></div>
+        <div style="width:34px;height:34px;border-radius:9px;background:linear-gradient(180deg,#ff8a5c,#d63a6e);border:2px solid #fff3b0;box-shadow:0 3px 8px rgba(0,0,0,.4)"></div>
+        <div style="width:34px;height:34px;border-radius:9px;background:linear-gradient(180deg,#7ee08a,#1d9e57);border:2px solid #fff3b0;box-shadow:0 3px 8px rgba(0,0,0,.4)"></div>
+      </div>
+    </div>
+    <button class="btn secondary" id="btnBgTry" style="width:100%;font-size:12.5px;padding:9px 8px;margin-top:8px">▶ Dene (14s)</button>
+    <div class="row" style="gap:8px;margin-top:8px">
+      <button class="btn secondary" id="btnBgRent" style="flex:1;font-size:12.5px;padding:10px 8px">🎬 Ad +3h</button>
+      <button class="btn" id="btnBgBuy" style="flex:1;font-size:12.5px;padding:10px 8px"></button>
+      <button class="btn btn-green" id="btnBgSelect" style="flex:1;font-size:12.5px;padding:10px 8px">✔ Select</button>
+    </div>
+    <div id="bp_status" style="margin-top:8px;font-size:12px;font-weight:800;color:#ffe055;min-height:15px"></div>
   </div>
 </div>
 

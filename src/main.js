@@ -19,8 +19,15 @@ import {
   save, persist, resetSave, addGold, addBooster, useBooster, buyBooster,
   BOOSTER_PRICES, DRAGON_SKINS, getActiveSkin, isSkinOwned, unlockSkin, selectSkin,
   rentSkin, clearRentedSkin, getBlockSkin, isBlockSkinOwned, unlockBlockSkin,
-  selectBlockSkin, fillPiggy, smashPiggy, ads, iap
+  selectBlockSkin, fillPiggy, smashPiggy, ads, iap,
+  bgThemeOwned, bgThemeRentInfo, bgThemeMeta, rentBgTheme, ownBgTheme,
+  selectBgTheme, activeBgThemeId, nowSecure
 } from "./save.js";
+import {
+  initBgThemes, applyBgTheme, applyActiveTheme, previewBgTheme, previewBgThemeEnd,
+  isPreviewing, listBgThemes, getBgTheme, getBgBundle, tickBgTheme,
+  bgThemeStillValid, appliedBgId, bgThemePreviewCss
+} from "./bgthemes.js";
 import { initAudio, sfx, setMuted } from "./audio.js";
 import { analytics, ev } from "./analytics.js";
 import { t, setLang, getLang, LANGS } from "./i18n.js";
@@ -365,7 +372,6 @@ function syncBoardBridges(){
   // Static shadow map: re-bake ONLY when board blocks actually change!
   renderer.shadowMap.needsUpdate = true;
   markDirty();
-  updateBgDanger(nCell);
 }
 function clearBoardMeshes(){
   for(let r = 0; r < SIZE; r++) cellAnimScale[r].fill(1);
@@ -549,6 +555,7 @@ function cameraShake(power = 1){
 
 // ---------------- scoring / clears ----------------
 function afterPlacement(placedCount){
+  if(pendingBgRevert){ pendingBgRevert = false; tickBgTheme(); } // rental expiry lands here — never mid-move
   const clr = findClears(grid);
   const clearN = clr.cells.length;
   const linesCleared = clr.rows + clr.cols;
@@ -558,7 +565,6 @@ function afterPlacement(placedCount){
     const isCombo = (combo >= 2 || linesCleared >= 2);
     score += pts;
     rocketCells(clr.cells, isCombo, pts);
-    triggerBgPulse(isCombo);
     sfx.rocket();
     if(isCombo){
       const mult = Math.max(combo, linesCleared);
@@ -1023,6 +1029,20 @@ let dragDirty = false;
 let dragClientX = 0, dragClientY = 0;
 let dragRect = null;
 let dragFpsN = 0, dragFpsAcc = 0, dragFpsMax = 0; // ?debug drag frame-time stats
+let dragJSAcc = 0, dragJSMax = 0, dragJSN = 0, dragRenAcc = 0, dragRenMax = 0, dragRenN = 0;
+
+const DRAG_DPR_CAP = 1.5; // temporary fill-rate relief while dragging on Mali GPUs
+let dragDprActive = false;
+function effDpr(){ return dragDprActive ? Math.min(dynDpr, DRAG_DPR_CAP) : dynDpr; }
+function setDragDpr(on){
+  if(on === dragDprActive) return;
+  dragDprActive = on;
+  const target = effDpr();
+  if(Math.abs(renderer.getPixelRatio() - target) > 0.01){
+    renderer.setPixelRatio(target);
+    if (composer) composer.setSize(window.innerWidth, window.innerHeight);
+  }
+}
 
 function startDrag(i, cx, cy){
   const piece = tray[i];
@@ -1031,7 +1051,9 @@ function startDrag(i, cx, cy){
   drag = { i, piece, group: dragGroup, valid: false, ox: 0, oy: 0, targetPos: _dragTarget, lastCK: -1, sox: 0, soy: 0, sok: false };
   trayObjs[i].group.visible = false;
   document.body.classList.add("bg-paused"); // freeze CSS backdrop anims while dragging
+  setDragDpr(true); // drop pixel ratio for the drag — restored on release
   dragFpsN = 0; dragFpsAcc = 0; dragFpsMax = 0;
+  dragJSAcc = 0; dragJSMax = 0; dragJSN = 0; dragRenAcc = 0; dragRenMax = 0; dragRenN = 0;
   dragMesh.geometry = getMergedPieceGeo(piece.cells);
   dragMesh.material = blockMat(skinId, piece.color);
   const { w, h } = dims(piece.cells);
@@ -1047,6 +1069,7 @@ function startDrag(i, cx, cy){
   boardAPI.setBoardHighlight(true);
   dragRect = renderer.domElement.getBoundingClientRect();
   dragClientX = cx; dragClientY = cy;
+  if (padDebugEls) padDebugEls.forEach(el => el.style.display = "none"); // no DOM writes during drag
   dragDirty = true;
   sfx.select();
 }
@@ -1111,6 +1134,7 @@ function cancelDrag(){
   drag = null;
   dragDirty = false;
   document.body.classList.remove("bg-paused");
+  setDragDpr(false);
   sfx.invalid();
   const padP = padWorld(i);
   const backFit = trayObjs[i]?.fit || 0.42;
@@ -1135,6 +1159,7 @@ function endDrag(){
   drag = null;
   dragDirty = false;
   document.body.classList.remove("bg-paused");
+  setDragDpr(false);
   if(valid && tryPlace(piece, ox, oy)){
     dragGroup.visible = false;
     tray[i] = null;
@@ -1362,51 +1387,34 @@ function toast(msg){
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.style.opacity = 0, 1800);
 }
-// ---------------- Reactive CSS Backdrop (Score theme shifts every 5000 pts, 300ms clear pulse, 80%-full danger tint, 28 stars) ----------------
-const bgFXEl = $("bgFX");
-const bgGradA = $("bgGradA"), bgGradB = $("bgGradB");
-let curBgTheme = 0, bgFront = 0; // 0 = layer A on top, 1 = layer B on top
-let bgPulseTimer = null;
-(() => {
-  const starBox = $("bgStars");
-  if (!starBox) return;
-  const frag = document.createDocumentFragment();
-  for (let i = 0; i < 28; i++) {
-    const s = document.createElement("div");
-    s.className = "bg-star" + (i % 5 === 0 ? " big" : "") + (i % 3 === 0 ? " twk" : "");
-    // Place stars cleanly around top & bottom framing zones so they frame the board!
-    const topBand = i < 16 ? (3 + (i * 1.45) % 24) : (72 + ((i - 16) * 2.1) % 25);
-    const leftPos = (7 + (i * 37) % 88);
-    s.style.left = leftPos + "%";
-    s.style.top = topBand + "%";
-    if (i % 3 === 0) s.style.animationDelay = (-((i * 1.3) % 5.5)).toFixed(1) + "s";
-    frag.appendChild(s);
+// ---------------- Static data-driven backdrop (themes.json + assets/backgrounds/<id>/*.webp) ----------------
+// Replaces the old animated gradient/orb/star backdrop: ZERO CSS animations now —
+// the only backdrop cost is one static layer composite + a 250ms crossfade on theme change.
+initBgThemes();
+let pendingBgRevert = false;
+setInterval(() => {
+  // Rental expiry: swap immediately outside gameplay; mid-game defer to next placement
+  if(drag) return;
+  if(state === "playing"){ if(!bgThemeStillValid()) pendingBgRevert = true; }
+  else tickBgTheme();
+  updateBgRentBadge();
+}, 1000);
+
+function updateBgRentBadge(){
+  const badge = $("bgRentBadge"), val = $("bgRentVal");
+  if(!badge || !val) return;
+  const id = appliedBgId() || activeBgThemeId();
+  const meta = id ? bgThemeMeta(id) : null;
+  if(!meta || meta.erisim === "free" || bgThemeOwned(id, meta.erisim)) { badge.style.display = "none"; return; }
+  const ri = bgThemeRentInfo(id);
+  if(!ri.active){
+    badge.style.display = "none";
+    if(pendingBgRevert){ pendingBgRevert = false; tickBgTheme(); }
+    return;
   }
-  starBox.appendChild(frag);
-})();
-function updateBgTheme(){
-  if (!bgFXEl || !bgGradA || !bgGradB) return;
-  const idx = Math.floor(score / 5000) % 4;
-  if (idx === curBgTheme) return;
-  curBgTheme = idx;
-  // Smooth 3s crossfade: incoming layer gets the new theme & fades in, outgoing fades out
-  const back = bgFront === 0 ? bgGradB : bgGradA;
-  const front = bgFront === 0 ? bgGradA : bgGradB;
-  back.className = "bg-grad theme-" + idx;
-  back.style.opacity = "1";
-  front.style.opacity = "0";
-  bgFront = 1 - bgFront;
-}
-function updateBgDanger(filledCount){
-  if (!bgFXEl) return;
-  bgFXEl.classList.toggle("danger", filledCount >= 51); // 51/64 = 80%+ full
-}
-function triggerBgPulse(isCombo){
-  if (!bgFXEl) return;
-  bgFXEl.classList.remove("burst", "combo-burst");
-  bgFXEl.classList.add(isCombo ? "combo-burst" : "burst");
-  clearTimeout(bgPulseTimer);
-  bgPulseTimer = setTimeout(() => bgFXEl.classList.remove("burst", "combo-burst"), 300);
+  const h = Math.floor(ri.hoursLeft), m = Math.floor((ri.hoursLeft - h) * 60);
+  val.textContent = `${h}h ${m}m`;
+  badge.style.display = "";
 }
 
 function updateHUD(){
@@ -1415,7 +1423,7 @@ function updateHUD(){
   $("hudGoldVal").textContent = save.gold;
   $("menuGoldVal").textContent = save.gold;
   if(state === "menu") $("menuBest").textContent = `🏆 ${t("go_best")}: ${best}`;
-  updateBgTheme();
+  updateBgRentBadge();
 }
 
 // ---------------- flow ----------------
@@ -1520,6 +1528,124 @@ function renderShop(){
   for(const k of ["hammer", "undo", "rotate", "refresh"]){
     const p = $("p_" + k); if(p) p.textContent = BOOSTER_PRICES[k] + "🪙";
   }
+  renderBgThemes();
+}
+
+// ---------------- Background themes shop tab ----------------
+let bgPreviewId = null;
+function renderBgThemes(){
+  const grid = $("bgThemesGrid");
+  if(!grid) return;
+  grid.innerHTML = "";
+  const sel = save.bgTheme ? save.bgTheme.selected : "varsayilan_acik_mavi";
+  for(const th of listBgThemes()){
+    const owned = bgThemeOwned(th.id, th.erisim);
+    const ri = bgThemeRentInfo(th.id);
+    const isSel = sel === th.id;
+    const tile = document.createElement("div");
+    tile.className = "skin-tile" + (isSel ? " active" : "");
+    const status = th.erisim === "free" ? "FREE" : (owned ? t("owned") : (ri.active ? `⏳ ${Math.ceil(ri.hoursLeft)}h` : (th.erisim === "rent" ? "🎬/💎" : "💎")));
+    tile.innerHTML = `<div class="skin-orb" style="background:${th.onizleme || "#888"}"></div>
+      <div class="skin-lbl">${getLang() === "tr" ? (th.ad || th.id) : (th.adEn || th.ad || th.id)}</div>
+      <div class="skin-st">${isSel ? "✔ " + t("select") : status}</div>`;
+    tile.onclick = () => openBgPreview(th.id);
+    grid.appendChild(tile);
+  }
+  // Bundle card
+  const bundle = getBgBundle();
+  if(bundle){
+    const tile = document.createElement("div");
+    tile.className = "skin-tile" + (save.bgTheme && save.bgTheme.bgAll ? " active" : "");
+    tile.innerHTML = `<div class="skin-orb" style="background:conic-gradient(#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)"></div>
+      <div class="skin-lbl">${getLang() === "tr" ? bundle.ad : (bundle.adEn || bundle.ad)}</div>
+      <div class="skin-st">${save.bgTheme && save.bgTheme.bgAll ? "✔ " + t("owned") : "💎 " + bundleIapPrice()}</div>`;
+    tile.onclick = () => buyBgBundle();
+    grid.appendChild(tile);
+  }
+}
+function bundleIapPrice(){
+  const b = getBgBundle();
+  const prod = b && IAP_PRODUCTS.bg_bundle_all;
+  return prod ? prod.price : "$4.99";
+}
+async function bgThemePriceLabel(theme){
+  // Play Billing localized price when the store is live; falls back to config price
+  try{
+    const C = window.CdvPurchase;
+    if(C && C.store && theme.iapProductId){
+      const p = C.store.get(theme.iapProductId, C.Platform.GOOGLE_PLAY);
+      const offer = p && p.getOffer && p.getOffer();
+      const ph = offer && offer.pricingPhase;
+      if(ph && ph.price) return ph.price;
+    }
+  }catch(_){}
+  const key = theme.iapProductId ? Object.keys(IAP_PRODUCTS).find(k => IAP_PRODUCTS[k].sku === theme.iapProductId) : null;
+  return key ? IAP_PRODUCTS[key].price : "$1.99";
+}
+function openBgPreview(id){
+  const th = getBgTheme(id);
+  if(!th) return;
+  bgPreviewId = id;
+  hideOverlay("#shopOverlay");
+  $("bp_title").textContent = `🌄 ${getLang() === "tr" ? (th.ad || th.id) : (th.adEn || th.ad || th.id)}`;
+  $("bp_desc").textContent = th.erisim === "free" ? "FREE" :
+    (th.erisim === "rent" ? "🎬 Watch ad for +3h (max 24h) · or buy forever" : "💎 Permanent unlock");
+  // Live preview: theme applies to the REAL backdrop behind this translucent panel
+  previewBgTheme(id, 14000);
+  $("bp_preview_bg").style.background = bgThemePreviewCss(id);
+  const owned = bgThemeOwned(id, th.erisim);
+  const rentable = bgThemeRentInfo(id).active; // rented themes are selectable while the rental lasts
+  const isSel = (save.bgTheme && save.bgTheme.selected) === id;
+  $("btnBgRent").style.display = (th.erisim === "rent" && !owned) ? "" : "none";
+  $("btnBgBuy").style.display = (th.erisim !== "free" && !owned) ? "" : "none";
+  $("btnBgSelect").style.display = isSel ? "none" : "";
+  $("btnBgSelect").disabled = !(owned || rentable);
+  const ri = bgThemeRentInfo(id);
+  $("bp_status").textContent = owned ? t("owned")
+    : (ri.active ? `⏳ ${Math.floor(ri.hoursLeft)}h ${Math.floor((ri.hoursLeft % 1) * 60)}m ${t("select")}` : (isSel ? t("select") : ""));
+  bgThemePriceLabel(th).then(p => { const b = $("btnBgBuy"); if(b && bgPreviewId === id) b.textContent = "💎 " + p; });
+  showOverlay("#bgPreviewOverlay");
+}
+$("btnBgTry").onclick = () => {
+  if(!bgPreviewId) return;
+  previewBgTheme(bgPreviewId, 14000); // replay the 14s live trial on the real backdrop
+  toast("▶ " + (getLang() === "tr" ? "14 sn deneme" : "14s trial"));
+};
+$("btnBgClose").onclick = () => { previewBgThemeEnd(); bgPreviewId = null; hideOverlay("#bgPreviewOverlay"); openShop(); };
+$("btnBgSelect").onclick = () => {
+  if(!bgPreviewId) return;
+  const id = bgPreviewId;
+  const th = getBgTheme(id);
+  const usable = bgThemeOwned(id, th.erisim) || bgThemeRentInfo(id).active;
+  $("btnBgClose").onclick(); // ends preview -> restores previous theme
+  if(usable){ selectBgTheme(id); applyActiveTheme(); toast(t("select")); }
+  else toast(t("cantAfford"));
+};
+$("btnBgRent").onclick = async () => {
+  if(!bgPreviewId) return;
+  const id = bgPreviewId;
+  const ok = await ads.showRewarded("bg_theme_rent_" + id);
+  if(!ok){ toast("📵 " + (getLang() === "tr" ? "Reklam hazır değil" : "Ad not ready")); return; }
+  {
+    const added = rentBgTheme(id, 3, 24);
+    toast(added ? "+3h 🌄" : "⏳ 24h limit");
+    renderBgThemes();
+    if(added && (save.bgTheme.selected === id || activeBgThemeId() === id)) applyActiveTheme();
+    updateBgRentBadge();
+  }
+};
+$("btnBgBuy").onclick = async () => {
+  if(!bgPreviewId) return;
+  const id = bgPreviewId;
+  const th = getBgTheme(id);
+  const key = th.iapProductId ? Object.keys(IAP_PRODUCTS).find(k => IAP_PRODUCTS[k].sku === th.iapProductId) : null;
+  if(!key){ toast("—"); return; }
+  const ok = await iap.buy(key);
+  if(ok){ ownBgTheme(id); toast(t("adReward")); $("btnBgClose").onclick(); selectBgTheme(id); applyActiveTheme(); renderBgThemes(); }
+};
+async function buyBgBundle(){
+  const ok = await iap.buy("bg_bundle_all");
+  if(ok){ if(save.bgTheme) save.bgTheme.bgAll = true; persist(); toast(t("adReward")); renderBgThemes(); }
 }
 
 function openPreview(kind, id){
@@ -1833,7 +1959,7 @@ function applyQualityProfile(p, persistProfile = true){
   const maxD = profileMaxDpr(p);
   const minD = Math.min(window.devicePixelRatio || 1, 1.75);
   dynDpr = Math.max(minD, Math.min(dynDpr, maxD));
-  renderer.setPixelRatio(dynDpr);
+  renderer.setPixelRatio(effDpr());
   const wantShadow = p !== "low";
   if (renderer.shadowMap.enabled !== wantShadow) {
     renderer.shadowMap.enabled = wantShadow;
@@ -1907,12 +2033,14 @@ function loop(){
   if (perfHudOn && perfHudEl && perfHudAcc >= 0.5) {
     const fpsNow = fpsFrames / Math.max(0.001, fpsAcc);
     const avgMs = (fpsAcc / Math.max(1, fpsFrames)) * 1000;
-    const dragInfo = dragFpsN ? ` drag:${((dragFpsAcc / dragFpsN) * 1000).toFixed(1)}/${(dragFpsMax * 1000).toFixed(1)}ms` : "";
+    const dragInfo = dragFpsN ? ` drag:${((dragFpsAcc / dragFpsN) * 1000).toFixed(1)}/${(dragFpsMax * 1000).toFixed(1)}ms js:${(dragJSAcc / Math.max(1, dragJSN)).toFixed(1)} ren:${(dragRenAcc / Math.max(1, dragRenN)).toFixed(1)}` : "";
     perfHudEl.textContent = `FPS:${fpsNow.toFixed(0)} avg:${avgMs.toFixed(1)}ms max:${(worstDt * 1000).toFixed(1)}ms${dragInfo}\ncalls:${renderer.info.render.calls} tris:${renderer.info.render.triangles}\ndpr:${dynDpr.toFixed(2)} msaa:${renderer.userData?.msaaSamples ?? 0} [${qualityProfile}]`;
     perfHudAcc = 0;
-    ensurePadDebug();
-    drawPadDebug(computePadRects());
-  } else if (padDebugEls && perfHudAcc >= 0.5) {
+    if (!drag) { // pad-debug overlay writes DOM -> never during drag
+      ensurePadDebug();
+      drawPadDebug(computePadRects());
+    }
+  } else if (padDebugEls && !drag && perfHudAcc >= 0.5) {
     perfHudAcc = 0;
     drawPadDebug(computePadRects()); // hides overlay when ?debug is off
   }
@@ -1949,7 +2077,7 @@ function loop(){
           markDirty();
         } else if (dynDpr > minPhoneDpr) {
           dynDpr = minPhoneDpr;
-          renderer.setPixelRatio(dynDpr);
+          renderer.setPixelRatio(effDpr());
           applyQualityProfile("low", true);
         }
       }
@@ -1960,7 +2088,7 @@ function loop(){
       if (highFpsStreak >= 3 && dynDpr < devCeil) {
         highFpsStreak = 0;
         dynDpr = Math.min(devCeil, Math.round((dynDpr + 0.25) * 100) / 100);
-        renderer.setPixelRatio(dynDpr);
+        renderer.setPixelRatio(effDpr());
         if (dynDpr > 1.75 && qualityProfile === "low") applyQualityProfile("mid", true);
         markDirty();
       }
@@ -1971,17 +2099,26 @@ function loop(){
   }
 
   // Update ONLY active pools (zero wasted CPU/GPU cycles when idle!)
-  updateActiveRockets(dt);
-  updateScorePops(dt);
-  if (rocketParticles.isActive()) rocketParticles.update(dt);
-  if (dragonMelt.isActive()) dragonMelt.update(dt);
-  if (hammerSmash.isActive()) hammerSmash.update(dt);
-  if (lineBurst.isActive()) lineBurst.update(dt);
+  // While dragging: freeze ALL pooled FX + idle anims so the drag frame stays cheap
+  if (!drag) {
+    updateActiveRockets(dt);
+    updateScorePops(dt);
+    if (rocketParticles.isActive()) rocketParticles.update(dt);
+    if (dragonMelt.isActive()) dragonMelt.update(dt);
+    if (hammerSmash.isActive()) hammerSmash.update(dt);
+    if (lineBurst.isActive()) lineBurst.update(dt);
+  }
   // Process pointermove math inside rAF + silky lerp (ZERO mesh raycast, ZERO allocations!)
+  const _dragT0 = drag ? performance.now() : 0;
   processDragInFrame();
   if (drag && dragGroup.visible) {
     dragGroup.position.lerp(drag.targetPos, Math.min(1, dt * 26));
     markDirty();
+  }
+  if (drag) {
+    const _dragT1 = performance.now();
+    dragJSAcc += _dragT1 - _dragT0; dragJSN++;
+    if (_dragT1 - _dragT0 > dragJSMax) dragJSMax = _dragT1 - _dragT0;
   }
   // Rotate mode pulse on tray pieces (skip idle wobble when static so idle render skip works!)
   if (rotateState && !rotateAnimating) {
@@ -2006,7 +2143,7 @@ function loop(){
   if (!hasActivity) return; // True Idle Render Skip -> zero GPU/battery heat on static board!
   renderDirty = false;
 
-  boardAPI.update(t);
+  if (!drag) boardAPI.update(t); // crystal idle spin frozen while dragging (spec: no idle anims mid-drag)
   camera.position.copy(camRig.pos);
   camRig.tgt.lerp(camGoal.tgt, Math.min(1, dt * 3.2));
   if(shakeT > 0){
@@ -2015,8 +2152,14 @@ function loop(){
     camera.position.y += (Math.random() - 0.5) * 0.1 * shakeT * 3;
   }
   camera.lookAt(camRig.tgt);
+  const _renT0 = drag ? performance.now() : 0;
   if (composer) composer.render(dt);
   else renderer.render(scene, camera);
+  if (drag) {
+    const _renT1 = performance.now();
+    dragRenAcc += _renT1 - _renT0; dragRenN++;
+    if (_renT1 - _renT0 > dragRenMax) dragRenMax = _renT1 - _renT0;
+  }
 }
 
 // debug / test handle
@@ -2052,6 +2195,16 @@ window.__rb = {
   world: { village, boardAPI, scene, camera, THREE, gsap, hammerSmash, lineBurst, rocketParticles, dragonMelt },
   cam: () => ({ mode: camMode, pos: camRig.pos.toArray(), goal: camGoal.pos.toArray(), tgt: camRig.tgt.toArray() }),
   dragInfo: () => drag ? { i: drag.i, valid: drag.valid, ox: drag.ox, oy: drag.oy, piece: drag.piece.cells.length } : null,
+  dragStats: () => ({
+    frames: dragFpsN,
+    frameAvgMs: dragFpsN ? +(dragFpsAcc / dragFpsN * 1000).toFixed(1) : 0,
+    frameMaxMs: +(dragFpsMax * 1000).toFixed(1),
+    jsAvgMs: dragJSN ? +(dragJSAcc / dragJSN).toFixed(1) : 0,
+    jsMaxMs: +dragJSMax.toFixed(1),
+    renAvgMs: dragRenN ? +(dragRenAcc / dragRenN).toFixed(1) : 0,
+    renMaxMs: +dragRenMax.toFixed(1),
+    dpr: +dynDpr.toFixed(2), profile: qualityProfile
+  }),
   save: () => save, histLen: () => hist.length,
   debugFillRow: (r = 7, color = 0) => { for(let c = 0; c < SIZE; c++){ grid[r][c] = (color + c) % 8; addCellMesh(c, r, (color + c) % 8); } updateHUD(); },
   debugLaunchRow: (r = 4) => {
