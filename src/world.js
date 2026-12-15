@@ -1219,36 +1219,84 @@ export function buildBlockDragon(color = 0xB02BE0){
   return g;
 }
 
-// ---------- Pooled Dragon Fire Melting System (0.9s melt + glowing puddle + 40-point spark Points -> ZERO allocations!) ----------
+// ---------- Pooled Dragon Fire REAL Melting System ----------
+// Per block (~1.95s, 40-60ms left->right stagger):
+//  a) HEAT 0.30s  — emissive orange-yellow ramp, jitter, steam + fire jet
+//  b) SAG  0.50s  — studs soften/sink, uneven squash & skew, colour -> ember red
+//  c) DRIP 0.60s  — 4-6 teardrop droplets fall, molten puddle grows under the cell
+//  d) COOL 0.55s  — puddle darkens->hardens->shrinks away, sparks + white steam
+// Pools: 12 melt groups (2 meshes each, pre-made materials), 1 droplet InstancedMesh (40),
+// 1 puddle InstancedMesh (16), shared smoke/flame pools, 1 spark Points -> <= +2 new draw calls!
+const _dmDummy = new THREE.Object3D();
+const _dmCol = new THREE.Color();
+const MELT_DUR = 1.95;
+
 export class DragonFireMelt {
-  constructor(scene){
+  constructor(scene, fx = {}){
     this.scene = scene;
+    this.smoke = fx.smoke || null;
+    this.flame = fx.flame || null;
     this.active = [];
     this.meltPool = [];
-    this.puddlePool = [];
-    const puddleGeo = new THREE.CircleGeometry(CELL * 0.46, 18);
-    puddleGeo.rotateX(-Math.PI / 2);
+    this.onDone = null;
 
+    // Puddle InstancedMesh (16 max) — flat emissive discs, per-instance colour
+    const pudGeo = new THREE.CircleGeometry(CELL * 0.56, 20);
+    pudGeo.rotateX(-Math.PI / 2);
+    const pudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.92, depthWrite: false });
+    this.pudMesh = new THREE.InstancedMesh(pudGeo, pudMat, 16);
+    this.pudMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.pudMesh.frustumCulled = false;
+    this.pudMesh.count = 0;
+    _dmCol.setHex(0xff7a1a);
+    for (let i = 0; i < 16; i++) this.pudMesh.setColorAt(i, _dmCol);
+    if (this.pudMesh.instanceColor) this.pudMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    // park all puddle slots at zero scale so nothing renders before first use
+    _dmDummy.position.set(0, -999, 0); _dmDummy.scale.setScalar(0.0001); _dmDummy.rotation.set(0, 0, 0);
+    _dmDummy.updateMatrix();
+    for (let i = 0; i < 16; i++) this.pudMesh.setMatrixAt(i, _dmDummy.matrix);
+    this.pudMesh.count = 0; // hidden until first melt — zero idle draw calls
+    scene.add(this.pudMesh);
+    this.pudFree = [];
+    for (let i = 15; i >= 0; i--) this.pudFree.push(i);
+
+    // Droplet InstancedMesh (40 max, low profile uses 20) — teardrop spheres, per-instance colour
+    const drpGeo = new THREE.SphereGeometry(CELL * 0.11, 8, 6);
+    const drpMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+    this.dMax = 40;
+    this.dripMesh = new THREE.InstancedMesh(drpGeo, drpMat, this.dMax);
+    this.dripMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.dripMesh.frustumCulled = false;
+    this.dripMesh.count = 0;
+    _dmCol.setHex(0xffa030);
+    for (let i = 0; i < this.dMax; i++) this.dripMesh.setColorAt(i, _dmCol);
+    if (this.dripMesh.instanceColor) this.dripMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < this.dMax; i++) this.dripMesh.setMatrixAt(i, _dmDummy.matrix);
+    this.dripMesh.count = 0;
+    scene.add(this.dripMesh);
+    // droplet state: fixed slots, life<=0 = free
+    this.dLife = new Float32Array(this.dMax);
+    this.dMaxLife = new Float32Array(this.dMax);
+    this.dpx = new Float32Array(this.dMax); this.dpy = new Float32Array(this.dMax); this.dpz = new Float32Array(this.dMax);
+    this.dvy = new Float32Array(this.dMax);
+    this.dFloor = new Float32Array(this.dMax);
+    this.dNext = 0;
+
+    // 12 pre-allocated melt block groups: body mesh + stud mesh sharing ONE pre-made material each
     for (let i = 0; i < 12; i++) {
       const mMat = new THREE.MeshStandardMaterial({
         color: 0xffffff, roughness: 0.25, metalness: 0.05,
         emissive: 0xff4500, emissiveIntensity: 0, transparent: true, opacity: 1
       });
+      const body = new THREE.Mesh(BLOCK_GEO, mMat);
+      const stud = new THREE.Mesh(STUD_GEO, mMat);
+      stud.position.y = 0;
       const grp = new THREE.Group();
-      grp.add(new THREE.Mesh(BLOCK_GEO, mMat), new THREE.Mesh(STUD_GEO, mMat));
+      grp.add(body, stud);
       grp.visible = false;
-      grp.userData.mat = mMat;
+      grp.userData = { mat: mMat, body, stud };
       scene.add(grp);
       this.meltPool.push(grp);
-
-      const pMat = new THREE.MeshBasicMaterial({
-        color: 0xff6a00, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending
-      });
-      const pud = new THREE.Mesh(puddleGeo, pMat);
-      pud.visible = false;
-      pud.userData.mat = pMat;
-      scene.add(pud);
-      this.puddlePool.push(pud);
     }
 
     // Single THREE.Points spark emitter (40 fiery sparks max -> 1 draw call!)
@@ -1269,33 +1317,71 @@ export class DragonFireMelt {
     this.sparkCount = 0;
   }
 
-  triggerMelt(items, onDone){
-    // items: [{ x, y, z, colorHex }]
+  _spawnDrip(x, y, z, floorY, colorHex){
+    const i = this.dNext;
+    this.dNext = (this.dNext + 1) % this.dMax;
+    this.dpx[i] = x + (Math.random() - 0.5) * CELL * 0.4;
+    this.dpy[i] = y + 0.15 + Math.random() * 0.2;
+    this.dpz[i] = z + (Math.random() - 0.5) * CELL * 0.4;
+    this.dvy[i] = 0.4 + Math.random() * 0.8;
+    this.dFloor[i] = floorY;
+    const dur = 0.5 + Math.random() * 0.25;
+    this.dLife[i] = dur; this.dMaxLife[i] = dur;
+    _dmCol.setHex(colorHex).lerp(_dmCol.setHex(0xffa030), 0.45);
+    this.dripMesh.setColorAt(i, _dmCol);
+    if (this.dripMesh.instanceColor) this.dripMesh.instanceColor.needsUpdate = true;
+  }
+
+  triggerMelt(items, onDone, isLow = false){
+    // items: [{ x, y, z, colorHex }] — sort left->right for a travelling flame wave (40-60ms stagger)
+    items = items.slice().sort((a, b) => a.x - b.x);
     let spIdx = 0;
+    const dripMax = isLow ? 3 : 5;
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       const grp = this.meltPool.pop();
-      const pud = this.puddlePool.pop();
-      if (!grp || !pud) continue;
-      const m = grp.userData.mat;
+      if (!grp) continue;
+      const ud = grp.userData, m = ud.mat;
       m.color.setHex(it.colorHex);
-      m.emissive.setHex(0xff3d00);
+      m.emissive.setHex(0xff6a00);
       m.emissiveIntensity = 0;
       m.opacity = 1;
       grp.position.set(it.x, it.y, it.z);
+      grp.rotation.set(0, 0, 0);
       grp.scale.set(1, 1, 1);
+      ud.body.scale.set(1, 1, 1);
+      ud.stud.scale.set(1, 1, 1);
+      ud.stud.position.y = 0;
       grp.visible = true;
 
-      const pm = pud.userData.mat;
-      pm.opacity = 0;
-      pud.position.set(it.x, it.y + 0.025, it.z);
-      pud.scale.setScalar(0.15);
-      pud.visible = true;
+      const pudIdx = this.pudFree.length ? this.pudFree.pop() : -1;
+      this.active.push({
+        grp, ud, x: it.x, y: it.y, z: it.z,
+        baseHex: it.colorHex, delay: i * (isLow ? 0.045 : 0.055),
+        age: -i * (isLow ? 0.045 : 0.055), dur: MELT_DUR,
+        pudIdx, drips: 0, dripMax, dripT: 0, steamT: 0, jetDone: false, seed: Math.random() * 6.28,
+        floorY: it.y - 0.10
+      });
 
-      this.active.push({ grp, pud, age: 0, dur: 0.92, baseHex: it.colorHex });
-
-      // Spawn 4 sparks per melting block (capped at 40)
-      for (let k = 0; k < 4 && spIdx < this.MAX_SPARKS; k++, spIdx++) {
+      // One-shot fire jet onto the block once its turn arrives (additive flame pool, +0 draw calls)
+      if (this.flame) {
+        const d = i * (isLow ? 0.045 : 0.055);
+        gsap.delayedCall(d, () => {
+          for (let k = 0; k < (isLow ? 4 : 7); k++) {
+            this.flame.emitFlame(
+              it.x + (Math.random() - 0.5) * 0.5, it.y + 2.0 + Math.random() * 0.5, it.z - 1.4 + (Math.random() - 0.5) * 0.4,
+              (Math.random() - 0.5) * 0.7, -4.2 - Math.random() * 1.6, 1.1 + Math.random() * 0.7,
+              0.9 + Math.random() * 0.5, 0.3 + Math.random() * 0.12,
+              k % 2 ? 0xff7a1a : 0xffd54f
+            );
+          }
+        });
+      }
+    }
+    // Sparks at heat-up moments
+    for (let i = 0; i < items.length && spIdx < this.MAX_SPARKS; i++) {
+      const it = items[i];
+      for (let k = 0; k < 3 && spIdx < this.MAX_SPARKS; k++, spIdx++) {
         this.spPos[spIdx * 3]     = it.x + (Math.random() - 0.5) * 0.45;
         this.spPos[spIdx * 3 + 1] = it.y + 0.2 + Math.random() * 0.25;
         this.spPos[spIdx * 3 + 2] = it.z + (Math.random() - 0.5) * 0.45;
@@ -1309,53 +1395,163 @@ export class DragonFireMelt {
     this.sparks.visible = spIdx > 0;
     this.spGeo.setDrawRange(0, spIdx);
     this.spGeo.attributes.position.needsUpdate = true;
-    if (onDone) gsap.delayedCall(0.95, onDone);
+    const total = (items.length ? items.length - 1 : 0) * (isLow ? 0.045 : 0.055) + MELT_DUR + 0.08;
+    this.onDone = onDone || null;
+    if (onDone) gsap.delayedCall(total, () => { const f = this.onDone; this.onDone = null; if (f) f(); });
   }
 
-  isActive(){ return this.active.length > 0 || this.sparkCount > 0; }
+  isActive(){ return this.active.length > 0 || this.sparkCount > 0 || this.dLife.some(l => l > 0); }
+
+  _writePuddle(a, scale, r, g, b){
+    if (a.pudIdx < 0) return;
+    _dmDummy.position.set(a.x, a.y + 0.03, a.z);
+    _dmDummy.rotation.set(0, 0, 0);
+    _dmDummy.scale.set(scale, 1, scale * (0.85 + 0.15 * Math.sin(a.age * 9 + a.seed)));
+    _dmDummy.updateMatrix();
+    this.pudMesh.setMatrixAt(a.pudIdx, _dmDummy.matrix);
+    _dmCol.setRGB(r, g, b);
+    this.pudMesh.setColorAt(a.pudIdx, _dmCol);
+    this.pudMesh.instanceMatrix.needsUpdate = true;
+    if (this.pudMesh.instanceColor) this.pudMesh.instanceColor.needsUpdate = true;
+  }
 
   update(dt){
-    if (!this.active.length && !this.sparkCount) return;
-    // Update melting blocks & molten puddles
+    if (!this.active.length && !this.sparkCount && !this.dLife.some(l => l > 0)) {
+      if (this.pudMesh.count) this.pudMesh.count = 0;
+      if (this.dripMesh.count) this.dripMesh.count = 0;
+      return;
+    }
+    // Zero-cost when idle: hide instanced pools entirely (no draw calls!)
+    this.pudMesh.count = this.active.some(a => a.pudIdx >= 0) ? 16 : 0;
+    this.dripMesh.count = this.dLife.some(l => l > 0) ? this.dMax : 0;
     for (let i = this.active.length - 1; i >= 0; i--) {
       const a = this.active[i];
       a.age += dt;
-      const t = Math.min(1, a.age / a.dur);
-      const m = a.grp.userData.mat;
-      const pm = a.pud.userData.mat;
-      if (t < 0.25) {
-        // Phase 1: Fiery orange-red emissive glow-up
-        const p = t / 0.25;
-        m.emissiveIntensity = p * 2.6;
-        pm.opacity = p * 0.65;
-        a.pud.scale.setScalar(0.15 + p * 0.65);
-      } else {
-        // Phase 2: Melt downward (scale.y shrinks, scale.x/z spread like molten wax, darkens & fades!)
-        const p = (t - 0.25) / 0.75;
-        const sy = Math.max(0.05, 1.0 - p * 0.94);
-        const sxz = 1.0 + p * 0.38;
-        a.grp.scale.set(sxz, sy, sxz);
-        m.emissiveIntensity = (1 - p) * 2.4 + 0.3;
-        m.color.setRGB(
-          ((a.baseHex >> 16) & 255) / 255 * (1 - p * 0.65),
-          ((a.baseHex >> 8) & 255) / 255 * (1 - p * 0.75),
-          (a.baseHex & 255) / 255 * (1 - p * 0.85)
-        );
-        m.opacity = Math.max(0, 1.0 - p * 1.15);
-        // Molten puddle spreads then fades away
-        const pudFade = p < 0.5 ? 1.0 : Math.max(0, 1.0 - (p - 0.5) * 2.0);
-        pm.opacity = 0.78 * pudFade;
-        a.pud.scale.setScalar(0.8 + p * 0.55);
+      const t = a.age / a.dur; // -stagger .. 1
+      if (t < 0) continue;
+      const tc = Math.min(1, t);
+      const ud = a.ud, m = ud.mat, grp = a.grp;
+      const baseR = ((a.baseHex >> 16) & 255) / 255, baseG = ((a.baseHex >> 8) & 255) / 255, baseB = (a.baseHex & 255) / 255;
+
+      // ---- continuous steam during heat/sag (shared smoke pool, +0 draw calls) ----
+      if (tc < 0.72) {
+        a.steamT += dt;
+        if (a.steamT > 0.10 && this.smoke) {
+          a.steamT = 0;
+          this.smoke.emitSmoke(a.x + (Math.random() - 0.5) * 0.4, a.y + 0.35, a.z + (Math.random() - 0.5) * 0.4,
+            (Math.random() - 0.5) * 0.4, 0.9 + Math.random() * 0.5, (Math.random() - 0.5) * 0.4,
+            0.55 + Math.random() * 0.3, 0.5 + Math.random() * 0.2, 0xaab3c8);
+        }
       }
-      if (a.age >= a.dur) {
-        a.grp.visible = false;
-        a.pud.visible = false;
-        this.meltPool.push(a.grp);
-        this.puddlePool.push(a.pud);
+
+      let px = 0, pz = 0;
+      if (tc < 0.155) {
+        // ===== a) HEAT (~300ms): orange-yellow emissive ramp + jitter =====
+        const p = tc / 0.155;
+        m.emissiveIntensity = p * 2.4;
+        m.emissive.setHex(0xffa030);
+        m.color.setRGB(
+          Math.min(1, baseR + p * 0.55),
+          Math.min(1, baseG * (1 - p * 0.35) + p * 0.30),
+          Math.min(1, baseB * (1 - p * 0.6))
+        );
+        px = Math.sin(a.age * 47 + a.seed) * 0.012 * p;
+        pz = Math.cos(a.age * 39 + a.seed) * 0.012 * p;
+        grp.scale.set(1, 1, 1);
+        ud.body.scale.set(1, 1, 1); ud.stud.scale.set(1, 1, 1); ud.stud.position.y = 0;
+      } else if (tc < 0.155 + 0.256) {
+        // ===== b) SAG (~500ms): studs soften & sink, uneven squash/skew, ember red =====
+        const p = (tc - 0.155) / 0.256;
+        const e = p * p * (3 - 2 * p);
+        m.emissiveIntensity = 2.4 - e * 0.4;
+        m.emissive.setHex(0xff4a00);
+        m.color.setRGB(
+          Math.min(1, baseR * (1 - e * 0.45) + e * 0.85),
+          baseG * (1 - e * 0.7),
+          baseB * (1 - e * 0.85)
+        );
+        // studs melt into the body
+        ud.stud.scale.set(1 + e * 0.15, Math.max(0.08, 1 - e * 0.92), 1 + e * 0.15);
+        ud.stud.position.y = -e * 0.16;
+        ud.body.scale.set(1 + e * 0.22, Math.max(0.18, 1 - e * 0.62 + Math.sin(p * 9 + a.seed) * 0.05), 1 + e * 0.30);
+        grp.rotation.z = Math.sin(p * 5 + a.seed) * 0.10 * e;
+        grp.rotation.x = Math.cos(p * 4 + a.seed) * 0.07 * e;
+        px = Math.sin(a.age * 31 + a.seed) * 0.008;
+        pz = Math.cos(a.age * 27 + a.seed) * 0.008;
+      } else if (tc < 0.155 + 0.256 + 0.308) {
+        // ===== c) DRIP (~600ms): teardrops fall, puddle grows =====
+        const p = (tc - 0.411) / 0.308;
+        m.emissiveIntensity = 2.0 - p * 0.8;
+        m.emissive.setHex(0xff2a00);
+        ud.stud.scale.set(1.15, 0.08, 1.15); ud.stud.position.y = -0.16;
+        ud.body.scale.set(1.28, Math.max(0.10, 0.38 - p * 0.22), 1.38);
+        grp.rotation.z *= 0.96; grp.rotation.x *= 0.96;
+        // spawn drips staggered through the phase
+        const want = Math.min(a.dripMax, Math.floor(p * (a.dripMax + 1)));
+        while (a.drips < want) {
+          a.drips++;
+          this._spawnDrip(a.x, a.y + 0.1, a.z, a.floorY, a.baseHex);
+        }
+        // puddle grows & ripples
+        const ps = 0.25 + Math.min(1, p * 1.4) * 0.85;
+        this._writePuddle(a, ps, 1.0, 0.48 + p * 0.1, 0.10);
+      } else {
+        // ===== d) COOL (~550ms): puddle darkens -> hardens -> shrinks away =====
+        const p = (tc - 0.719) / 0.281;
+        m.emissiveIntensity = Math.max(0, 1.2 * (1 - p * 2.2));
+        // hardened shell in block colour, shrinking
+        const shrink = Math.max(0.001, 1 - p * 1.15);
+        grp.scale.setScalar(shrink);
+        grp.position.y = a.y - p * 0.06;
+        m.color.setRGB(baseR * 0.55, baseG * 0.55, baseB * 0.55);
+        m.opacity = Math.max(0, 1 - p * 0.9);
+        // puddle: bright orange -> dark red -> block-colour crust -> gone
+        let pr, pg, pb, ps;
+        if (p < 0.4) { const q = p / 0.4; pr = 1.0; pg = 0.48 - q * 0.28; pb = 0.08; ps = 1.0 + q * 0.15; }
+        else if (p < 0.75) { const q = (p - 0.4) / 0.35; pr = 0.72 - q * 0.4; pg = 0.20 - q * 0.14; pb = 0.06; ps = 1.15 - q * 0.1; }
+        else { const q = (p - 0.75) / 0.25; pr = baseR * 0.7; pg = baseG * 0.7; pb = baseB * 0.7; ps = Math.max(0.001, 0.9 - q * 0.9); }
+        this._writePuddle(a, ps, pr, pg, pb);
+        if (p > 0.55 && p < 0.6 && this.smoke) {
+          // final white steam puff
+          this.smoke.emitSmoke(a.x, a.y + 0.15, a.z, 0, 1.2, 0, 0.7, 0.4, 0xe8ecf5);
+        }
+      }
+      grp.position.set(a.x + px, (tc >= 0.719 ? a.y - (tc - 0.719) / 0.281 * 0.06 : a.y), a.z + pz);
+      if (t >= 1) {
+        grp.visible = false;
+        if (a.pudIdx >= 0) { this.pudFree.push(a.pudIdx); a.pudIdx = -1; }
+        this.meltPool.push(grp);
         this.active.splice(i, 1);
+        if (!this.active.length) this.pudMesh.count = 0; // last melt done -> drop the draw call
       }
     }
-    // Update single Points sparks
+    // hide puddle instances whose item ended (free-list reuse handles the rest; stale slots scaled to 0)
+    // ---- droplets ----
+    for (let i = 0; i < this.dMax; i++) {
+      if (this.dLife[i] <= 0) continue;
+      this.dLife[i] -= dt;
+      if (this.dLife[i] <= 0) {
+        // park dead droplet far below the board
+        _dmDummy.position.set(0, -999, 0); _dmDummy.scale.setScalar(0.001); _dmDummy.rotation.set(0, 0, 0);
+        _dmDummy.updateMatrix();
+        this.dripMesh.setMatrixAt(i, _dmDummy.matrix);
+        continue;
+      }
+      this.dvy[i] -= 12.5 * dt;
+      this.dpy[i] += this.dvy[i] * dt;
+      let landed = false;
+      if (this.dpy[i] < this.dFloor[i]) { this.dpy[i] = this.dFloor[i]; landed = true; }
+      const stretch = landed ? 0.4 : Math.min(2.2, 1 + Math.abs(this.dvy[i]) * 0.16);
+      const lf = Math.max(0, this.dLife[i] / this.dMaxLife[i]);
+      const sc = 0.9 * Math.min(1, lf * 3) * (landed ? lf : 1);
+      _dmDummy.position.set(this.dpx[i], this.dpy[i], this.dpz[i]);
+      _dmDummy.rotation.set(0, 0, 0);
+      _dmDummy.scale.set(sc, sc * stretch, sc);
+      _dmDummy.updateMatrix();
+      this.dripMesh.setMatrixAt(i, _dmDummy.matrix);
+    }
+    this.dripMesh.instanceMatrix.needsUpdate = true;
+    // ---- sparks (shared Points pool) ----
     if (this.sparkCount > 0) {
       let alive = 0;
       for (let i = 0; i < this.sparkCount; i++) {
@@ -1581,6 +1777,7 @@ export class LineClearBurstPool {
     this.csx = new Float32Array(this.C_MAX); this.csy = new Float32Array(this.C_MAX); this.csz = new Float32Array(this.C_MAX);
     this.cbounced = new Uint8Array(this.C_MAX); // 0=line shard, 1=hammer shard (bounces once), 2=already bounced
     this.cfloorY = 0.12;
+    this.cky = new Float32Array(this.C_MAX);    // per-shard cull height (off-screen rocket shards die early)
     const cGeo = new THREE.BoxGeometry(CELL * 0.22, CELL * 0.18, CELL * 0.22);
     const cMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.24, metalness: 0.05, envMapIntensity: 0.75 });
     this.crumbMesh = new THREE.InstancedMesh(cGeo, cMat, this.C_MAX);
@@ -1657,7 +1854,7 @@ export class LineClearBurstPool {
     }
   }
 
-  spawnBurst(x, y, z, colorHex, isCombo = false, isLow = false){
+  spawnBurst(x, y, z, colorHex, isCombo = false, isLow = false, killY = Infinity){
     const crumbN = isLow ? 6 : (isCombo ? 14 : 11);
     const sparkN = isLow ? 5 : (isCombo ? 10 : 8);
     // 10-14 varied-size colored brick shards bursting radially & tumbling down (~0.7s)
@@ -1680,6 +1877,7 @@ export class LineClearBurstPool {
       this.csy[i] = 0.55 + Math.random() * 0.70;
       this.csz[i] = 0.65 + Math.random() * 0.75;
       this.cbounced[i] = 0;
+      this.cky[i] = killY;
       _bCol2.setHex(colorHex);
       this.crumbMesh.setColorAt(i, _bCol2);
     }
@@ -1738,6 +1936,7 @@ export class LineClearBurstPool {
       this.csy[i] = 0.55 + Math.random() * 0.70;
       this.csz[i] = 0.65 + Math.random() * 0.75;
       this.cbounced[i] = 1;
+      this.cky[i] = Infinity; // hammer shards never leave the board area
       _bCol2.setHex(colorHex);
       this.crumbMesh.setColorAt(i, _bCol2);
     }
@@ -1752,6 +1951,8 @@ export class LineClearBurstPool {
     let i = this.cCount - 1;
     while (i >= 0) {
       const lf = this.clife[i] - dt;
+      // Off-screen cull: rocket shards that flew past the top edge die immediately
+      if (lf > 0 && this.cpy[i] > this.cky[i]) { this.clife[i] = 0.0001; }
       if (lf <= 0) {
         const last = this.cCount - 1;
         if (i !== last) {
@@ -1762,6 +1963,7 @@ export class LineClearBurstPool {
           this.clife[i] = this.clife[last]; this.cmax[i] = this.cmax[last]; this.csc[i] = this.csc[last];
           this.csx[i] = this.csx[last]; this.csy[i] = this.csy[last]; this.csz[i] = this.csz[last];
           this.cbounced[i] = this.cbounced[last];
+          this.cky[i] = this.cky[last];
           this.crumbMesh.getColorAt(last, _bCol2); this.crumbMesh.setColorAt(i, _bCol2);
           if (this.crumbMesh.instanceColor) this.crumbMesh.instanceColor.needsUpdate = true;
         }

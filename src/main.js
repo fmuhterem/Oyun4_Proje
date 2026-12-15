@@ -60,7 +60,7 @@ const backdrop = buildGameBackdrop(scene);
 const village = buildVillage(scene);
 const boardAPI = buildBoard(scene);
 const rocketParticles = new RocketParticlePool(scene);
-const dragonMelt = new DragonFireMelt(scene);
+const dragonMelt = new DragonFireMelt(scene, { smoke: rocketParticles, flame: rocketParticles });
 const lineBurst = new LineClearBurstPool(scene);
 // Hammer reuses lineBurst crumbs/sparks/rings + rocketParticles smoke -> +1 draw call total!
 const hammerSmash = new HammerSmash(scene, { burst: lineBurst, smoke: rocketParticles });
@@ -435,6 +435,18 @@ function showComboBanner(mult){
   comboBannerTimer = setTimeout(() => el.classList.remove("show"), 820);
 }
 
+const _pv = new THREE.Vector3();
+// World-space Y at (wx,wz) whose screen projection lands on ndcY — 2-pass secant solve.
+function worldYForNdcY(wx, wz, ndcY){
+  _pv.set(wx, BOARD_Y + 0.5, wz).project(camera); const y1 = _pv.y;
+  _pv.set(wx, BOARD_Y + 9.0, wz).project(camera); const y2 = _pv.y;
+  const slope = (y2 - y1) / 8.5 || 1e-6;
+  let wy = BOARD_Y + 0.5 + (ndcY - y1) / slope;
+  _pv.set(wx, wy, wz).project(camera);
+  wy += (ndcY - _pv.y) / slope; // one refinement pass
+  return wy;
+}
+
 function spawnRocket(c, r, colorIdx, delay = 0, isCombo = false, popPts = 0){
   let grp = rocketPool.pop();
   if(!grp){
@@ -451,12 +463,19 @@ function spawnRocket(c, r, colorIdx, delay = 0, isCombo = false, popPts = 0){
   if (grp.userData.flameInner) grp.userData.flameInner.visible = true;
   scene.add(grp);
   markDirty();
+  // Fly to the very TOP of the screen (NDC y ~0.92); burst centre stays >= ~1.5 cells inside the top edge!
+  const apexY = worldYForNdcY(p.x, p.z, 0.92);
+  const topY  = worldYForNdcY(p.x, p.z, 0.995);
+  const burstY = Math.min(apexY, topY - CELL * 1.5); // burst centre >= ~1.5 cells inside top edge
+  const flyY = burstY; // rocket comes to rest exactly at burst height — no visual pop
   activeRockets.push({
     grp,
     baseX: p.x,
     baseY: p.y,
     baseZ: p.z,
-    peakH: CELL * (3.35 + Math.random() * 0.35), // ~3.5 cells up, fully visible!
+    flyY,
+    burstY,
+    killY: topY + CELL * 2.0, // off-screen shard cull height
     colorHex: BLOCK_COLORS[colorIdx % BLOCK_COLORS.length],
     age: -delay,
     emitAcc: 0,
@@ -476,33 +495,33 @@ function updateActiveRockets(dt){
     const t = rk.age;
     const fOut = g.userData.flameOuter;
     const fIn = g.userData.flameInner;
-    if(t < 0.40){
-      // Phase 1 (0..400ms): Ease-in accelerating rocket launch (~3.5 cells up) with live fire & dark-gray smoke trail!
-      const p = t / 0.40;
-      const ep = p * p * 0.72 + p * 0.28; // punchy accelerating ease-in
-      g.position.set(rk.baseX, rk.baseY + ep * rk.peakH, rk.baseZ);
+    if(t < 0.70){
+      // Phase 1 (0..700ms): strong ease-in rocket launch all the way to the TOP of the screen + live fire & smoke trail!
+      const p = t / 0.70;
+      const ep = p * p; // accelerating ease-in
+      g.position.set(rk.baseX, rk.baseY + ep * (rk.flyY - rk.baseY), rk.baseZ);
       g.rotation.y += rk.spin * dt;
       g.scale.setScalar(1.0);
       const flick = 0.85 + Math.random() * 0.65;
       if (fOut) fOut.scale.set(0.95 + Math.random() * 0.2, flick * 1.15, 0.95 + Math.random() * 0.2);
       if (fIn) fIn.scale.set(0.9, flick, 0.9);
       rk.emitAcc += dt;
-      if (rk.emitAcc >= (isLow ? 0.045 : 0.025)) {
+      if (rk.emitAcc >= (isLow ? 0.045 : 0.022)) {
         rk.emitAcc = 0;
         rocketParticles.emitRocketTrail(g.position.x, g.position.y, g.position.z, isLow);
       }
-    } else if(t < 0.46){
-      // Phase 2 (400..460ms): Peak 60ms anticipation swell (1.0 -> 1.25) right before shatter!
-      const p = (t - 0.40) / 0.06;
+    } else if(t < 0.76){
+      // Phase 2 (700..760ms): Peak 60ms anticipation swell (1.0 -> 1.25) right before shatter!
+      const p = (t - 0.70) / 0.06;
       const sc = 1.0 + p * 0.25;
-      g.position.set(rk.baseX, rk.baseY + rk.peakH, rk.baseZ);
+      g.position.set(rk.baseX, rk.flyY, rk.baseZ);
       g.scale.setScalar(sc);
       if (fOut) fOut.visible = false;
       if (fIn) fIn.visible = false;
     } else {
-      // Phase 3 (PEAK SHATTER): 10-14 varied brick shards + 8-10 additive sparks + expanding fireball + 250ms shockwave ring + "+pts"!
-      const py = rk.baseY + rk.peakH;
-      lineBurst.spawnBurst(rk.baseX, py, rk.baseZ, rk.colorHex, rk.isCombo, isLow);
+      // Phase 3 (PEAK SHATTER): shards + sparks + fireball + shockwave ring + "+pts" — centre kept >=1.5 cells inside top edge!
+      const py = rk.burstY;
+      lineBurst.spawnBurst(rk.baseX, py, rk.baseZ, rk.colorHex, rk.isCombo, isLow, rk.killY);
       rocketParticles.emitFireball(rk.baseX, py, rk.baseZ, rk.isCombo);
       if (rk.popPts > 0) spawnScorePop(rk.baseX, py + 0.32, rk.baseZ, `+${rk.popPts}`);
       scene.remove(g);
@@ -639,6 +658,70 @@ function pickPadIndex(){
   return hits.length ? hits[0].object.userData.padIndex : -1;
 }
 
+// ---- Screen-space pad hit-testing (NO raycast!) ----
+// Each pad's world bounding box is projected to CSS px; rect is expanded >=24px every
+// side and clamped to >=56px touch target. Works even when the finger lands BETWEEN pads.
+const _padV = new THREE.Vector3();
+function computePadRects(){
+  const { w, h } = getViewportSize();
+  const rects = [];
+  for (let i = 0; i < 3; i++) {
+    const cx = PAD_LOCAL[i].x;
+    const cy = BOARD_Y + 0.42;   // pad hit-box centre in world space
+    const cz = PAD_LOCAL[i].z + BOARD_Z;
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (const sx of [-1.02, 1.02]) for (const sy of [-0.72, 0.72]) for (const sz of [-1.02, 1.02]) {
+      _padV.set(cx + sx, cy + sy, cz + sz).project(camera);
+      const px = (_padV.x * 0.5 + 0.5) * w;
+      const py = (-_padV.y * 0.5 + 0.5) * h;
+      if (px < x0) x0 = px; if (px > x1) x1 = px;
+      if (py < y0) y0 = py; if (py > y1) y1 = py;
+    }
+    x0 -= 24; x1 += 24; y0 -= 24; y1 += 24;
+    const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+    const hw = Math.max((x1 - x0) / 2, 28), hh = Math.max((y1 - y0) / 2, 28);
+    rects.push({ x0: mx - hw, y0: my - hh, x1: mx + hw, y1: my + hh });
+  }
+  return rects;
+}
+function pickPadScreen(cx, cy){
+  const rects = computePadRects();
+  let best = -1, bestD = Infinity;
+  for (let i = 0; i < 3; i++) {
+    if (!tray[i]) continue; // empty pads are never picked
+    const r = rects[i];
+    if (cx >= r.x0 && cx <= r.x1 && cy >= r.y0 && cy <= r.y1) { drawPadDebug(rects); return i; }
+    const dx = Math.max(r.x0 - cx, 0, cx - r.x1);
+    const dy = Math.max(r.y0 - cy, 0, cy - r.y1);
+    const d = Math.hypot(dx, dy);
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  drawPadDebug(rects);
+  // Finger landed between pads -> nearest filled slot, max 48px beyond the expanded rect
+  return bestD <= 48 ? best : -1;
+}
+// ?debug: translucent pad hit-area overlay (updated ~2x/sec, zero cost when off)
+let padDebugEls = null;
+function ensurePadDebug(){
+  if (padDebugEls) return;
+  padDebugEls = [0, 1, 2].map(() => {
+    const d = document.createElement("div");
+    d.className = "pad-debug";
+    document.body.appendChild(d);
+    return d;
+  });
+}
+function drawPadDebug(rects){
+  if (!padDebugEls) return;
+  const show = !!perfHudOn;
+  for (let i = 0; i < 3; i++) {
+    const r = rects[i], el = padDebugEls[i];
+    el.style.display = (show && tray[i]) ? "block" : "none";
+    el.style.left = r.x0 + "px"; el.style.top = r.y0 + "px";
+    el.style.width = (r.x1 - r.x0) + "px"; el.style.height = (r.y1 - r.y0) + "px";
+  }
+}
+
 // Single InstancedMesh ghost preview with exact 2x2 LEGO stud layout + crisp border/line-clear pre-highlight (ZERO allocations, ZERO z-fighting!)
 const ghostMat = new THREE.MeshBasicMaterial({
   color: 0x6bffb8, vertexColors: true, transparent: true, opacity: 0.55,
@@ -697,7 +780,9 @@ const _cellMark = new Uint8Array(SIZE * SIZE);
 let lastGhostKey = "";
 
 function showGhost(cells, ox, oy, ok){
-  const key = `${ox},${oy},${ok ? 1 : 0},${cells.length}`;
+  let sh = 0;
+  for (const c of cells) sh = sh * 31 + c[0] * 8 + c[1]; // cheap shape hash — no string alloc
+  const key = `${ox},${oy},${ok ? 1 : 0},${sh}`;
   if (key === lastGhostKey) return; // Cell unchanged -> rock-solid, zero jitter!
   lastGhostKey = key;
 
@@ -804,6 +889,8 @@ function pieceCenter(piece){
 }
 
 let rotateTap = null;
+let activePointerId = null;   // multi-touch: ONLY the first finger drives drag/hammer
+let pendingDrag = null;       // { i, x, y } — drag starts after 6px movement threshold
 
 function doHammerAt(cx, cy){
   hammerAim = false;
@@ -845,11 +932,15 @@ function doHammerAt(cx, cy){
 }
 
 function onPointerDown(e){
+  // Multi-touch: only the FIRST finger controls the game
+  if (activePointerId !== null && e.pointerId !== activePointerId) return;
   if(state !== "playing" || paused || hammerBusy || trayBusy) {
     if (rotateState) console.log(`[ROTATE] pointerdown blocked: state=${state} paused=${paused} hammerBusy=${hammerBusy} trayBusy=${trayBusy}`);
     return;
   }
   setPointer(e);
+  activePointerId = e.pointerId;
+  try { cv.setPointerCapture(e.pointerId); } catch (_) {}
   // hammer targeting mode: tap ANY filled cell on the 8x8 board to crush it with the LEGO hammer!
   if(hammerAim){
     const p = rayToBoard();
@@ -882,15 +973,20 @@ function onPointerDown(e){
     handleBooster(idx);
     return;
   }
-  // Normal play: pick pad hit-box directly -> instant drag!
-  const padIdx = pickPadIndex();
+  // Normal play: pick pad by SCREEN-SPACE rect (no raycast, generous hit area!)
+  const padIdx = pickPadScreen(e.clientX, e.clientY);
   if(padIdx >= 0 && tray[padIdx]){
-    startDrag(padIdx, e);
+    // 6px movement threshold: tiny finger jitter must not start/cancel a drag
+    pendingDrag = { i: padIdx, x: e.clientX, y: e.clientY };
     return;
   }
 }
 
 function onPointerUp(e){
+  if (e.pointerId !== undefined && activePointerId !== null && e.pointerId !== activePointerId) return;
+  activePointerId = null;
+  pendingDrag = null;
+  try { if (e.pointerId !== undefined) cv.releasePointerCapture(e.pointerId); } catch (_) {}
   if (rotateTap && rotateState) {
     const rt = rotateTap;
     rotateTap = null;
@@ -926,13 +1022,16 @@ scene.add(dragGroup);
 let dragDirty = false;
 let dragClientX = 0, dragClientY = 0;
 let dragRect = null;
+let dragFpsN = 0, dragFpsAcc = 0, dragFpsMax = 0; // ?debug drag frame-time stats
 
-function startDrag(i, e){
+function startDrag(i, cx, cy){
   const piece = tray[i];
   gsap.killTweensOf(dragGroup.position);
   gsap.killTweensOf(dragGroup.scale);
-  drag = { i, piece, group: dragGroup, valid: false, ox: 0, oy: 0, targetPos: _dragTarget };
+  drag = { i, piece, group: dragGroup, valid: false, ox: 0, oy: 0, targetPos: _dragTarget, lastCK: -1, sox: 0, soy: 0, sok: false };
   trayObjs[i].group.visible = false;
+  document.body.classList.add("bg-paused"); // freeze CSS backdrop anims while dragging
+  dragFpsN = 0; dragFpsAcc = 0; dragFpsMax = 0;
   dragMesh.geometry = getMergedPieceGeo(piece.cells);
   dragMesh.material = blockMat(skinId, piece.color);
   const { w, h } = dims(piece.cells);
@@ -947,14 +1046,24 @@ function startDrag(i, e){
   gsap.to(dragGroup.scale, { x: 1.0, y: 1.0, z: 1.0, duration: 0.14, ease: "back.out(1.6)" });
   boardAPI.setBoardHighlight(true);
   dragRect = renderer.domElement.getBoundingClientRect();
-  dragClientX = e.clientX; dragClientY = e.clientY;
+  dragClientX = cx; dragClientY = cy;
   dragDirty = true;
   sfx.select();
 }
 
 // pointermove ONLY records coordinates — ZERO raycast, ZERO math, ZERO allocations!
 function onDragMove(e){
-  if(!drag) return;
+  if (e.pointerId !== undefined && activePointerId !== null && e.pointerId !== activePointerId) return;
+  // 6px threshold: drag only starts once the finger clearly moves
+  if (!drag && pendingDrag) {
+    if (Math.hypot(e.clientX - pendingDrag.x, e.clientY - pendingDrag.y) < 6) return;
+    const i = pendingDrag.i, px = pendingDrag.x, py = pendingDrag.y;
+    pendingDrag = null;
+    if (!tray[i]) return;
+    startDrag(i, px, py);
+    if (!drag) return;
+  }
+  if(!drag) { pendingDrag = null; return; }
   dragClientX = e.clientX;
   dragClientY = e.clientY;
   dragDirty = true;
@@ -970,19 +1079,49 @@ function processDragInFrame(){
   if(!p){ hideGhost(); return; }
   const liftZ = p.z + DRAG_FINGER_LIFT_Z;
   const pc = worldToCell(p.x, liftZ);
-  const snap = findMagneticSnap(drag.piece, pc.x, pc.y);
-  drag.ox = snap.ox; drag.oy = snap.oy; drag.valid = snap.ok;
+  // Validity/snap is quantized to board cells — only recompute when the target cell changes!
+  const ck = Math.round(pc.x) * 64 + Math.round(pc.y);
+  if (ck !== drag.lastCK) {
+    drag.lastCK = ck;
+    const snap = findMagneticSnap(drag.piece, pc.x, pc.y);
+    drag.sox = snap.ox; drag.soy = snap.oy; drag.sok = snap.ok;
+  }
+  const ox = drag.sox, oy = drag.soy, ok = drag.sok;
+  drag.ox = ox; drag.oy = oy; drag.valid = ok;
 
-  if(snap.ok){
+  if(ok){
     const ctr = pieceCenter(drag.piece);
-    const sx = (snap.ox + ctr.x - (SIZE - 1) / 2) * CELL;
-    const sz = (snap.oy + ctr.y - (SIZE - 1) / 2) * CELL + BOARD_Z;
+    const sx = (ox + ctr.x - (SIZE - 1) / 2) * CELL;
+    const sz = (oy + ctr.y - (SIZE - 1) / 2) * CELL + BOARD_Z;
     _dragTarget.set(p.x + (sx - p.x) * 0.46, 0.98, liftZ + (sz - liftZ) * 0.46);
   } else {
     _dragTarget.set(p.x, 1.05, liftZ);
   }
   dragShadow.position.y = -(dragGroup.position.y - BOARD_Y + 0.02);
-  showGhost(drag.piece.cells, snap.ox, snap.oy, snap.ok);
+  showGhost(drag.piece.cells, ox, oy, ok);
+}
+
+function cancelDrag(){
+  // pointercancel path: return the piece to its pad cleanly, never place it
+  if(!drag) return;
+  if(dragDirty) processDragInFrame();
+  const { i } = drag;
+  hideGhost();
+  boardAPI.setBoardHighlight(false);
+  drag = null;
+  dragDirty = false;
+  document.body.classList.remove("bg-paused");
+  sfx.invalid();
+  const padP = padWorld(i);
+  const backFit = trayObjs[i]?.fit || 0.42;
+  gsap.to(dragGroup.position, {
+    x: padP.x, y: padP.y, z: padP.z, duration: 0.2, ease: "back.out(1.6)",
+    onComplete: () => {
+      dragGroup.visible = false;
+      if(trayObjs[i]) trayObjs[i].group.visible = true;
+    }
+  });
+  gsap.to(dragGroup.scale, { x: backFit, y: backFit, z: backFit, duration: 0.18, ease: "power2.in" });
 }
 
 let moveCount = 0, movePerfFrames = 0, movePerfAcc = 0, movePerfMax = 0, movePerfActive = false;
@@ -995,6 +1134,7 @@ function endDrag(){
   boardAPI.setBoardHighlight(false);
   drag = null;
   dragDirty = false;
+  document.body.classList.remove("bg-paused");
   if(valid && tryPlace(piece, ox, oy)){
     dragGroup.visible = false;
     tray[i] = null;
@@ -1636,7 +1776,13 @@ const cv = renderer.domElement;
 cv.addEventListener("pointerdown", onPointerDown);
 cv.addEventListener("pointermove", onDragMove);
 window.addEventListener("pointerup", onPointerUp);
-cv.addEventListener("pointercancel", () => { rotateTap = null; if(drag) endDrag(); });
+cv.addEventListener("pointercancel", (e) => {
+  if (e.pointerId !== undefined && activePointerId !== null && e.pointerId !== activePointerId) return;
+  activePointerId = null; pendingDrag = null; rotateTap = null;
+  try { if (e.pointerId !== undefined) cv.releasePointerCapture(e.pointerId); } catch (_) {}
+  // Clean return-to-tray — NEVER place the piece on cancel (no stuck state!)
+  if (drag) cancelDrag();
+});
 
 // Debug FPS overlay toggle (?debug OR triple-tap Score pill on phone!)
 let perfHudOn = typeof location !== "undefined" && location.search.includes("debug");
@@ -1757,11 +1903,18 @@ function loop(){
   // Frame-time tracking & on-screen ?debug overlay (updated 2x/sec)
   fpsFrames++; fpsAcc += rawDt; perfHudAcc += rawDt;
   if (rawDt > worstDt) worstDt = rawDt;
+  if (drag) { dragFpsN++; dragFpsAcc += rawDt; if (rawDt > dragFpsMax) dragFpsMax = rawDt; }
   if (perfHudOn && perfHudEl && perfHudAcc >= 0.5) {
     const fpsNow = fpsFrames / Math.max(0.001, fpsAcc);
     const avgMs = (fpsAcc / Math.max(1, fpsFrames)) * 1000;
-    perfHudEl.textContent = `FPS:${fpsNow.toFixed(0)} avg:${avgMs.toFixed(1)}ms max:${(worstDt * 1000).toFixed(1)}ms\ncalls:${renderer.info.render.calls} tris:${renderer.info.render.triangles}\ndpr:${dynDpr.toFixed(2)} msaa:${renderer.userData?.msaaSamples ?? 0} [${qualityProfile}]`;
+    const dragInfo = dragFpsN ? ` drag:${((dragFpsAcc / dragFpsN) * 1000).toFixed(1)}/${(dragFpsMax * 1000).toFixed(1)}ms` : "";
+    perfHudEl.textContent = `FPS:${fpsNow.toFixed(0)} avg:${avgMs.toFixed(1)}ms max:${(worstDt * 1000).toFixed(1)}ms${dragInfo}\ncalls:${renderer.info.render.calls} tris:${renderer.info.render.triangles}\ndpr:${dynDpr.toFixed(2)} msaa:${renderer.userData?.msaaSamples ?? 0} [${qualityProfile}]`;
     perfHudAcc = 0;
+    ensurePadDebug();
+    drawPadDebug(computePadRects());
+  } else if (padDebugEls && perfHudAcc >= 0.5) {
+    perfHudAcc = 0;
+    drawPadDebug(computePadRects()); // hides overlay when ?debug is off
   }
 
   // Sustained 2s Dynamic Resolution: 1) Composer off, 2) Shadows off, 3) DPR 2.0 -> 1.75 (NEVER < 1.75 on phones!)
@@ -1896,7 +2049,7 @@ window.__rb = {
     return "ok";
   },
   info: () => renderer.info.render,
-  world: { village, boardAPI, scene, camera, THREE, gsap, hammerSmash, lineBurst, rocketParticles },
+  world: { village, boardAPI, scene, camera, THREE, gsap, hammerSmash, lineBurst, rocketParticles, dragonMelt },
   cam: () => ({ mode: camMode, pos: camRig.pos.toArray(), goal: camGoal.pos.toArray(), tgt: camRig.tgt.toArray() }),
   dragInfo: () => drag ? { i: drag.i, valid: drag.valid, ox: drag.ox, oy: drag.oy, piece: drag.piece.cells.length } : null,
   save: () => save, histLen: () => hist.length,

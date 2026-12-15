@@ -85,6 +85,11 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   @keyframes starTwinkle { from{opacity:0.14} to{opacity:0.62} }
   body.low-profile .bg-orb { display:none; }
   body.low-profile .bg-star:nth-child(even) { display:none; }
+  /* While dragging: freeze ALL backdrop CSS animations (zero compositor cost) */
+  body.bg-paused .bg-orb, body.bg-paused .bg-star.twk, body.bg-paused #bgHalo { animation-play-state:paused !important; }
+  /* ?debug pad hit-area overlay */
+  .pad-debug { position:fixed; z-index:80; pointer-events:none; display:none;
+    border:2px dashed rgba(77,255,158,.75); background:rgba(77,255,158,.10); border-radius:10px; }
   #app { position:fixed; inset:0; z-index:1; }
   canvas { display:block; touch-action:none; }
   #hud { position:fixed; inset:0; pointer-events:none; z-index:10; }
