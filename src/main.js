@@ -5,7 +5,7 @@ import { gsap } from "gsap";
 import {
   makeRenderer, makeCamera, makeLights, buildBoard, buildVillage,
   buildGameBackdrop, buildBlockDragon, createDragonPreview, CELL, IS_MOBILE_GPU,
-  clearBlockMatCache
+  clearBlockMatCache, applyStudioEnvironment
 } from "./world.js";
 import { makePieceMesh, makeBlockMesh, makeRocketBlock, SKIN_LIST } from "./pieces.js";
 import {
@@ -51,6 +51,7 @@ setTimeout(bootDone, 6000); // safety
 const app = $("app");
 const renderer = makeRenderer(app);
 const scene = new THREE.Scene();
+applyStudioEnvironment(renderer, scene);
 makeLights(scene);
 buildGameBackdrop(scene);
 const village = buildVillage(scene);
@@ -88,8 +89,8 @@ const unlockAudio = () => { initAudio(); window.removeEventListener("pointerdown
 window.addEventListener("pointerdown", unlockAudio);
 
 // ---------------- state ----------------
-const BOARD_W_PADS = (SIZE * CELL) / 2 + 0.78;
-const PAD_LOCAL = [new THREE.Vector3(-1.15, 0, BOARD_W_PADS), new THREE.Vector3(0, 0, BOARD_W_PADS), new THREE.Vector3(1.15, 0, BOARD_W_PADS)];
+const BOARD_W_PADS = (SIZE * CELL) / 2 + 0.6;
+const PAD_LOCAL = [new THREE.Vector3(-1.5, 0, BOARD_W_PADS), new THREE.Vector3(0, 0, BOARD_W_PADS), new THREE.Vector3(1.5, 0, BOARD_W_PADS)];
 let state = "menu";           // menu | playing | over
 let paused = false;
 let grid = emptyGrid();
@@ -118,7 +119,7 @@ function worldToCell(x, z){
 
 // ---------------- tray pieces ----------------
 function padWorld(i){
-  return new THREE.Vector3(PAD_LOCAL[i].x, BOARD_Y + 0.18, PAD_LOCAL[i].z + BOARD_Z);
+  return new THREE.Vector3(PAD_LOCAL[i].x, 0.27, PAD_LOCAL[i].z + BOARD_Z);
 }
 function buildTrayPiece(piece, i){
   clearTrayObj(i);
@@ -153,7 +154,7 @@ function clearBoardMeshes(){
 function addCellMesh(c, r, colorIdx){
   const m = makeBlockMesh(colorIdx, skinId);
   m.scale.setScalar(0.94);
-  const p = cellWorld(c, r, BOARD_Y + 0.02);
+  const p = cellWorld(c, r, BOARD_Y - 0.03);
   m.position.copy(p);
   gsap.fromTo(m.scale, { x: 0.01, y: 0.01, z: 0.01 }, { x: 0.94, y: 0.94, z: 0.94, duration: 0.3, ease: "back.out(2.5)" });
   BOARD_GRP.add(m);
@@ -928,7 +929,7 @@ function loop(){
     for(let i = 0; i < 3; i++){
       const o = trayObjs[i];
       if(o && o.group.visible){
-        o.group.position.y = BOARD_Y + 0.18 + Math.sin(t * 2.4 + i * 1.7) * 0.045;
+        o.group.position.y = 0.29 + Math.sin(t * 2.4 + i * 1.7) * 0.04;
         o.group.rotation.y = Math.sin(t * 1.3 + i) * 0.14;
       }
     }

@@ -1,6 +1,8 @@
 // 3D world: tilted game table, gummy dragon, candy village (CC0 Kenney GLB), studio Matcap, InstancedMesh particles.
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { gsap } from "gsap";
 import { sfx } from "./audio.js";
 import { t as tr, getLang, getChatPairs } from "./i18n.js";
@@ -85,6 +87,15 @@ export function makeRenderer(container){
   renderer.toneMappingExposure = IS_MOBILE_GPU ? 1.04 : 0.96;
   container.appendChild(renderer.domElement);
   return renderer;
+}
+// Studio IBL environment — the secret sauce behind Color Block Jam's glazed toy-plastic look.
+// One-time PMREM bake; every Standard/Physical material picks it up via scene.environment.
+export function applyStudioEnvironment(renderer, scene){
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environment = envTex;
+  scene.environmentIntensity = IS_MOBILE_GPU ? 0.9 : 1.05;
+  pmrem.dispose();
 }
 export function makeCamera(){
   const cam = new THREE.PerspectiveCamera(47, innerWidth/innerHeight, 0.1, 200);
@@ -349,9 +360,20 @@ import { BLOCK_COLORS, SIZE } from "./blocks.js";
 
 export const CELL = 0.72;
 export const BOARD_W = SIZE * CELL;
+// Color Block Jam style: softly rounded toy-block edges (unit box, pivot at bottom)
+export const BLOCK_GEO = (() => {
+  const g = new RoundedBoxGeometry(1, 1, 1, 2, 0.07);
+  g.translate(0, 0.5, 0);
+  return g;
+})();
 
 function box(w, h, d, mat, x = 0, y = 0, z = 0){
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z);
+  return m;
+}
+function rbox(w, h, d, r, mat, x = 0, y = 0, z = 0){
+  const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 2, r), mat);
   m.position.set(x, y, z);
   return m;
 }
@@ -386,12 +408,13 @@ export function buildBoard(scene){
   // thick base slab
   const base = box(W + 0.9, 0.5, W + 0.9, slateDk, 0, -0.32, 0);
   g.add(base);
-  // gold-bronze frame rails
+  // gold-bronze frame rails (soft rounded edges — premium toy look)
   const rail = 0.42;
-  g.add(box(W + 0.9, 0.34, rail, gold, 0, -0.02, -(W / 2 + rail / 2 - 0.05)));
-  g.add(box(W + 0.9, 0.34, rail, gold, 0, -0.02,  (W / 2 + rail / 2 - 0.05)));
-  g.add(box(rail, 0.34, W + 0.9, gold, -(W / 2 + rail / 2 - 0.05), -0.02, 0));
-  g.add(box(rail, 0.34, W + 0.9, gold,  (W / 2 + rail / 2 - 0.05), -0.02, 0));
+  const railH = rbox(W + 0.9, 0.34, rail, 0.07, gold, 0, -0.02, -(W / 2 + rail / 2 - 0.05));
+  const railF = rbox(W + 0.9, 0.34, rail, 0.07, gold, 0, -0.02,  (W / 2 + rail / 2 - 0.05));
+  const railL = rbox(rail, 0.34, W + 0.9, 0.07, gold, -(W / 2 + rail / 2 - 0.05), -0.02, 0);
+  const railR = rbox(rail, 0.34, W + 0.9, 0.07, gold,  (W / 2 + rail / 2 - 0.05), -0.02, 0);
+  g.add(railH, railF, railL, railR);
   // corner jewels
   const jewelMat = new THREE.MeshStandardMaterial({ color: 0xff4d6a, roughness: 0.2, metalness: 0.4, emissive: 0x550010, emissiveIntensity: 0.6 });
   [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([sx,sz])=>{
@@ -400,8 +423,8 @@ export function buildBoard(scene){
     g.add(j);
   });
 
-  // recessed cell sockets (8x8 dark wells)
-  const wellGeo = new THREE.BoxGeometry(CELL * 0.92, 0.1, CELL * 0.92);
+  // recessed cell sockets (8x8 dark wells, softly rounded)
+  const wellGeo = new RoundedBoxGeometry(CELL * 0.92, 0.1, CELL * 0.92, 2, 0.035);
   const wells = [];
   for(let r=0;r<SIZE;r++) for(let c=0;c<SIZE;c++){
     const w = new THREE.Mesh(wellGeo, slate);
@@ -424,14 +447,14 @@ export function buildBoard(scene){
 
   // ---- 3 mechanical pads below the board (front, z+) ----
   const pads = [];
-  const padZ = W / 2 + 0.78;
-  const padSpacing = 1.15;
+  const padZ = W / 2 + 0.6;
+  const padSpacing = 1.5;
   for(let i=0;i<3;i++){
     const px = (i - 1) * padSpacing;
     const pad = new THREE.Group();
     pad.position.set(px, -0.18, padZ);
-    const tray = box(1.02, 0.16, 1.02, slateDk, 0, 0, 0);
-    const rim  = box(1.1, 0.07, 1.1, gold, 0, -0.05, 0);
+    const tray = rbox(1.02, 0.16, 1.02, 0.05, slateDk, 0, 0, 0);
+    const rim  = rbox(1.1, 0.07, 1.1, 0.04, gold, 0, -0.05, 0);
     const glow = box(0.9, 0.02, 0.9, new THREE.MeshBasicMaterial({ color: 0x38e0ff, transparent: true, opacity: 0.0 }), 0, 0.085, 0);
     pad.add(rim, tray, glow);
     pad.userData = { index: i, glow };
@@ -446,10 +469,10 @@ export function buildBoard(scene){
   for(let i=0;i<5;i++){
     const bx = bx0 + i * ((W - 1.1) / 4);
     const btn = new THREE.Group();
-    btn.position.set(bx, -0.26, W / 2 + 0.98);
-    const socket = box(0.62, 0.1, 0.62, slateDk, 0, 0, 0);
-    const rimB   = box(0.7, 0.06, 0.7, gold, 0, -0.06, 0);
-    const key    = box(0.5, 0.12, 0.5, goldHi, 0, 0.06, 0);
+    btn.position.set(bx, -0.26, W / 2 + 1.15);
+    const socket = rbox(0.62, 0.1, 0.62, 0.04, slateDk, 0, 0, 0);
+    const rimB   = rbox(0.7, 0.06, 0.7, 0.04, gold, 0, -0.06, 0);
+    const key    = rbox(0.5, 0.12, 0.5, 0.05, goldHi, 0, 0.06, 0);
     const icon   = txtSprite(bIcons[i], "#fff", 40);
     icon.position.y = 0.42; icon.scale.set(0.9, 0.45, 1);
     btn.add(rimB, socket, key, icon);
@@ -483,6 +506,7 @@ export function buildBoard(scene){
 const VB = BLOCK_COLORS;
 function vmat(color, opts={}){
   return new THREE.MeshStandardMaterial({ color, roughness: opts.rough ?? 0.32, metalness: opts.metal ?? 0.05,
+    envMapIntensity: opts.env ?? 1.0,
     emissive: opts.emissive ?? 0x000000, emissiveIntensity: opts.ei ?? 0 });
 }
 const SKIN_MATS = {}; // cached materials per skin id
@@ -492,12 +516,12 @@ export function blockMat(skin, colorIdx){
   const base = VB[colorIdx % VB.length];
   let m;
   switch(skin){
-    case "neon":   m = vmat(base, { emissive: base, ei: 0.55, rough: 0.2 }); break;
-    case "diamond":m = new THREE.MeshPhysicalMaterial({ color: base, roughness: 0.05, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.05, transmission: 0.35, thickness: 0.6 }); break;
-    case "gold":   m = vmat(0xd4af37, { metal: 0.95, rough: 0.18, emissive: 0x664400, ei: 0.25 }); break;
-    case "lava":   m = vmat(0xff5a1a, { emissive: 0xff3300, ei: 0.8, rough: 0.3 }); break;
-    case "sugar":  m = vmat(base, { rough: 0.6, metal: 0 }); break;
-    default:       m = vmat(base, { rough: 0.16, metal: 0.05 });
+    case "neon":   m = vmat(base, { emissive: base, ei: 0.55, rough: 0.2, env: 1.2 }); break;
+    case "diamond":m = new THREE.MeshPhysicalMaterial({ color: base, roughness: 0.05, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.05, transmission: 0.35, thickness: 0.6, envMapIntensity: 1.4 }); break;
+    case "gold":   m = vmat(0xd4af37, { metal: 0.95, rough: 0.18, env: 1.3, emissive: 0x664400, ei: 0.25 }); break;
+    case "lava":   m = vmat(0xff5a1a, { emissive: 0xff3300, ei: 0.8, rough: 0.3, env: 1.1 }); break;
+    case "sugar":  m = vmat(base, { rough: 0.55, metal: 0, env: 0.9 }); break;
+    default:       m = vmat(base, { rough: 0.13, metal: 0.0, env: 1.35 });
   }
   SKIN_MATS[key] = m;
   return m;

@@ -1,11 +1,10 @@
 // Block piece meshes — voxel cubes in Color Block Jam palette, 6 buyable skins.
 import * as THREE from "three";
-import { blockMat } from "./world.js";
+import { blockMat, BLOCK_GEO } from "./world.js";
 import { BLOCK_COLORS } from "./blocks.js";
 import { CELL } from "./world.js";
 
-const GEO = new THREE.BoxGeometry(1, 1, 1);
-GEO.translate(0, 0.5, 0); // pivot at bottom
+const GEO = BLOCK_GEO;
 
 export function makeBlockMesh(colorIdx, skinId){
   const s = skinId || "classic";
