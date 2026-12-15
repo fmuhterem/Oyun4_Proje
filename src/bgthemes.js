@@ -30,6 +30,10 @@ let appliedId = null;
 let stackA = null, stackB = null, front = 0;
 let previewBackup = null;
 let previewTimer = null;
+// Optional 3D diorama renderer hook (src/themelib.js). When registered, theme
+// visuals are applied to the WebGL scene instead of the CSS layer stacks.
+let applyHook = null;
+export function setBgApplyHook(fn){ applyHook = typeof fn === "function" ? fn : null; }
 
 function themeById(id){ return themes.find(t => t.id === id) || themes[0]; }
 export function listBgThemes(){ return themes; }
@@ -150,6 +154,11 @@ function swapStacks(theme, instant){
 
 export function applyBgTheme(id, instant = false){
   const theme = themeById(id);
+  if(applyHook){
+    appliedId = theme.id;
+    try{ applyHook(theme.id); }catch(e){ console.warn("[bg3d] apply failed", e); }
+    return;
+  }
   for(const L of (theme.katmanlar || [])) if(L.dosya) preloadImage(theme.id, L.dosya);
   swapStacks(theme, instant);
 }

@@ -26,8 +26,9 @@ import {
 import {
   initBgThemes, applyBgTheme, applyActiveTheme, previewBgTheme, previewBgThemeEnd,
   isPreviewing, listBgThemes, getBgTheme, getBgBundle, tickBgTheme,
-  bgThemeStillValid, appliedBgId, bgThemePreviewCss
+  bgThemeStillValid, appliedBgId, setBgApplyHook
 } from "./bgthemes.js";
+import { createThemeEnv, renderThemeThumb } from "./themelib.js";
 import { initAudio, sfx, setMuted } from "./audio.js";
 import { analytics, ev } from "./analytics.js";
 import { t, setLang, getLang, LANGS } from "./i18n.js";
@@ -66,6 +67,9 @@ const lights = makeLights(scene);
 const backdrop = buildGameBackdrop(scene);
 const village = buildVillage(scene);
 const boardAPI = buildBoard(scene);
+// Procedural 3D diorama backdrop (one WebGL context, merged vertex-colored geo)
+const themeEnv = createThemeEnv(scene);
+setBgApplyHook(id => themeEnv.applyTheme(id));
 const rocketParticles = new RocketParticlePool(scene);
 const dragonMelt = new DragonFireMelt(scene, { smoke: rocketParticles, flame: rocketParticles });
 const lineBurst = new LineClearBurstPool(scene);
@@ -1577,6 +1581,18 @@ function renderShop(){
 
 // ---------------- Background themes shop tab ----------------
 let bgPreviewId = null;
+// One-time 3D thumbnail per theme, rendered with the MAIN WebGLRenderer (no
+// second context). Cached as PNG dataURLs; built lazily so shop open stays cheap.
+const _thumbCache = new Map();
+function themeThumb(id){
+  if(_thumbCache.has(id)) return Promise.resolve(_thumbCache.get(id));
+  return new Promise(res => setTimeout(() => {
+    try{
+      const url = renderThemeThumb(id, renderer, 240, 150);
+      _thumbCache.set(id, url); res(url);
+    }catch(e){ console.warn("[bg3d] thumb failed", id, e); res(null); }
+  }, 0));
+}
 function renderBgThemes(){
   const grid = $("bgThemesGrid");
   if(!grid) return;
@@ -1592,6 +1608,8 @@ function renderBgThemes(){
     tile.innerHTML = `<div class="skin-orb" style="background:${th.onizleme || "#888"}"></div>
       <div class="skin-lbl">${getLang() === "tr" ? (th.ad || th.id) : (th.adEn || th.ad || th.id)}</div>
       <div class="skin-st">${isSel ? "✔ " + t("select") : status}</div>`;
+    const orb = tile.querySelector(".skin-orb");
+    themeThumb(th.id).then(u => { if(u && orb.isConnected) orb.style.backgroundImage = `url(${u})`; });
     tile.onclick = () => openBgPreview(th.id);
     grid.appendChild(tile);
   }
@@ -1634,9 +1652,14 @@ function openBgPreview(id){
   $("bp_title").textContent = `🌄 ${getLang() === "tr" ? (th.ad || th.id) : (th.adEn || th.ad || th.id)}`;
   $("bp_desc").textContent = th.erisim === "free" ? "FREE" :
     (th.erisim === "rent" ? "🎬 Watch ad for +3h (max 24h) · or buy forever" : "💎 Permanent unlock");
-  // Live preview: theme applies to the REAL backdrop behind this translucent panel
+  // Live preview: the REAL 3D theme applies to the backdrop behind this translucent panel,
+  // slowly orbiting while the overlay is open; the panel thumb shows a cached 3D render.
   previewBgTheme(id, 14000);
-  $("bp_preview_bg").style.background = bgThemePreviewCss(id);
+  themeEnv.setOrbit(true);
+  const bpbg = $("bp_preview_bg");
+  bpbg.style.background = th.onizleme || "#888";
+  bpbg.style.backgroundSize = "cover";
+  themeThumb(id).then(u => { if(u && bgPreviewId === id) bpbg.style.backgroundImage = `url(${u})`; });
   const owned = bgThemeOwned(id, th.erisim);
   const rentable = bgThemeRentInfo(id).active; // rented themes are selectable while the rental lasts
   const isSel = (save.bgTheme && save.bgTheme.selected) === id;
@@ -1655,7 +1678,7 @@ $("btnBgTry").onclick = () => {
   previewBgTheme(bgPreviewId, 14000); // replay the 14s live trial on the real backdrop
   toast("▶ " + (getLang() === "tr" ? "14 sn deneme" : "14s trial"));
 };
-$("btnBgClose").onclick = () => { previewBgThemeEnd(); bgPreviewId = null; hideOverlay("#bgPreviewOverlay"); openShop(); };
+$("btnBgClose").onclick = () => { previewBgThemeEnd(); themeEnv.setOrbit(false); bgPreviewId = null; hideOverlay("#bgPreviewOverlay"); openShop(); };
 $("btnBgSelect").onclick = () => {
   if(!bgPreviewId) return;
   const id = bgPreviewId;
@@ -1995,7 +2018,7 @@ let dynDpr = profileMaxDpr(qualityProfile);
 { const qs = new URLSearchParams(location.search);
   const dq = parseFloat(qs.get("dpr") || "");
   if (dq > 0) dynDpr = Math.min(dq, window.devicePixelRatio || 1);
-  if (qs.has("nobg")) { const fx = document.getElementById("bgFX"); if (fx) fx.style.display = "none"; }
+  if (qs.has("nobg")) { const fx = document.getElementById("bgFX"); if (fx) fx.style.display = "none"; themeEnv.setVisible(false); }
 }
 let benchDone = !!getSavedQualityProfile();
 const DPR_LOCK = (() => { try { return parseFloat(new URLSearchParams(location.search).get("dpr") || "") > 0; } catch(_) { return false; } })();
@@ -2194,6 +2217,9 @@ function loop(){
   renderDirty = false;
 
   if (!drag) boardAPI.update(t); // crystal idle spin frozen while dragging (spec: no idle anims mid-drag)
+  // Theme diorama anims: frozen during drag AND on low profile; slow orbit only while the shop preview overlay is open
+  if(themeEnv.isOrbit() && !$("bgPreviewOverlay").classList.contains("show")) themeEnv.setOrbit(false);
+  themeEnv.update(t, dt, !drag && qualityProfile !== "low");
   camera.position.copy(camRig.pos);
   camRig.tgt.lerp(camGoal.tgt, Math.min(1, dt * 3.2));
   if(shakeT > 0){
@@ -2243,6 +2269,7 @@ window.__rb = {
     return "ok";
   },
   info: () => renderer.info.render,
+  themeEnv,
   world: { village, boardAPI, scene, camera, THREE, gsap, hammerSmash, lineBurst, rocketParticles, dragonMelt },
   cam: () => ({ mode: camMode, pos: camRig.pos.toArray(), goal: camGoal.pos.toArray(), tgt: camRig.tgt.toArray() }),
   dragInfo: () => drag ? { i: drag.i, valid: drag.valid, ox: drag.ox, oy: drag.oy, piece: drag.piece.cells.length } : null,
