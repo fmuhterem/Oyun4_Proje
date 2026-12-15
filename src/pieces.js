@@ -17,7 +17,7 @@ export function makeBlockMesh(colorIdx, skinId){
 // piece = {cells:[[x,y]..], color} from blocks.js — returns Group with cubes at cell centers
 export function makePieceMesh(piece, skinId){
   const grp = new THREE.Group();
-  const s = 0.92; // slight gap between voxels
+  const s = 0.95; // slight gap between voxels
   const xs = piece.cells.map(c=>c[0]), ys = piece.cells.map(c=>c[1]);
   const x0 = (Math.min(...xs)+Math.max(...xs))/2, y0 = (Math.min(...ys)+Math.max(...ys))/2;
   for(const [x,y] of piece.cells){

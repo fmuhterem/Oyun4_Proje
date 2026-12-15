@@ -5,7 +5,7 @@ import { gsap } from "gsap";
 import {
   makeRenderer, makeCamera, makeLights, buildBoard, buildVillage,
   buildGameBackdrop, buildBlockDragon, createDragonPreview, CELL, IS_MOBILE_GPU,
-  clearBlockMatCache, applyStudioEnvironment
+  clearBlockMatCache, applyStudioEnvironment, blockMat
 } from "./world.js";
 import { makePieceMesh, makeBlockMesh, makeRocketBlock, SKIN_LIST } from "./pieces.js";
 import {
@@ -153,10 +153,10 @@ function clearBoardMeshes(){
 }
 function addCellMesh(c, r, colorIdx){
   const m = makeBlockMesh(colorIdx, skinId);
-  m.scale.setScalar(0.94);
+  m.scale.setScalar(0.97);
   const p = cellWorld(c, r, BOARD_Y - 0.03);
   m.position.copy(p);
-  gsap.fromTo(m.scale, { x: 0.01, y: 0.01, z: 0.01 }, { x: 0.94, y: 0.94, z: 0.94, duration: 0.3, ease: "back.out(2.5)" });
+  gsap.fromTo(m.scale, { x: 0.01, y: 0.01, z: 0.01 }, { x: 0.97, y: 0.97, z: 0.97, duration: 0.3, ease: "back.out(2.5)" });
   BOARD_GRP.add(m);
   boardCells[r][c] = m;
 }
@@ -1003,6 +1003,17 @@ window.__rb = {
   applyDragonColor();
   refreshBoosterStates();
   updateHUD();
+  // shader warmup: pre-compile every block-skin program so first placement never hitches
+  try{
+    const warm = new THREE.Scene();
+    for(const sk of ["classic","neon","diamond","gold","lava","sugar"]){
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), blockMat(sk, 0));
+      m.position.x = Math.random();
+      warm.add(m);
+    }
+    renderer.compile(warm, camera);
+    warm.traverse(o => { if(o.isMesh) o.geometry.dispose(); }); // materials stay cached in SKIN_MATS
+  }catch(_){}
   loop();
   // signal boot can finish once first frame painted
   requestAnimationFrame(() => requestAnimationFrame(() => {

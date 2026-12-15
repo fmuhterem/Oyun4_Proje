@@ -360,9 +360,9 @@ import { BLOCK_COLORS, SIZE } from "./blocks.js";
 
 export const CELL = 0.72;
 export const BOARD_W = SIZE * CELL;
-// Color Block Jam style: softly rounded toy-block edges (unit box, pivot at bottom)
+// Color Block Jam style: crisp rounded toy-block edges (unit box, pivot at bottom)
 export const BLOCK_GEO = (() => {
-  const g = new RoundedBoxGeometry(1, 1, 1, 2, 0.07);
+  const g = new RoundedBoxGeometry(1, 1, 1, 3, 0.05);
   g.translate(0, 0.5, 0);
   return g;
 })();
@@ -509,6 +509,19 @@ function vmat(color, opts={}){
     envMapIntensity: opts.env ?? 1.0,
     emissive: opts.emissive ?? 0x000000, emissiveIntensity: opts.ei ?? 0 });
 }
+// CBJ-grade glazed plastic: physical clearcoat = thick candy-shell varnish on top of saturated color.
+function pmat(color, opts={}){
+  return new THREE.MeshPhysicalMaterial({
+    color,
+    roughness: opts.rough ?? 0.16,
+    metalness: opts.metal ?? 0.0,
+    clearcoat: opts.cc ?? 1.0,
+    clearcoatRoughness: opts.ccr ?? 0.07,
+    envMapIntensity: opts.env ?? 1.3,
+    emissive: opts.emissive ?? 0x000000,
+    emissiveIntensity: opts.ei ?? 0
+  });
+}
 const SKIN_MATS = {}; // cached materials per skin id
 export function blockMat(skin, colorIdx){
   const key = skin + "_" + colorIdx;
@@ -516,12 +529,12 @@ export function blockMat(skin, colorIdx){
   const base = VB[colorIdx % VB.length];
   let m;
   switch(skin){
-    case "neon":   m = vmat(base, { emissive: base, ei: 0.55, rough: 0.2, env: 1.2 }); break;
+    case "neon":   m = pmat(base, { emissive: base, ei: 0.55, rough: 0.22, env: 1.3 }); break;
     case "diamond":m = new THREE.MeshPhysicalMaterial({ color: base, roughness: 0.05, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.05, transmission: 0.35, thickness: 0.6, envMapIntensity: 1.4 }); break;
-    case "gold":   m = vmat(0xd4af37, { metal: 0.95, rough: 0.18, env: 1.3, emissive: 0x664400, ei: 0.25 }); break;
-    case "lava":   m = vmat(0xff5a1a, { emissive: 0xff3300, ei: 0.8, rough: 0.3, env: 1.1 }); break;
-    case "sugar":  m = vmat(base, { rough: 0.55, metal: 0, env: 0.9 }); break;
-    default:       m = vmat(base, { rough: 0.13, metal: 0.0, env: 1.35 });
+    case "gold":   m = pmat(0xd4af37, { metal: 0.9, rough: 0.15, env: 1.35, emissive: 0x664400, ei: 0.25 }); break;
+    case "lava":   m = pmat(0xff5a1a, { emissive: 0xff3300, ei: 0.8, rough: 0.32, env: 1.15 }); break;
+    case "sugar":  m = pmat(base, { rough: 0.5, env: 0.95, cc: 0.5, ccr: 0.2 }); break;
+    default:       m = pmat(base, { rough: 0.15, env: 1.4 });
   }
   SKIN_MATS[key] = m;
   return m;
