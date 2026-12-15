@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "196373878236",
+    "project_id": "gumball-match-3d",
+    "storage_bucket": "gumball-match-3d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:196373878236:android:d7b006f8f55251176eab19",
+        "android_client_info": {
+          "package_name": "com.rocketblock.game"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCQ0FpzJVwTcz28K2bbIwf3OUwU7yWa3tw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,0 +1,34 @@
+{
+  "name": "rocket-block-3d",
+  "version": "1.0.0",
+  "description": "Rocket Block 3D — Block Blast endless puzzle",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "cap": "npm run build && cap sync",
+    "android": "npm run build && cap sync android"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@capacitor-community/admob": "^9.0.1",
+    "@capacitor-firebase/analytics": "^9.0.0",
+    "@capacitor-firebase/crashlytics": "^9.0.0",
+    "@capacitor-firebase/remote-config": "^9.0.0",
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
+    "cannon-es": "^0.20.0",
+    "cordova-plugin-purchase": "^13.20.1",
+    "firebase": "^13.5.0",
+    "gsap": "^3.15.1",
+    "postprocessing": "^6.39.6",
+    "three": "^0.187.0",
+    "vite": "^8.4.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.0"
+  }
+}

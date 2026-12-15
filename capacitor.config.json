@@ -1,0 +1,15 @@
+{
+  "appId": "com.rocketblock.game",
+  "appName": "Rocket Block 3D",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true
+  },
+  "plugins": {
+    "AdMob": {
+      "androidAppId": "ca-app-pub-1981864744211677~8530915374",
+      "iosAppId": "ca-app-pub-XXXXXXXXXXXXXXXX~YYYYYYYYYY"
+    }
+  }
+}

@@ -1,0 +1,105 @@
+// 📊 Central Firebase Analytics / Crashlytics / Remote Config bridge.
+// Publisher-grade (Rollic / Lion / Voodoo) telemetry. Every call is wrapped in
+// try/catch: on web, or on Android without google-services.json, everything
+// silently no-ops and the game keeps running untouched.
+import { Capacitor } from "@capacitor/core";
+import { FirebaseAnalytics } from "@capacitor-firebase/analytics";
+import { FirebaseCrashlytics } from "@capacitor-firebase/crashlytics";
+import { FirebaseRemoteConfig } from "@capacitor-firebase/remote-config";
+
+const native = typeof window !== "undefined" && Capacitor.isNativePlatform && Capacitor.isNativePlatform();
+
+// ---------- Remote Config ----------
+export const RC = {
+  interstitialStartLevel: 7,   // levels 1..N-1 never show forced interstitials
+  interstitialCooldownSec: 65, // minimum seconds between forced interstitials
+  extraMovesCount: 5           // rescue / continue bonus moves
+};
+const RC_DEFAULTS = {
+  interstitial_start_level: RC.interstitialStartLevel,
+  interstitial_cooldown_sec: RC.interstitialCooldownSec,
+  extra_moves_count: RC.extraMovesCount
+};
+
+async function safe(fn){ try{ return await fn(); }catch(e){ return null; } }
+
+export const analytics = {
+  ready: false,
+
+  async init(){
+    // 1) Remote Config: defaults → fetch → activate → pull into RC
+    await safe(()=>FirebaseRemoteConfig.setSettings({ fetchTimeoutInSeconds: 10, minimumFetchIntervalInSeconds: 3600 }));
+    await safe(()=>FirebaseRemoteConfig.setDefaults(RC_DEFAULTS));
+    await safe(()=>FirebaseRemoteConfig.fetchAndActivate());
+    const num = async (key, fallback) => {
+      const r = await safe(()=>FirebaseRemoteConfig.getNumber({ key }));
+      return (r && typeof r.value === "number" && r.value > 0) ? r.value : fallback;
+    };
+    RC.interstitialStartLevel  = await num("interstitial_start_level",  RC.interstitialStartLevel);
+    RC.interstitialCooldownSec = await num("interstitial_cooldown_sec", RC.interstitialCooldownSec);
+    RC.extraMovesCount         = await num("extra_moves_count",         RC.extraMovesCount);
+    this.ready = true;
+
+    // 2) Crashlytics: custom keys + a boot breadcrumb
+    await safe(()=>FirebaseCrashlytics.setUserId({ userId: "player" }));
+    await safe(()=>FirebaseCrashlytics.log({ message: "boot: analytics ready" }));
+  },
+
+  // ---------- custom events (publisher-required funnel) ----------
+  log(name, params = {}){
+    if(!native) return;
+    const clean = {};
+    for(const k in params){
+      const v = params[k];
+      if(typeof v === "number" || typeof v === "string" || typeof v === "boolean") clean[k] = v;
+    }
+    safe(()=>FirebaseAnalytics.logEvent({ name, params: clean }));
+  },
+  screen(name){ if(native) safe(()=>FirebaseAnalytics.setCurrentScreen({ screenName: name })); },
+  crash(msg){ if(native) safe(()=>FirebaseCrashlytics.recordException({ message: String(msg) })); },
+  breadcrumb(msg){ if(native) safe(()=>FirebaseCrashlytics.log({ message: String(msg) })); },
+  setUser(id){ if(native) safe(()=>FirebaseCrashlytics.setUserId({ userId: String(id) })); }
+};
+
+// ---------- convenience event helpers ----------
+export const ev = {
+  levelStart(level, diff, skin){
+    analytics.log("level_start", { level, difficulty: diff || "normal", dragon_skin: skin || "ruby" });
+  },
+  levelComplete(level, movesLeft, durationSec, stars, streak){
+    analytics.log("level_complete", { level, moves_left: movesLeft, duration_sec: Math.round(durationSec || 0), stars, dragon_streak: streak || 0 });
+  },
+  levelFail(level, goalsLeft, reason){
+    analytics.log("level_fail", { level, goals_left: goalsLeft ?? 0, reason: reason || "out_of_moves" });
+  },
+  boosterUsed(name, source){
+    analytics.log("booster_used", { booster: name, source: source || "inventory" });
+  },
+  rewardedAd(placement){
+    analytics.log("ad_rewarded_watched", { placement: placement || "unknown" });
+  },
+  interstitialShown(level){
+    analytics.log("ad_interstitial_shown", { level });
+  },
+  iapAttempt(sku, price){
+    analytics.log("iap_purchase_attempt", { sku, price: price || "" });
+  },
+  iapSuccess(sku, price){
+    analytics.log("iap_purchase_success", { sku, price: price || "" });
+  },
+  memoryStart(level){
+    analytics.log("memory_mode_start", { level });
+  },
+  memoryComplete(level, pairs, movesLeft){
+    analytics.log("memory_mode_complete", { level, pairs, moves_left: movesLeft });
+  },
+  gameStart(){
+    analytics.log("game_start", {});
+  },
+  lineClearRocket(lines, combo, score){
+    analytics.log("line_clear_rocket", { lines, combo: combo || 1, score });
+  },
+  gameOver(score, best){
+    analytics.log("game_over", { score, best });
+  }
+};
