@@ -1031,7 +1031,7 @@ let dragRect = null;
 let dragFpsN = 0, dragFpsAcc = 0, dragFpsMax = 0; // ?debug drag frame-time stats
 let dragJSAcc = 0, dragJSMax = 0, dragJSN = 0, dragRenAcc = 0, dragRenMax = 0, dragRenN = 0;
 
-const DRAG_DPR_CAP = 1.5; // temporary fill-rate relief while dragging on Mali GPUs
+const DRAG_DPR_CAP = 1.25; // temporary fill-rate relief while dragging on Mali GPUs
 let dragDprActive = false;
 function effDpr(){ return dragDprActive ? Math.min(dynDpr, DRAG_DPR_CAP) : dynDpr; }
 function setDragDpr(on){
