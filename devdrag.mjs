@@ -1,6 +1,7 @@
 // Device drag benchmark: injects rAF sampler, performs a real touch drag on pad 1,
 // reports frame-time stats + __rb.dragStats(). Usage: node devdrag.mjs [port]
 const port = process.argv[2] || "9334";
+const MOVES = parseInt(process.argv[3] || "24", 10); // ~55 moves ≈ 3s drag
 const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
 const page = list.find(t => t.type === "page" && t.url.includes("localhost"));
 const ws = new WebSocket(page.webSocketDebuggerUrl);
@@ -22,10 +23,10 @@ const touch = (type, x, y) => send("Input.dispatchTouchEvent", {
   type, touchPoints: type === "touchEnd" ? [] : [{ x, y, id: 1 }]
 });
 await touch("touchStart", x0, y0);
-// drag upward toward board over ~1.4s in ~24 moves
+// drag upward toward board over ~MOVES*55ms
 const dx = -30, dy = -260;
-for(let i = 1; i <= 24; i++){
-  await touch("touchMove", x0 + dx * i / 24, y0 + dy * i / 24);
+for(let i = 1; i <= MOVES; i++){
+  await touch("touchMove", x0 + dx * i / MOVES, y0 + dy * i / MOVES);
   await new Promise(r => setTimeout(r, 55));
 }
 const mid = await ev(`JSON.stringify({drag:window.__rb.dragInfo(),ft:window.__ft.length})`);
@@ -33,7 +34,7 @@ await touch("touchEnd", 0, 0);
 await new Promise(r => setTimeout(r, 300));
 
 // 3) stats: frames captured during the drag window (last ~1.9s of samples)
-const stats = await ev(`(()=>{const a=window.__ft.slice(-90);if(!a.length)return null;
+const stats = await ev(`(()=>{const a=window.__ft.slice(-${Math.ceil(MOVES*55/16.7)+20});if(!a.length)return null;
   const sorted=[...a].sort((x,y)=>x-y);
   const avg=a.reduce((s,v)=>s+v,0)/a.length;
   const p95=sorted[Math.floor(sorted.length*0.95)];

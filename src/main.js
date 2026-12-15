@@ -264,7 +264,7 @@ function makeInstMat(skin, isStud){
     case "lava":    return new THREE.MeshStandardMaterial({ color: 0xff5a1a, vertexColors: true, emissive: 0xff2200, emissiveIntensity: 0.55, roughness: 0.24, metalness: 0.05 });
     case "sugar":   return new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.40, metalness: 0.0, envMapIntensity: 0.5 });
     default:        return new THREE.MeshStandardMaterial({
-      color: 0xffffff, vertexColors: true, roughness: isStud ? 0.18 : 0.24, metalness: 0.06, envMapIntensity: isStud ? 1.0 : 0.80
+      color: 0xffffff, vertexColors: true, roughness: isStud ? 0.18 : 0.26, metalness: 0.06, envMapIntensity: isStud ? 1.15 : 0.95
     });
   }
 }
@@ -292,6 +292,7 @@ for (const im of [boardBodiesInst, boardStudsInst, boardBridgeXInst, boardBridge
   im.matrixAutoUpdate = false;
 }
 const cellAnimScale    = Array.from({ length: SIZE }, () => Float32Array.from({ length: SIZE }, () => 1));
+const cellSquashY      = Array.from({ length: SIZE }, () => Float32Array.from({ length: SIZE }, () => 1)); // "sit" settle: 1.16 -> 1.0
 
 function applyBoardSkinMaterials(){
   const bm = makeInstMat(skinId, false);
@@ -316,9 +317,10 @@ function syncBoardBridges(){
       _bDummy.position.set(wx, wy, wz);
       _bDummy.rotation.set(0, 0, 0);
       if (r === hammerSquash.r && c === hammerSquash.c) {
-        _bDummy.scale.set(sc * hammerSquash.sxz, sc * hammerSquash.sy, sc * hammerSquash.sxz);
+        _bDummy.scale.set(sc * hammerSquash.sxz, sc * hammerSquash.sy * cellSquashY[r][c], sc * hammerSquash.sxz);
       } else {
-        _bDummy.scale.setScalar(sc);
+        const sy = sc * cellSquashY[r][c];
+        _bDummy.scale.set(sc, sy, sc);
       }
       _bDummy.updateMatrix();
       boardBodiesInst.setMatrixAt(nCell, _bDummy.matrix);
@@ -374,7 +376,7 @@ function syncBoardBridges(){
   markDirty();
 }
 function clearBoardMeshes(){
-  for(let r = 0; r < SIZE; r++) cellAnimScale[r].fill(1);
+  for(let r = 0; r < SIZE; r++){ cellAnimScale[r].fill(1); cellSquashY[r].fill(1); }
   boardBodiesInst.count = boardStudsInst.count = boardBridgeXInst.count = boardBridgeZInst.count = boardBridgeDInst.count = boardShadowInst.count = 0;
   markDirty();
 }
@@ -385,7 +387,16 @@ function addCellMesh(c, r, colorIdx){
   gsap.to(cellAnimScale[r], {
     [c]: 1, duration: 0.22, ease: "back.out(2.2)",
     onUpdate: syncBoardBridges,
-    onComplete: () => { animCellCount = Math.max(0, animCellCount - 1); syncBoardBridges(); }
+    onComplete: () => {
+      animCellCount = Math.max(0, animCellCount - 1);
+      // "Sit" settle: brief squash-stretch rebound (~140ms) as the block lands
+      cellSquashY[r][c] = 1.16;
+      gsap.to(cellSquashY[r], {
+        [c]: 1, duration: 0.14, ease: "power2.out",
+        onUpdate: syncBoardBridges
+      });
+      syncBoardBridges();
+    }
   });
 }
 function removeCellMesh(c, r){
@@ -620,6 +631,13 @@ function tryPlace(piece, ox, oy){
     grid[cy][cx] = piece.color;
     addCellMesh(cx, cy, piece.color);
     n++;
+  }
+  // Short dust/light ring under the placed piece (shared burst pool, 0 extra draw calls)
+  {
+    let sx = 0, sz = 0;
+    for(const [x, y] of piece.cells){ sx += ox + x; sz += oy + y; }
+    const cc = cellWorld(sx / n, sz / n, BOARD_Y + 0.05);
+    lineBurst.spawnImpactEffects(cc.x, cc.y, cc.z, qualityProfile === "low");
   }
   syncBoardBridges();
   sfx.snap();
@@ -1031,7 +1049,7 @@ let dragRect = null;
 let dragFpsN = 0, dragFpsAcc = 0, dragFpsMax = 0; // ?debug drag frame-time stats
 let dragJSAcc = 0, dragJSMax = 0, dragJSN = 0, dragRenAcc = 0, dragRenMax = 0, dragRenN = 0;
 
-const DRAG_DPR_CAP = 1.25; // temporary fill-rate relief while dragging on Mali GPUs
+const DRAG_DPR_CAP = (() => { const v = parseFloat(new URLSearchParams(location.search).get("dragdpr") || ""); return v > 0 ? v : 1.25; })(); // ?dragdpr=N overrides for device A/B measurement
 let dragDprActive = false;
 function effDpr(){ return dragDprActive ? Math.min(dynDpr, DRAG_DPR_CAP) : dynDpr; }
 function setDragDpr(on){
@@ -1947,7 +1965,14 @@ let menuT = 0;
 // Device quality profile + strictly consistent dynamic resolution (profile & DPR cap ALWAYS stay in sync!)
 let qualityProfile = INITIAL_PROFILE;
 let dynDpr = profileMaxDpr(qualityProfile);
+// Perf A/B params: ?dpr=N forces pixel ratio, ?nobg hides the CSS backdrop layer
+{ const qs = new URLSearchParams(location.search);
+  const dq = parseFloat(qs.get("dpr") || "");
+  if (dq > 0) dynDpr = Math.min(dq, window.devicePixelRatio || 1);
+  if (qs.has("nobg")) { const fx = document.getElementById("bgFX"); if (fx) fx.style.display = "none"; }
+}
 let benchDone = !!getSavedQualityProfile();
+const DPR_LOCK = (() => { try { return parseFloat(new URLSearchParams(location.search).get("dpr") || "") > 0; } catch(_) { return false; } })();
 let benchFrames = 0, benchTime = 0;
 let fpsFrames = 0, fpsAcc = 0, worstDt = 0, perfHudAcc = 0, perfLogged = false;
 let lowFpsStreak = 0, highFpsStreak = 0;
@@ -1958,9 +1983,9 @@ function applyQualityProfile(p, persistProfile = true){
   document.body.classList.toggle("low-profile", p === "low");
   const maxD = profileMaxDpr(p);
   const minD = Math.min(window.devicePixelRatio || 1, 1.75);
-  dynDpr = Math.max(minD, Math.min(dynDpr, maxD));
+  if (!DPR_LOCK) dynDpr = Math.max(minD, Math.min(dynDpr, maxD));
   renderer.setPixelRatio(effDpr());
-  const wantShadow = p !== "low";
+  const wantShadow = p !== "low" && !new URLSearchParams(location.search).has("noshadow");
   if (renderer.shadowMap.enabled !== wantShadow) {
     renderer.shadowMap.enabled = wantShadow;
     if (lights && lights.key) lights.key.castShadow = wantShadow;
@@ -1996,7 +2021,7 @@ function loop(){
   menuT += dt;
 
   // One-time ~1s post-warmup device benchmark (relaxed threshold so P30 Lite stays "mid" at 55+ FPS!)
-  if (!benchDone && t >= 0.6 && rawDt < 0.12) {
+  if (!benchDone && !DPR_LOCK && t >= 0.6 && rawDt < 0.12) {
     benchFrames++; benchTime += rawDt;
     if (benchTime >= 1.0) {
       benchDone = true;
@@ -2081,7 +2106,7 @@ function loop(){
           applyQualityProfile("low", true);
         }
       }
-    } else if (fps >= 55) {
+    } else if (fps >= 55 && !DPR_LOCK) {
       highFpsStreak++;
       lowFpsStreak = 0;
       const devCeil = Math.min(window.devicePixelRatio || 1, 2.0);
@@ -2099,15 +2124,14 @@ function loop(){
   }
 
   // Update ONLY active pools (zero wasted CPU/GPU cycles when idle!)
-  // While dragging: freeze ALL pooled FX + idle anims so the drag frame stays cheap
-  if (!drag) {
-    updateActiveRockets(dt);
-    updateScorePops(dt);
-    if (rocketParticles.isActive()) rocketParticles.update(dt);
-    if (dragonMelt.isActive()) dragonMelt.update(dt);
-    if (hammerSmash.isActive()) hammerSmash.update(dt);
-    if (lineBurst.isActive()) lineBurst.update(dt);
-  }
+  // RULE: an in-progress clear/hammer/melt/new-piece animation must NEVER freeze
+  // just because a drag started — pools self-skip when they have 0 active items.
+  updateActiveRockets(dt);
+  updateScorePops(dt);
+  if (rocketParticles.isActive()) rocketParticles.update(dt);
+  if (dragonMelt.isActive()) dragonMelt.update(dt);
+  if (hammerSmash.isActive()) hammerSmash.update(dt);
+  if (lineBurst.isActive()) lineBurst.update(dt);
   // Process pointermove math inside rAF + silky lerp (ZERO mesh raycast, ZERO allocations!)
   const _dragT0 = drag ? performance.now() : 0;
   processDragInFrame();
@@ -2195,6 +2219,8 @@ window.__rb = {
   world: { village, boardAPI, scene, camera, THREE, gsap, hammerSmash, lineBurst, rocketParticles, dragonMelt },
   cam: () => ({ mode: camMode, pos: camRig.pos.toArray(), goal: camGoal.pos.toArray(), tgt: camRig.tgt.toArray() }),
   dragInfo: () => drag ? { i: drag.i, valid: drag.valid, ox: drag.ox, oy: drag.oy, piece: drag.piece.cells.length } : null,
+  fxProbe: () => ({ rockets: activeRockets.length, rocketY: activeRockets.length ? +activeRockets[0].grp.position.y.toFixed(3) : null,
+    bursts: lineBurst.isActive(), melt: dragonMelt.isActive(), smoke: rocketParticles.isActive() }),
   dragStats: () => ({
     frames: dragFpsN,
     frameAvgMs: dragFpsN ? +(dragFpsAcc / dragFpsN * 1000).toFixed(1) : 0,

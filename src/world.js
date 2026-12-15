@@ -105,15 +105,17 @@ export function guessInitialProfile(){
 export const INITIAL_PROFILE = guessInitialProfile();
 
 export function makeRenderer(container){
+  // Perf A/B params (device measurement): ?nomsaa, ?noshadow, ?nobg, ?dpr=N, ?dragdpr=N
+  const qs = new URLSearchParams(location.search);
   const renderer = new THREE.WebGLRenderer({
-    antialias: true,
+    antialias: !qs.has("nomsaa"),
     alpha: true,
     stencil: false,
     powerPreference: "high-performance"
   });
   renderer.setPixelRatio(profileMaxDpr(INITIAL_PROFILE));
   renderer.setClearColor(0x000000, 0);
-  renderer.shadowMap.enabled = INITIAL_PROFILE !== "low";
+  renderer.shadowMap.enabled = !qs.has("noshadow") && INITIAL_PROFILE !== "low";
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
   renderer.shadowMap.type = IS_MOBILE_GPU ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
@@ -433,12 +435,15 @@ function bakeBlockVertexColors(geo, isStud = false){
     const py = pos.getY(i);
     let shade = 1.0;
     if (isStud) {
-      // Crisp dark collar outline (0.50), shaded sides (0.76), bright gleaming stud top (1.12)!
+      // Crisp dark collar outline (0.50), shaded sides (0.76), bright gleaming stud top (1.16)!
       const localY = py - CELL * 0.71;
-      shade = localY < CELL * 0.022 ? 0.50 : (ny > 0.65 ? 1.12 : 0.76);
+      shade = localY < CELL * 0.022 ? 0.50 : (ny > 0.65 ? 1.16 : 0.76);
     } else {
       // Bright top (1.04), crisp dark chamfer outline (0.80), distinctly darker shaded vertical sides (0.66) for strong separation!
       shade = ny > 0.78 ? 1.04 : (ny > 0.25 ? 0.80 : 0.66);
+      // Baked ambient occlusion: darken toward the bottom edge so stacked blocks ground visually
+      const ao = Math.min(1, Math.max(0, py / (CELL * 0.5)));
+      shade *= 0.80 + 0.20 * ao * ao;
     }
     cols[i * 3] = shade;
     cols[i * 3 + 1] = shade;

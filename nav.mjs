@@ -1,7 +1,8 @@
-// usage: node nav.mjs "http://localhost:8903/?demo=rocket&debug" [waitMs]
+// usage: node nav.mjs "http://localhost:8903/?demo=rocket&debug" [waitMs] [port]
 const url = process.argv[2];
 const wait = +(process.argv[3] || 3000);
-const list = await (await fetch("http://127.0.0.1:9333/json")).json();
+const port = process.argv[4] || "9333";
+const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
 const page = list.find(t => t.type === "page" && t.url.includes("localhost")) || list.find(t => t.type === "page");
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 let id = 0;
