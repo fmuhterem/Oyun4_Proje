@@ -61,8 +61,9 @@ const village = buildVillage(scene);
 const boardAPI = buildBoard(scene);
 const rocketParticles = new RocketParticlePool(scene);
 const dragonMelt = new DragonFireMelt(scene);
-const hammerSmash = new HammerSmash(scene);
 const lineBurst = new LineClearBurstPool(scene);
+// Hammer reuses lineBurst crumbs/sparks/rings + rocketParticles smoke -> +1 draw call total!
+const hammerSmash = new HammerSmash(scene, { burst: lineBurst, smoke: rocketParticles });
 let hammerBusy = false;
 let trayBusy = false;
 const hammerSquash = { r: -1, c: -1, sxz: 1, sy: 1 };
@@ -182,11 +183,11 @@ scene.add(BOARD_GRP);
 function cellWorld(c, r, y = BOARD_Y){
   return new THREE.Vector3((c - (SIZE - 1) / 2) * CELL, y, (r - (SIZE - 1) / 2) * CELL + BOARD_Z);
 }
+const _wc = { x: 0, y: 0 }; // scratch — callers consume immediately, zero per-frame allocation
 function worldToCell(x, z){
-  return {
-    x: x / CELL + (SIZE - 1) / 2,
-    y: (z - BOARD_Z) / CELL + (SIZE - 1) / 2
-  };
+  _wc.x = x / CELL + (SIZE - 1) / 2;
+  _wc.y = (z - BOARD_Z) / CELL + (SIZE - 1) / 2;
+  return _wc;
 }
 
 // ---------------- tray pieces ----------------
@@ -279,6 +280,10 @@ const boardBridgeXInst = makeBoardInst(BRIDGE_X_GEO,    boardBodiesInst.material
 const boardBridgeZInst = makeBoardInst(BRIDGE_Z_GEO,    boardBodiesInst.material,   64, true);
 const boardBridgeDInst = makeBoardInst(BRIDGE_DIAG_GEO, boardBodiesInst.material,   64, true);
 const boardShadowInst  = makeBoardInst(CONTACT_SHADOW_GEO, CONTACT_SHADOW_MAT,      64, false);
+// All board InstancedMeshes sit at identity transform -> skip per-frame matrix recompute entirely
+for (const im of [boardBodiesInst, boardStudsInst, boardBridgeXInst, boardBridgeZInst, boardBridgeDInst, boardShadowInst]) {
+  im.matrixAutoUpdate = false;
+}
 const cellAnimScale    = Array.from({ length: SIZE }, () => Float32Array.from({ length: SIZE }, () => 1));
 
 function applyBoardSkinMaterials(){
@@ -644,6 +649,7 @@ ghostInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 ghostInst.frustumCulled = false;
 ghostInst.renderOrder = 5;
 ghostInst.count = 0;
+ghostInst.matrixAutoUpdate = false;
 scene.add(ghostInst);
 
 // Crisp glowing cell-border & line-clear pre-highlight InstancedMesh (max 64 instances -> ONLY 1 draw call!)
@@ -678,6 +684,7 @@ ghostEdgeInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 ghostEdgeInst.frustumCulled = false;
 ghostEdgeInst.renderOrder = 6;
 ghostEdgeInst.count = 0;
+ghostEdgeInst.matrixAutoUpdate = false;
 _bCol.setHex(0xffffff);
 for (let i = 0; i < 64; i++) ghostEdgeInst.setColorAt(i, _bCol);
 if (ghostEdgeInst.instanceColor) ghostEdgeInst.instanceColor.setUsage(THREE.DynamicDrawUsage);
@@ -767,33 +774,75 @@ function hideGhost(){
 }
 
 // Magnetic snap search: checks exact rounded cell first, then nearest valid cell within forgiving radius
+const _snap = { ox: 0, oy: 0, ok: false }; // shared result — ZERO per-frame allocation during drag
 function findMagneticSnap(piece, fx, fy){
   const ctr = pieceCenter(piece);
   const bx = fx - ctr.x, by = fy - ctr.y;
   const rx = Math.round(bx), ry = Math.round(by);
-  if(canPlace(grid, piece.cells, rx, ry)) return { ox: rx, oy: ry, ok: true };
+  if(canPlace(grid, piece.cells, rx, ry)){ _snap.ox = rx; _snap.oy = ry; _snap.ok = true; return _snap; }
   // Forgiving magnetic search around nearest grid seams
-  let best = null, bestD = 0.72;
+  let bestD = 0.72, bx2 = rx, by2 = ry, found = false;
   for(let dy = -1; dy <= 1; dy++){
     for(let dx = -1; dx <= 1; dx++){
       if(dx === 0 && dy === 0) continue;
       const ox = rx + dx, oy = ry + dy;
       const d = Math.hypot(ox - bx, oy - by);
       if(d < bestD && canPlace(grid, piece.cells, ox, oy)){
-        bestD = d;
-        best = { ox, oy, ok: true };
+        bestD = d; bx2 = ox; by2 = oy; found = true;
       }
     }
   }
-  return best || { ox: rx, oy: ry, ok: false };
+  _snap.ox = bx2; _snap.oy = by2; _snap.ok = found;
+  return _snap;
 }
 
 function pieceCenter(piece){
+  if(piece.ctr) return piece.ctr; // memoized — cells array never mutates in place
   const xs = piece.cells.map(c => c[0]), ys = piece.cells.map(c => c[1]);
-  return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+  piece.ctr = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+  return piece.ctr;
 }
 
 let rotateTap = null;
+
+function doHammerAt(cx, cy){
+  hammerAim = false;
+  hammerBusy = true;
+  useBooster("hammer");
+  refreshBoosterStates();
+  hist.push(snapshot());
+  const colIdx = grid[cy][cx];
+  const colorHex = BLOCK_COLORS[colIdx % BLOCK_COLORS.length];
+  const wp = cellWorld(cx, cy, BOARD_Y);
+  hammerSquash.r = cy; hammerSquash.c = cx; hammerSquash.sxz = 1; hammerSquash.sy = 1;
+  hammerSmash.trigger(
+    wp.x, wp.y, wp.z, colorHex,
+    () => {
+      sfx.bomb();
+      cameraShake(0.29); // ~100ms gentle shake
+      lineBurst.spawnImpactEffects(wp.x, wp.y, wp.z, qualityProfile === "low");
+      if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) {
+        try { navigator.vibrate(30); } catch (_) {}
+      }
+    },
+    (sxz, sy) => {
+      hammerSquash.sxz = sxz;
+      hammerSquash.sy = sy;
+      syncBoardBridges();
+    },
+    () => {
+      grid[cy][cx] = -1;
+      hammerSquash.r = -1; hammerSquash.c = -1; hammerSquash.sxz = 1; hammerSquash.sy = 1;
+      syncBoardBridges();
+    },
+    () => {
+      hammerBusy = false;
+      score += 30; updateHUD();
+      if(!hasAnyMove(grid, tray)) gameOver();
+    },
+    qualityProfile === "low"
+  );
+}
 
 function onPointerDown(e){
   if(state !== "playing" || paused || hammerBusy || trayBusy) {
@@ -808,42 +857,7 @@ function onPointerDown(e){
       const { x: fx, y: fy } = worldToCell(p.x, p.z);
       const cx = Math.round(fx), cy = Math.round(fy);
       if(cx >= 0 && cy >= 0 && cx < SIZE && cy < SIZE && grid[cy][cx] !== -1){
-        hammerAim = false;
-        hammerBusy = true;
-        useBooster("hammer");
-        refreshBoosterStates();
-        hist.push(snapshot());
-        const colIdx = grid[cy][cx];
-        const colorHex = BLOCK_COLORS[colIdx % BLOCK_COLORS.length];
-        const wp = cellWorld(cx, cy, BOARD_Y);
-        hammerSquash.r = cy; hammerSquash.c = cx; hammerSquash.sxz = 1; hammerSquash.sy = 1;
-        hammerSmash.trigger(
-          wp.x, wp.y, wp.z, colorHex,
-          () => {
-            sfx.bomb();
-            cameraShake(0.29); // ~100ms gentle shake
-            lineBurst.spawnImpactEffects(wp.x, wp.y, wp.z, qualityProfile === "low");
-            if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) {
-              try { navigator.vibrate(30); } catch (_) {}
-            }
-          },
-          (sxz, sy) => {
-            hammerSquash.sxz = sxz;
-            hammerSquash.sy = sy;
-            syncBoardBridges();
-          },
-          () => {
-            grid[cy][cx] = -1;
-            hammerSquash.r = -1; hammerSquash.c = -1; hammerSquash.sxz = 1; hammerSquash.sy = 1;
-            syncBoardBridges();
-          },
-          () => {
-            hammerBusy = false;
-            score += 30; updateHUD();
-            if(!hasAnyMove(grid, tray)) gameOver();
-          },
-          qualityProfile === "low"
-        );
+        doHammerAt(cx, cy);
         return;
       }
     }
@@ -901,6 +915,7 @@ const _dragTarget = new THREE.Vector3();
 const dragGroup = new THREE.Group();
 const dragMesh = new THREE.Mesh(BLOCK_GEO, blockMat("classic", 0));
 dragMesh.castShadow = dragMesh.receiveShadow = false;
+dragMesh.matrixAutoUpdate = false; // only dragGroup moves; child matrix is static
 const dragShadow = new THREE.Mesh(CONTACT_SHADOW_GEO, CONTACT_SHADOW_MAT);
 dragShadow.position.y = -(1.05 - BOARD_Y + 0.02);
 dragShadow.scale.setScalar(1.6);
@@ -1209,7 +1224,8 @@ function toast(msg){
 }
 // ---------------- Reactive CSS Backdrop (Score theme shifts every 5000 pts, 300ms clear pulse, 80%-full danger tint, 28 stars) ----------------
 const bgFXEl = $("bgFX");
-let curBgTheme = 0;
+const bgGradA = $("bgGradA"), bgGradB = $("bgGradB");
+let curBgTheme = 0, bgFront = 0; // 0 = layer A on top, 1 = layer B on top
 let bgPulseTimer = null;
 (() => {
   const starBox = $("bgStars");
@@ -1229,13 +1245,17 @@ let bgPulseTimer = null;
   starBox.appendChild(frag);
 })();
 function updateBgTheme(){
-  if (!bgFXEl) return;
+  if (!bgFXEl || !bgGradA || !bgGradB) return;
   const idx = Math.floor(score / 5000) % 4;
-  if (idx !== curBgTheme) {
-    bgFXEl.classList.remove("theme-" + curBgTheme);
-    curBgTheme = idx;
-    bgFXEl.classList.add("theme-" + curBgTheme);
-  }
+  if (idx === curBgTheme) return;
+  curBgTheme = idx;
+  // Smooth 3s crossfade: incoming layer gets the new theme & fades in, outgoing fades out
+  const back = bgFront === 0 ? bgGradB : bgGradA;
+  const front = bgFront === 0 ? bgGradA : bgGradB;
+  back.className = "bg-grad theme-" + idx;
+  back.style.opacity = "1";
+  front.style.opacity = "0";
+  bgFront = 1 - bgFront;
 }
 function updateBgDanger(filledCount){
   if (!bgFXEl) return;
@@ -1876,7 +1896,7 @@ window.__rb = {
     return "ok";
   },
   info: () => renderer.info.render,
-  world: { village, boardAPI, scene, camera, THREE, gsap },
+  world: { village, boardAPI, scene, camera, THREE, gsap, hammerSmash, lineBurst, rocketParticles },
   cam: () => ({ mode: camMode, pos: camRig.pos.toArray(), goal: camGoal.pos.toArray(), tgt: camRig.tgt.toArray() }),
   dragInfo: () => drag ? { i: drag.i, valid: drag.valid, ox: drag.ox, oy: drag.oy, piece: drag.piece.cells.length } : null,
   save: () => save, histLen: () => hist.length,
@@ -1886,6 +1906,7 @@ window.__rb = {
     afterPlacement(8);
   },
   debugRefill: () => refillTray(),
+  debugHammer: (c, r) => { if (grid[r] && grid[r][c] >= 0) doHammerAt(c, r); return grid[r] ? grid[r][c] : null; },
   debugPick: (cx, cy) => {
     const r = renderer.domElement.getBoundingClientRect();
     pointer.x = ((cx - r.left) / r.width) * 2 - 1;

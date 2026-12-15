@@ -1377,7 +1377,6 @@ export class DragonFireMelt {
 }
 
 // ---------- Pooled LEGO Hammer Smash Animation (1 pre-allocated Hammer mesh + 1 InstancedMesh of 40 crumbs/dust -> <= +2 draw calls, ZERO allocations!) ----------
-const _hDummy = new THREE.Object3D();
 const _hCol = new THREE.Color();
 
 function paintGeoColor(geo, hex){
@@ -1445,8 +1444,12 @@ function buildLegoHammerGeo(){
 }
 
 export class HammerSmash {
-  constructor(scene){
+  // fx = { burst: LineClearBurstPool, smoke: RocketParticlePool } — reuses existing pools so the
+  // hammer adds ONLY +1 draw call (the hammer mesh itself); crumbs/sparks/rings/dust cost 0!
+  constructor(scene, fx = {}){
     this.scene = scene;
+    this.burst = fx.burst || null;
+    this.smoke = fx.smoke || null;
     // 1) Pre-allocated single LEGO Hammer mesh (pivot at handle bottom)
     const hGeo = buildLegoHammerGeo();
     const hMat = new THREE.MeshStandardMaterial({
@@ -1458,90 +1461,33 @@ export class HammerSmash {
     this.hammer.visible = false;
     scene.add(this.hammer);
 
-    // 2) Pre-allocated single InstancedMesh for brick crumbs + dust ring puffs (max 40 -> 1 draw call!)
-    this.MAX = 40;
-    this.count = 0;
-    this.px = new Float32Array(this.MAX); this.py = new Float32Array(this.MAX); this.pz = new Float32Array(this.MAX);
-    this.vx = new Float32Array(this.MAX); this.vy = new Float32Array(this.MAX); this.vz = new Float32Array(this.MAX);
-    this.rx = new Float32Array(this.MAX); this.ry = new Float32Array(this.MAX); this.rz = new Float32Array(this.MAX);
-    this.avx = new Float32Array(this.MAX); this.avy = new Float32Array(this.MAX);
-    this.life = new Float32Array(this.MAX); this.maxLife = new Float32Array(this.MAX);
-    this.sc0 = new Float32Array(this.MAX);
-    this.scX = new Float32Array(this.MAX); this.scY = new Float32Array(this.MAX); this.scZ = new Float32Array(this.MAX);
-    this.bounced = new Uint8Array(this.MAX);
-    this.isDust = new Uint8Array(this.MAX);
-    this.floorY = 0.12;
-
-    const cGeo = new THREE.BoxGeometry(CELL * 0.24, CELL * 0.18, CELL * 0.24);
-    const cMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff, roughness: 0.24, metalness: 0.05, envMapIntensity: 0.75
-    });
-    this.crumbs = new THREE.InstancedMesh(cGeo, cMat, this.MAX);
-    this.crumbs.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.crumbs.frustumCulled = false;
-    this.crumbs.count = 0;
-    _hCol.setHex(0xffffff);
-    for (let i = 0; i < this.MAX; i++) this.crumbs.setColorAt(i, _hCol);
-    if (this.crumbs.instanceColor) this.crumbs.instanceColor.setUsage(THREE.DynamicDrawUsage);
-    scene.add(this.crumbs);
-
     this.anim = null;
   }
 
-  _emit(x, y, z, vx, vy, vz, hex, sc, dur, dust){
-    if (this.count >= this.MAX) return;
-    const i = this.count++;
-    this.px[i] = x; this.py[i] = y; this.pz[i] = z;
-    this.vx[i] = vx; this.vy[i] = vy; this.vz[i] = vz;
-    this.rx[i] = Math.random() * 6.28; this.ry[i] = Math.random() * 6.28; this.rz[i] = Math.random() * 6.28;
-    this.avx[i] = (Math.random() - 0.5) * 14;
-    this.avy[i] = (Math.random() - 0.5) * 14;
-    this.life[i] = dur; this.maxLife[i] = dur;
-    this.sc0[i] = sc; this.isDust[i] = dust ? 1 : 0;
-    this.bounced[i] = 0;
-    this.scX[i] = dust ? 1.0 : (0.65 + Math.random() * 0.75);
-    this.scY[i] = dust ? 0.45 : (0.55 + Math.random() * 0.70);
-    this.scZ[i] = dust ? 1.0 : (0.65 + Math.random() * 0.75);
-    _hCol.setHex(hex);
-    this.crumbs.setColorAt(i, _hCol);
-    if (this.crumbs.instanceColor) this.crumbs.instanceColor.needsUpdate = true;
-  }
-
   spawnCrumbs(x, y, z, colorHex, isLow = false){
-    // 12-16 varied-size brick shards popping outward & up (max ~1.5 cells high), tumbling, bouncing ONCE on board, vanishing in 0.8s!
-    const n = isLow ? 8 : (12 + ((Math.random() * 5) | 0));
-    for (let i = 0; i < n; i++) {
-      const a = (i / n) * 6.283 + (Math.random() - 0.5) * 0.55;
-      const spd = 1.7 + Math.random() * 2.4;
-      const vy = 2.8 + Math.random() * 1.9; // peak ~vy^2/(2*14.5) <= 0.76 (~1.05..1.45 cells)
-      this._emit(
-        x + (Math.random() - 0.5) * CELL * 0.48,
-        y + 0.08,
-        z + (Math.random() - 0.5) * CELL * 0.48,
-        Math.cos(a) * spd, vy, Math.sin(a) * spd,
-        colorHex, 0.85 + Math.random() * 0.45, 0.74 + Math.random() * 0.12, false
-      );
-    }
+    // 12-16 varied-size brick shards -> shared LineClearBurstPool (bounce once, ~0.8s)
+    if (this.burst) this.burst.spawnHammerShards(x, y + 0.10, z, colorHex, isLow);
   }
 
   spawnDustRing(x, y, z){
-    // Short dust cloud puff around impact point
+    // Short dust cloud puff around impact point -> shared RocketParticlePool smoke (0 extra draw calls)
+    if (!this.smoke) return;
     const n = 10;
     for (let i = 0; i < n; i++) {
       const a = (i / n) * 6.283;
       const spd = 2.0 + Math.random() * 0.8;
-      this._emit(
+      this.smoke.emitSmoke(
         x + Math.cos(a) * CELL * 0.22,
         y + 0.05,
         z + Math.sin(a) * CELL * 0.22,
         Math.cos(a) * spd, 0.55 + Math.random() * 0.35, Math.sin(a) * spd,
-        i % 2 === 0 ? 0xf2f6ff : 0xd0dbf2, 0.85, 0.34, true
+        0.85 + Math.random() * 0.25, 0.34 + Math.random() * 0.1,
+        i % 2 === 0 ? 0xd6dcea : 0xbfcbe2
       );
     }
   }
 
   trigger(wx, wy, wz, colorHex, onImpact, onSquash, onShatter, onDone, isLow = false){
-    this.floorY = wy + 0.06;
     this.hammer.visible = true;
     this.hammer.position.set(wx + CELL * 1.75, wy + 1.05, wz + CELL * 0.35);
     this.hammer.rotation.set(0.18, -0.15, 0.35);
@@ -1553,11 +1499,11 @@ export class HammerSmash {
     };
   }
 
-  isActive(){ return !!this.anim || this.count > 0; }
+  isActive(){ return !!this.anim; }
 
   update(dt){
-    if (!this.anim && !this.count) return;
-    // 1) Drive hammer smash timeline (~0.90s total)
+    if (!this.anim) return;
+    // Drive hammer smash timeline (~0.90s total)
     const a = this.anim;
     if (a) {
       a.age += dt;
@@ -1612,64 +1558,6 @@ export class HammerSmash {
         if (done) done();
       }
     }
-
-    // 2) Update pooled brick crumbs & dust ring puffs (ZERO allocations!)
-    let i = this.count - 1;
-    while (i >= 0) {
-      const lf = this.life[i] - dt;
-      if (lf <= 0) {
-        const last = this.count - 1;
-        if (i !== last) {
-          this.px[i] = this.px[last]; this.py[i] = this.py[last]; this.pz[i] = this.pz[last];
-          this.vx[i] = this.vx[last]; this.vy[i] = this.vy[last]; this.vz[i] = this.vz[last];
-          this.rx[i] = this.rx[last]; this.ry[i] = this.ry[last]; this.rz[i] = this.rz[last];
-          this.avx[i] = this.avx[last]; this.avy[i] = this.avy[last];
-          this.life[i] = this.life[last]; this.maxLife[i] = this.maxLife[last];
-          this.sc0[i] = this.sc0[last]; this.isDust[i] = this.isDust[last];
-          this.scX[i] = this.scX[last]; this.scY[i] = this.scY[last]; this.scZ[i] = this.scZ[last];
-          this.bounced[i] = this.bounced[last];
-          this.crumbs.getColorAt(last, _hCol);
-          this.crumbs.setColorAt(i, _hCol);
-          if (this.crumbs.instanceColor) this.crumbs.instanceColor.needsUpdate = true;
-        }
-        this.count--; i--; continue;
-      }
-      this.life[i] = lf;
-      if (this.isDust[i]) {
-        this.px[i] += this.vx[i] * dt;
-        this.py[i] += this.vy[i] * dt;
-        this.pz[i] += this.vz[i] * dt;
-        this.vx[i] *= 0.88; this.vz[i] *= 0.88;
-      } else {
-        this.vy[i] -= 14.5 * dt;
-        this.px[i] += this.vx[i] * dt;
-        this.py[i] += this.vy[i] * dt;
-        this.pz[i] += this.vz[i] * dt;
-        if (this.py[i] < this.floorY) {
-          this.py[i] = this.floorY;
-          if (!this.bounced[i]) {
-            this.bounced[i] = 1;
-            this.vy[i] = Math.abs(this.vy[i]) * 0.42; // 1 clean bounce on board!
-            this.vx[i] *= 0.72; this.vz[i] *= 0.72;
-          } else {
-            this.vy[i] = 0;
-            this.vx[i] *= 0.60; this.vz[i] *= 0.60;
-          }
-        }
-      }
-      this.rx[i] += this.avx[i] * dt;
-      this.ry[i] += this.avy[i] * dt;
-      const r = lf / this.maxLife[i];
-      const sc = this.sc0[i] * (this.isDust[i] ? (1.15 - r * 0.4) * r : Math.min(1, r * 2.1));
-      _hDummy.position.set(this.px[i], this.py[i], this.pz[i]);
-      _hDummy.rotation.set(this.rx[i], this.ry[i], this.rz[i]);
-      _hDummy.scale.set(sc * this.scX[i], sc * this.scY[i], sc * this.scZ[i]);
-      _hDummy.updateMatrix();
-      this.crumbs.setMatrixAt(i, _hDummy.matrix);
-      i--;
-    }
-    this.crumbs.count = this.count;
-    if (this.count > 0) this.crumbs.instanceMatrix.needsUpdate = true;
   }
 }
 
@@ -1691,6 +1579,8 @@ export class LineClearBurstPool {
     this.cavx = new Float32Array(this.C_MAX); this.cavy = new Float32Array(this.C_MAX);
     this.clife = new Float32Array(this.C_MAX); this.cmax = new Float32Array(this.C_MAX); this.csc = new Float32Array(this.C_MAX);
     this.csx = new Float32Array(this.C_MAX); this.csy = new Float32Array(this.C_MAX); this.csz = new Float32Array(this.C_MAX);
+    this.cbounced = new Uint8Array(this.C_MAX); // 0=line shard, 1=hammer shard (bounces once), 2=already bounced
+    this.cfloorY = 0.12;
     const cGeo = new THREE.BoxGeometry(CELL * 0.22, CELL * 0.18, CELL * 0.22);
     const cMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.24, metalness: 0.05, envMapIntensity: 0.75 });
     this.crumbMesh = new THREE.InstancedMesh(cGeo, cMat, this.C_MAX);
@@ -1789,6 +1679,7 @@ export class LineClearBurstPool {
       this.csx[i] = 0.65 + Math.random() * 0.75;
       this.csy[i] = 0.55 + Math.random() * 0.70;
       this.csz[i] = 0.65 + Math.random() * 0.75;
+      this.cbounced[i] = 0;
       _bCol2.setHex(colorHex);
       this.crumbMesh.setColorAt(i, _bCol2);
     }
@@ -1823,6 +1714,36 @@ export class LineClearBurstPool {
     }
   }
 
+  // Hammer Smash shards: 12-16 varied brick fragments that burst outward/up, tumble,
+  // bounce ONCE on the board surface and vanish in ~0.8s (reuses crumbMesh -> +0 draw calls!)
+  spawnHammerShards(x, y, z, colorHex, isLow = false){
+    this.cfloorY = y + 0.04;
+    const n = isLow ? 8 : (12 + ((Math.random() * 5) | 0));
+    for (let k = 0; k < n && this.cCount < this.C_MAX; k++) {
+      const i = this.cCount++;
+      const a = (k / n) * 6.283 + (Math.random() - 0.5) * 0.55;
+      const spd = 1.7 + Math.random() * 2.4;
+      this.cpx[i] = x + (Math.random() - 0.5) * CELL * 0.48;
+      this.cpy[i] = y + 0.08;
+      this.cpz[i] = z + (Math.random() - 0.5) * CELL * 0.48;
+      this.cvx[i] = Math.cos(a) * spd;
+      this.cvy[i] = 2.8 + Math.random() * 1.9; // peak <= ~1.4 cells up
+      this.cvz[i] = Math.sin(a) * spd;
+      this.crx[i] = Math.random() * 6.28; this.cry[i] = Math.random() * 6.28;
+      this.cavx[i] = (Math.random() - 0.5) * 14; this.cavy[i] = (Math.random() - 0.5) * 14;
+      const dur = 0.74 + Math.random() * 0.12;
+      this.clife[i] = dur; this.cmax[i] = dur;
+      this.csc[i] = 0.85 + Math.random() * 0.45;
+      this.csx[i] = 0.65 + Math.random() * 0.75;
+      this.csy[i] = 0.55 + Math.random() * 0.70;
+      this.csz[i] = 0.65 + Math.random() * 0.75;
+      this.cbounced[i] = 1;
+      _bCol2.setHex(colorHex);
+      this.crumbMesh.setColorAt(i, _bCol2);
+    }
+    if (this.crumbMesh.instanceColor) this.crumbMesh.instanceColor.needsUpdate = true;
+  }
+
   isActive(){ return this.cCount > 0 || this.sCount > 0 || this.rCount > 0; }
 
   update(dt){
@@ -1840,6 +1761,7 @@ export class LineClearBurstPool {
           this.cavx[i] = this.cavx[last]; this.cavy[i] = this.cavy[last];
           this.clife[i] = this.clife[last]; this.cmax[i] = this.cmax[last]; this.csc[i] = this.csc[last];
           this.csx[i] = this.csx[last]; this.csy[i] = this.csy[last]; this.csz[i] = this.csz[last];
+          this.cbounced[i] = this.cbounced[last];
           this.crumbMesh.getColorAt(last, _bCol2); this.crumbMesh.setColorAt(i, _bCol2);
           if (this.crumbMesh.instanceColor) this.crumbMesh.instanceColor.needsUpdate = true;
         }
@@ -1850,6 +1772,18 @@ export class LineClearBurstPool {
       this.cpx[i] += this.cvx[i] * dt;
       this.cpy[i] += this.cvy[i] * dt;
       this.cpz[i] += this.cvz[i] * dt;
+      // Hammer shards: one clean bounce on the board surface, then settle & fade
+      if (this.cbounced[i] !== 0 && this.cpy[i] < this.cfloorY) {
+        this.cpy[i] = this.cfloorY;
+        if (this.cbounced[i] === 1) {
+          this.cbounced[i] = 2;
+          this.cvy[i] = Math.abs(this.cvy[i]) * 0.42;
+          this.cvx[i] *= 0.72; this.cvz[i] *= 0.72;
+        } else {
+          this.cvy[i] = 0;
+          this.cvx[i] *= 0.60; this.cvz[i] *= 0.60;
+        }
+      }
       this.crx[i] += this.cavx[i] * dt;
       this.cry[i] += this.cavy[i] * dt;
       const r = lf / this.cmax[i];
