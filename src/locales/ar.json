@@ -153,5 +153,9 @@
   "linesLabel": "صفوف",
   "earnedGoldLabel": "المكتسب",
   "continueOfferDesc": "شاهد إعلاناً لمسح 3 صفوف والمتابعة!",
-  "continuePackDesc": "امسح 4 صفوف + مطرقة، تدوير ومخلب!"
+  "continuePackDesc": "امسح 4 صفوف + مطرقة، تدوير ومخلب!",
+  "goContinueTitle": "متابعة",
+  "doubleCoinsAd": "ضاعف الذهب (إعلان)",
+  "goPackCta": "افتح في المتجر",
+  "goAdSubShort": "إعلان → 3 صفوف"
 }

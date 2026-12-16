@@ -153,5 +153,9 @@
   "linesLabel": "ライン",
   "earnedGoldLabel": "獲得",
   "continueOfferDesc": "広告を見て3行消去して続行！",
-  "continuePackDesc": "4行消去＋ハンマー・回転・爪！"
+  "continuePackDesc": "4行消去＋ハンマー・回転・爪！",
+  "goContinueTitle": "",
+  "doubleCoinsAd": "ー2（）",
+  "goPackCta": "",
+  "goAdSubShort": " → 3"
 }

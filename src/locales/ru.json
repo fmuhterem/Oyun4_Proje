@@ -153,5 +153,9 @@
   "linesLabel": "Линии",
   "earnedGoldLabel": "Получено",
   "continueOfferDesc": "Посмотрите рекламу и очистите 3 ряда.",
-  "continuePackDesc": "Очистка 4 рядов + Молот, Поворот, Коготь."
+  "continuePackDesc": "Очистка 4 рядов + Молот, Поворот, Коготь.",
+  "goContinueTitle": "",
+  "doubleCoinsAd": "  ()",
+  "goPackCta": "  ",
+  "goAdSubShort": " → 3 "
 }

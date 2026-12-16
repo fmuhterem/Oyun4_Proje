@@ -153,5 +153,9 @@
   "linesLabel": "Baris",
   "earnedGoldLabel": "Diperoleh",
   "continueOfferDesc": "Tonton iklan untuk hapus 3 baris & lanjut!",
-  "continuePackDesc": "Hapus 4 baris + Palu, Putar & Cakar!"
+  "continuePackDesc": "Hapus 4 baris + Palu, Putar & Cakar!",
+  "goContinueTitle": "Lanjutkan",
+  "doubleCoinsAd": "Emas x2 (iklan)",
+  "goPackCta": "Buka di Toko",
+  "goAdSubShort": "Iklan → 3 baris"
 }

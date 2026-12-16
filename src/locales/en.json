@@ -158,5 +158,9 @@
   "rentRemain": "Left: {h}h {m}m",
   "foreverBadge": "Unlimited",
   "boardsAllName": "All Boards Pack",
-  "boardsAllDesc": "Permanently unlocks all 7 board themes"
+  "boardsAllDesc": "Permanently unlocks all 7 board themes",
+  "goContinueTitle": "Continue",
+  "doubleCoinsAd": "Double Gold (ad)",
+  "goPackCta": "Open in Shop",
+  "goAdSubShort": "Watch ad → 3 rows cleared"
 }

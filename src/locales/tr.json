@@ -158,5 +158,9 @@
   "rentRemain": "Kalan: {h}sa {m}dk",
   "foreverBadge": "Sınırsız",
   "boardsAllName": "Tüm Tahtalar Paketi",
-  "boardsAllDesc": "7 tahta temasının tamamını kalıcı açar"
+  "boardsAllDesc": "7 tahta temasının tamamını kalıcı açar",
+  "goContinueTitle": "Devam Et",
+  "doubleCoinsAd": "Altını 2x yap (reklam)",
+  "goPackCta": "Mağazada Aç",
+  "goAdSubShort": "Reklam izle → 3 satır temizlenir"
 }

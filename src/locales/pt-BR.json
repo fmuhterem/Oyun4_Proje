@@ -153,5 +153,9 @@
   "linesLabel": "Linhas",
   "earnedGoldLabel": "Ganho",
   "continueOfferDesc": "Assista a um anúncio para limpar 3 linhas.",
-  "continuePackDesc": "Limpe 4 linhas + Martelo, Girar e Garra."
+  "continuePackDesc": "Limpe 4 linhas + Martelo, Girar e Garra.",
+  "goContinueTitle": "Continuar",
+  "doubleCoinsAd": "Dobrar ouro (anúncio)",
+  "goPackCta": "Abrir na loja",
+  "goAdSubShort": "Anúncio → 3 linhas livres"
 }
