@@ -121,5 +121,17 @@ export const ev = {
   },
   gameOver(score, best){
     analytics.log("game_over", { score, best });
+  },
+  dailyRewardClaimed(day, doubled = false){
+    analytics.log("daily_reward_claimed", { day, doubled: !!doubled });
+  },
+  wheelSpun(sliceId, isAdSpin = false){
+    analytics.log("wheel_spun", { slice_id: sliceId, is_ad_spin: !!isAdSpin });
+  },
+  wheelAdExtraSpin(adSpinsUsed){
+    analytics.log("wheel_ad_extra_spin", { ad_spins_used: adSpinsUsed });
+  },
+  wheelGrandPrizeWon(){
+    analytics.log("wheel_grand_prize_won", { reward: "24h_adfree" });
   }
 };

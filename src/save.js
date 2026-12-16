@@ -30,7 +30,9 @@ export const save = {
   piggyGold: 0,
   bestScore: 0,
   blockSkin: "classic",
+  rentedBlockSkin: null,
   ownedBlockSkins: ["classic"],
+  skinVouchers: 0,
   vip: false,
   starterBought: false,
   unlimitedUntil: 0,
@@ -72,6 +74,14 @@ export const save = {
   _clockFloor: 0,
   _econDay: "",
   dailyLoginDay: "",
+  streakDay: 0,           // 0..6 index of last claimed day; soft-steps back by 1 if a day is missed
+  streakLastClaimDay: "", // YYYY-MM-DD
+  streakDoubleDay: "",    // YYYY-MM-DD (optional x2 via rewarded ad, max 1/day)
+  wheelFreeDay: "",       // YYYY-MM-DD
+  wheelAdSpinsToday: 0,
+  lastGrandPrizeAt: 0,    // ms timestamp (max 1/week)
+  adFreeUntil: 0,         // ms timestamp (24h no interstitial ads from Grand Prize)
+  freeBoostersToday: {},  // per booster free daily cap (max 2/day from streak+wheel+combo)
   adBoosterCountsToday: {},
   dailyBonusDay: "",
   dailyChestDay: "",
@@ -121,6 +131,10 @@ export function load(){
     if (save.boosters[id] === undefined) save.boosters[id] = ECONOMY.boosterStartCharges[id] ?? 2;
   }
   if (!save.adBoosterCountsToday || typeof save.adBoosterCountsToday !== "object") save.adBoosterCountsToday = {};
+  if (!save.freeBoostersToday || typeof save.freeBoostersToday !== "object") save.freeBoostersToday = {};
+  if (typeof save.skinVouchers !== "number") save.skinVouchers = 0;
+  if (typeof save.streakDay !== "number") save.streakDay = 0;
+  if (typeof save.wheelAdSpinsToday !== "number") save.wheelAdSpinsToday = 0;
   if (!save._dfireStartV2) {
     save._dfireStartV2 = true;
     save.boosters.dragonFire = Math.max(save.boosters.dragonFire || 0, 2);
@@ -151,14 +165,15 @@ export function resetSave(){
     unlockedLevel:1, stars:{}, claimedChests:{}, gold:200,
     boosters:{ ...ECONOMY.boosterStartCharges }, village:[], piggyFilled:false,
     piggyGold:0, vip:false, starterBought:false, unlimitedUntil:0, lastVipGiftDay:"",
-    bestScore:0, blockSkin:"classic", ownedBlockSkins:["classic"],
+    bestScore:0, blockSkin:"classic", rentedBlockSkin:null, ownedBlockSkins:["classic"], skinVouchers:0,
     receipts:[], sound:true, music:true, sfxVol:0.85, musicVol:0.55, haptics:true, lives:5, nextLifeAt:0, lang:GAME_CONFIG.defaultLang || "tr",
     lastInterstitialAt:0, levelsSinceAd:0, adImmunityUntil:0, rewardedShield:false, winStreak:0,
     ownedSkins:["ruby"], activeSkin:"ruby", rentedSkin:null,
     bgTheme:{selected:"ejderha_dagi_magarasi",owned:["ejderha_dagi_magarasi","varsayilan_acik_mavi"],bgAll:false,rent:{},_clockFloor:0},
     dragonPass:false, dragonPassClaims:[], wheelDay:"", noAds:false, consecLoss:{level:0,count:0},
-    _clockFloor:0, _econDay:"", dailyLoginDay:"", adBoosterCountsToday:{},
-    dailyBonusDay:"", dailyChestDay:"", hasPurchased:false, gamesPlayed:0, sessionsCount:1
+    _clockFloor:0, _econDay:"", dailyLoginDay:"", streakDay:0, streakLastClaimDay:"", streakDoubleDay:"",
+    wheelFreeDay:"", wheelAdSpinsToday:0, lastGrandPrizeAt:0, adFreeUntil:0, freeBoostersToday:{},
+    adBoosterCountsToday:{}, dailyBonusDay:"", dailyChestDay:"", hasPurchased:false, gamesPlayed:0, sessionsCount:1
   });
   setLang(GAME_CONFIG.defaultLang || "tr"); persist(true);
 }
@@ -227,25 +242,223 @@ export function syncEconomyDay(){
   if (save._econDay !== today && today > (save._econDay || "")) {
     save._econDay = today;
     save.adBoosterCountsToday = {};
+    save.freeBoostersToday = {};
+    save.wheelAdSpinsToday = 0;
     persist();
   }
   return true;
 }
-export function canClaimDailyLogin(){
-  if (isClockTampered()) return false;
-  const today = secureLocalDay();
-  return save.dailyLoginDay !== today && today > (save.dailyLoginDay || "");
+
+// Per-booster daily free cap (daily streak + wheel + combo drops <= 2/day per booster; overflow -> gold!)
+export function addFreeBoosterCapped(boosterId, count = 1){
+  syncEconomyDay();
+  const cap = ECONOMY.freeDailyBoosterCapPerType || 2;
+  if (!save.freeBoostersToday) save.freeBoostersToday = {};
+  const used = save.freeBoostersToday[boosterId] || 0;
+  const grant = Math.max(0, Math.min(count, cap - used));
+  const overflow = count - grant;
+  if (grant > 0) {
+    save.freeBoostersToday[boosterId] = used + grant;
+    addBooster(boosterId, grant);
+  }
+  let fallbackGold = 0;
+  if (overflow > 0) {
+    fallbackGold = overflow * (ECONOMY.wheel?.capFallbackGold || 60);
+    addGold(fallbackGold);
+  }
+  persist();
+  return { granted: grant, fallbackGold };
 }
-export function claimDailyLoginReward(){
-  if (isClockTampered()) return { ok: false, reason: "clock" };
+
+function dayDiff(fromDayStr, toDayStr){
+  if (!fromDayStr || !toDayStr) return 0;
+  const a = new Date(fromDayStr + "T00:00:00Z").getTime();
+  const b = new Date(toDayStr + "T00:00:00Z").getTime();
+  return Math.round((b - a) / 86_400_000);
+}
+
+// ---------- Item 2a: 7-Day Soft Streak (never resets to 0 on missed day — steps back by 1!) ----------
+export function getDailyStreakState(){
+  if (isClockTampered()) {
+    return { ready: false, clockError: true, currentIdx: 0, claimedToday: false, canDoubleToday: false, rewards: ECONOMY.dailyStreakRewards || [] };
+  }
   syncEconomyDay();
   const today = secureLocalDay();
-  if (save.dailyLoginDay === today) return { ok: false, reason: "already" };
-  save.dailyLoginDay = today;
-  const grants = ECONOMY.dailyLoginBoosters || {};
-  for (const k in grants) addBooster(k, grants[k]);
+  const rewards = ECONOMY.dailyStreakRewards || [];
+  const last = save.streakLastClaimDay || "";
+  const claimedToday = last === today;
+  let nextIdx = save.streakDay || 0;
+  if (!claimedToday && last) {
+    const gap = dayDiff(last, today);
+    if (gap === 1) {
+      // Consecutive day -> advance (wraps 7 -> 0)
+      nextIdx = ((save.streakDay || 0) + 1) % rewards.length;
+    } else if (gap > 1) {
+      // Soft streak: step back 1 day instead of harsh full reset!
+      nextIdx = Math.max(0, (save.streakDay || 0) - 1);
+    }
+  }
+  if (!last) nextIdx = 0;
+  return {
+    ready: !claimedToday,
+    clockError: false,
+    currentIdx: nextIdx,
+    claimedToday,
+    canDoubleToday: claimedToday && save.streakDoubleDay !== today,
+    rewards
+  };
+}
+
+function applyStreakRewardPayload(rew){
+  const summary = { gold: 0, boosters: {}, vouchers: 0, fallbackGold: 0 };
+  if (rew.gold) { addGold(rew.gold); summary.gold += rew.gold; }
+  if (rew.boosters) {
+    for (const k in rew.boosters) {
+      const res = addFreeBoosterCapped(k, rew.boosters[k]);
+      if (res.granted > 0) summary.boosters[k] = (summary.boosters[k] || 0) + res.granted;
+      summary.fallbackGold += res.fallbackGold;
+    }
+  }
+  if (rew.vouchers) {
+    save.skinVouchers = (save.skinVouchers || 0) + rew.vouchers;
+    summary.vouchers += rew.vouchers;
+  }
   persist(true);
-  return { ok: true, grants };
+  return summary;
+}
+
+export function claimDailyStreak(){
+  const st = getDailyStreakState();
+  if (st.clockError) return { ok: false, reason: "clock" };
+  if (!st.ready) return { ok: false, reason: "already" };
+  const rew = st.rewards[st.currentIdx];
+  if (!rew) return { ok: false, reason: "empty" };
+  save.streakDay = st.currentIdx;
+  save.streakLastClaimDay = secureLocalDay();
+  save.dailyLoginDay = save.streakLastClaimDay;
+  const summary = applyStreakRewardPayload(rew);
+  ev.dailyRewardClaimed(rew.day, false);
+  return { ok: true, day: rew.day, reward: rew, summary };
+}
+
+export function doubleDailyStreakWithAd(){
+  const st = getDailyStreakState();
+  if (st.clockError) return { ok: false, reason: "clock" };
+  if (!st.canDoubleToday) return { ok: false, reason: "already" };
+  const rew = st.rewards[save.streakDay || 0];
+  if (!rew) return { ok: false, reason: "empty" };
+  save.streakDoubleDay = secureLocalDay();
+  const summary = applyStreakRewardPayload(rew);
+  ev.dailyRewardClaimed(rew.day, true);
+  return { ok: true, day: rew.day, reward: rew, summary };
+}
+
+// Backwards-compatible helpers (now backed by 7-day Streak + Wheel ready status!)
+export function canClaimDailyLogin(){
+  return getDailyStreakState().ready;
+}
+export function hasAnyDailyNotification(){
+  return getDailyStreakState().ready || getWheelState().freeAvailable;
+}
+export function claimDailyLoginReward(){
+  return claimDailyStreak();
+}
+
+// ---------- Item 2b & 2c: 10-Slice Brick Prize Wheel + 24h Ad-Free Grand Prize (1/week cap + anti-tamper!) ----------
+export function isAdFreeActive(){
+  if (isClockTampered()) return false;
+  const until = save.adFreeUntil || 0;
+  return until > nowSecure();
+}
+export function getAdFreeRemaining(){
+  if (!isAdFreeActive()) return { active: false, hours: 0, mins: 0, ms: 0 };
+  const ms = Math.max(0, save.adFreeUntil - nowSecure());
+  const totalMin = Math.ceil(ms / 60_000);
+  return { active: true, hours: Math.floor(totalMin / 60), mins: totalMin % 60, ms };
+}
+export function getEffectiveWheelSlices(){
+  const wcfg = ECONOMY.wheel || {};
+  const slices = (wcfg.slices || []).map(s => ({ ...s }));
+  const cdMs = (wcfg.grandPrizeCooldownDays || 7) * 86_400_000;
+  const grandLocked = !isClockTampered() && save.lastGrandPrizeAt > 0 && (nowSecure() - save.lastGrandPrizeAt) < cdMs;
+  let total = 0;
+  for (const s of slices) {
+    if (s.grand && grandLocked) s.effWeight = 0;
+    else s.effWeight = s.weight;
+    total += s.effWeight;
+  }
+  for (const s of slices) {
+    s.probPct = total > 0 ? +(s.effWeight * 100 / total).toFixed(1) : 0;
+  }
+  return { slices, grandLocked, totalWeight: total };
+}
+export function getWheelState(){
+  if (isClockTampered()) {
+    return { clockError: true, freeAvailable: false, adSpinsLeft: 0, adSpinsUsed: 0, adMax: 2, nextFreeMs: 0 };
+  }
+  syncEconomyDay();
+  const wcfg = ECONOMY.wheel || { freeSpinsPerDay: 1, adExtraSpinsPerDay: 2 };
+  const today = secureLocalDay();
+  const freeAvailable = save.wheelFreeDay !== today;
+  const adUsed = save.wheelAdSpinsToday || 0;
+  const adMax = wcfg.adExtraSpinsPerDay || 2;
+  // Milliseconds until next local midnight
+  const now = new Date(nowSecure());
+  const nextMid = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0).getTime();
+  return {
+    clockError: false,
+    freeAvailable,
+    adSpinsLeft: Math.max(0, adMax - adUsed),
+    adSpinsUsed: adUsed,
+    adMax,
+    nextFreeMs: Math.max(0, nextMid - nowSecure())
+  };
+}
+export function spinWheel(isAdSpin = false){
+  const st = getWheelState();
+  if (st.clockError) return { ok: false, reason: "clock" };
+  if (!isAdSpin && !st.freeAvailable) return { ok: false, reason: "no_free" };
+  if (isAdSpin && st.adSpinsLeft <= 0) return { ok: false, reason: "ad_limit" };
+  const { slices, totalWeight } = getEffectiveWheelSlices();
+  if (!slices.length || totalWeight <= 0) return { ok: false, reason: "empty" };
+  let r = Math.random() * totalWeight;
+  let pickedIdx = 0;
+  for (let i = 0; i < slices.length; i++) {
+    r -= slices[i].effWeight;
+    if (r <= 0 && slices[i].effWeight > 0) { pickedIdx = i; break; }
+  }
+  const sl = slices[pickedIdx];
+  if (isAdSpin) {
+    save.wheelAdSpinsToday = (save.wheelAdSpinsToday || 0) + 1;
+    ev.wheelAdExtraSpin(save.wheelAdSpinsToday);
+  } else {
+    save.wheelFreeDay = secureLocalDay();
+  }
+  const result = { gold: 0, booster: null, granted: 0, fallbackGold: 0, vouchers: 0, adFreeHours: 0 };
+  if (sl.gold) { addGold(sl.gold); result.gold = sl.gold; }
+  if (sl.booster) {
+    const cr = addFreeBoosterCapped(sl.booster, sl.count || 1);
+    result.booster = sl.booster; result.granted = cr.granted; result.fallbackGold = cr.fallbackGold;
+  }
+  if (sl.boosterChoice && sl.boosterChoice.length) {
+    const chosen = sl.boosterChoice[(Math.random() * sl.boosterChoice.length) | 0];
+    const cr = addFreeBoosterCapped(chosen, sl.count || 1);
+    result.booster = chosen; result.granted = cr.granted; result.fallbackGold = cr.fallbackGold;
+  }
+  if (sl.vouchers) {
+    save.skinVouchers = (save.skinVouchers || 0) + sl.vouchers;
+    result.vouchers = sl.vouchers;
+  }
+  if (sl.adFreeHours) {
+    const now = nowSecure();
+    save.lastGrandPrizeAt = now;
+    save.adFreeUntil = Math.max(now, save.adFreeUntil || 0) + sl.adFreeHours * 3_600_000;
+    result.adFreeHours = sl.adFreeHours;
+    ev.wheelGrandPrizeWon();
+  }
+  ev.wheelSpun(sl.id, isAdSpin);
+  persist(true);
+  return { ok: true, index: pickedIdx, slice: sl, result };
 }
 // Rewarded Ad Cap per Booster Type: max 5/day per booster (Item 1: ZERO gold booster purchases!)
 export function getBoosterAdState(name){
@@ -284,7 +497,7 @@ export function openMysteryChestWithGold(){
   const cost = ECONOMY.goldSinks?.mysteryChestCost || 250;
   if (save.gold < cost) return { ok: false, reason: "gold", cost };
   save.gold -= cost;
-  const locked = ["neon", "sugar", "diamond", "gold", "lava"].filter(id => !isBlockSkinOwned(id));
+  const locked = ["sugar", "wood", "diamond", "gold", "neon", "ice", "lava", "galaxy", "rune"].filter(id => !isBlockSkinOwned(id));
   let reward;
   if (locked.length && Math.random() < 0.35) {
     const sk = locked[(Math.random() * locked.length) | 0];
@@ -356,19 +569,39 @@ export function bgThemeMeta(id){
   return _bgMetaCache.find(t => t.id === id) || null;
 }
 export function setBgThemeMeta(themes){ _bgMetaCache = themes || []; }
-// ---------- Block skins (6 voxel looks; gold or rewarded ad) ----------
-export function getBlockSkin(){ return save.blockSkin || "classic"; }
+// ---------- Block skins (10 distinct skins: free, gold, ad-rental + Play Billing IAP + vouchers!) ----------
+export function getBlockSkin(){ return save.rentedBlockSkin || save.blockSkin || "classic"; }
 export function isBlockSkinOwned(id){
   return id === "classic" || (Array.isArray(save.ownedBlockSkins) && save.ownedBlockSkins.includes(id));
 }
 export function unlockBlockSkin(id){
   if(!Array.isArray(save.ownedBlockSkins)) save.ownedBlockSkins = ["classic"];
   if(!save.ownedBlockSkins.includes(id)) save.ownedBlockSkins.push(id);
-  save.blockSkin = id; persist();
+  save.blockSkin = id;
+  save.rentedBlockSkin = null;
+  persist();
 }
 export function selectBlockSkin(id){
   if(!isBlockSkinOwned(id)) return false;
-  save.blockSkin = id; persist(); return true;
+  save.blockSkin = id;
+  save.rentedBlockSkin = null;
+  persist();
+  return true;
+}
+export function rentBlockSkin(id){
+  save.rentedBlockSkin = id;
+  persist();
+}
+export function clearRentedBlockSkin(){
+  if(save.rentedBlockSkin){ save.rentedBlockSkin = null; persist(); }
+}
+export function unlockBlockSkinWithVouchers(id){
+  const cost = ECONOMY.goldSinks?.voucherUnlockCost || 3;
+  if ((save.skinVouchers || 0) < cost) return { ok: false, reason: "vouchers", cost };
+  save.skinVouchers -= cost;
+  unlockBlockSkin(id);
+  persist(true);
+  return { ok: true, cost };
 }
 const LIFE_MS = 20 * 60 * 1000;
 export function tickLives(){
@@ -528,21 +761,29 @@ export const ads = {
     const c = this._cap();
     if (c) {
       try {
-        if (c.showPrivacyOptionsForm) { await c.showPrivacyOptionsForm(); return true; }
-        if (c.showConsentForm) { await c.showConsentForm(); return true; }
-      } catch (_) {}
+        // Refresh consent info first so UMP knows whether privacy options form is required/available
+        let info = this._consent;
+        try { info = await c.requestConsentInfo({}); this._consent = info; } catch (_) {}
+        if (typeof c.showPrivacyOptionsForm === "function") {
+          await c.showPrivacyOptionsForm();
+          return { ok: true, mode: "ump", reason: "shown" };
+        }
+        if (typeof c.showConsentForm === "function" && info && info.isConsentFormAvailable) {
+          await c.showConsentForm();
+          return { ok: true, mode: "ump", reason: "consent_form_shown" };
+        }
+        return { ok: false, mode: "fallback", reason: "ump_form_not_required_or_unavailable" };
+      } catch (e) {
+        return { ok: false, mode: "fallback", reason: String(e && e.message || "ump_error") };
+      }
     }
-    return false;
+    return { ok: false, mode: "fallback", reason: "non_native_web" };
   },
-  // Ethical Interstitial Rules (Item 6d):
-  // - NEVER during gameplay (only called after Game Over!)
-  // - NEVER for VIP, noAds, or ANY paying user (hasPurchased)
-  // - NEVER in first 3 sessions OR first 10 minutes of current session (600,000ms)
-  // - NEVER if player just broke their personal record
-  // - At most once every 3 games AND >= 3 minutes (180,000ms) between interstitials!
+  // Ethical Interstitial Rules + Item 2c 24h Grand Prize Ad-Free check!
   shouldShowInterstitial(brokeRecord = false){
     const ic = ECONOMY.interstitial || { minSessions: 4, minPlayMs: 600000, gamesBetween: 3, cooldownMs: 180000 };
     if(save.vip || save.noAds || save.hasPurchased || brokeRecord) return false;
+    if(isAdFreeActive()) return false; // Item 2c: 24h Ad-Free Grand Prize blocks interstitials (rewarded ads stay active!)
     if((save.sessionsCount || 1) < ic.minSessions) return false;
     const now = nowSecure();
     if(save.sessionStartAt && (now - save.sessionStartAt) < ic.minPlayMs) return false;

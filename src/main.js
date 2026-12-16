@@ -9,7 +9,7 @@ import {
   CONTACT_SHADOW_GEO, CONTACT_SHADOW_MAT,
   INITIAL_PROFILE, getSavedQualityProfile, saveQualityProfile, profileMaxDpr,
   CELL, IS_MOBILE_GPU, clearBlockMatCache, applyStudioEnvironment, blockMat, blockTopMat,
-  getBreathTheme
+  getBreathTheme, getStudGeoForSkin, getGhostGeoForSkin, getSkinDef, makeBoardInstMat, tickAnimatedSkinMaterials
 } from "./world.js";
 import { makePieceMesh, makeBlockMesh, makeRocketBlock, setRocketBlockSkin, getMergedPieceGeo, SKIN_LIST } from "./pieces.js";
 import { createVoxelDragon } from "./dragon_voxel.js";
@@ -18,16 +18,19 @@ import {
   hasAnyMove, anyFit, canFitIfRotated, findClears, scoreFor, crush3x3, clearRandom, isGridEmpty, gridDangerLevel
 } from "./blocks.js";
 import {
-  save, persist, resetSave, addGold, addBooster, useBooster,
+  save, persist, resetSave, addGold, addBooster, useBooster, addFreeBoosterCapped,
   BOOSTER_IDS, ECONOMY, DRAGON_SKINS, getActiveSkin, isSkinOwned, unlockSkin, selectSkin,
   rentSkin, clearRentedSkin, getBlockSkin, isBlockSkinOwned, unlockBlockSkin,
-  selectBlockSkin, fillPiggy, smashPiggy, ads, iap,
+  selectBlockSkin, rentBlockSkin, clearRentedBlockSkin, unlockBlockSkinWithVouchers,
+  fillPiggy, smashPiggy, ads, iap,
   bgThemeOwned, bgThemeRentInfo, bgThemeMeta, rentBgTheme, ownBgTheme,
   selectBgTheme, activeBgThemeId, nowSecure, isClockTampered,
-  canClaimDailyLogin, claimDailyLoginReward,
+  canClaimDailyLogin, claimDailyLoginReward, hasAnyDailyNotification,
   getBoosterAdState, recordBoosterAdUse, calcRunGold, buyDragonFeedWithGold, openMysteryChestWithGold,
   EVO_STAGES, ensureEvo, feedDragonEvo
 } from "./save.js";
+import { createDailyController } from "./daily_ui.js";
+import { FLAG_SVG } from "./flags.js";
 import { GAME_CONFIG } from "./game_config.js";
 import { BrickTab } from "./brick_ui.js";
 import {
@@ -270,12 +273,14 @@ function syncTraySlotMaterial(i, piece){
   const st = traySlotState[i];
   st.baseCol.copy(src.color);
   dst.color.copy(src.color);
+  dst.map = src.map || null;
   if (src.emissive) dst.emissive.copy(src.emissive);
   st.baseEmissiveInt = src.emissiveIntensity ?? 0.14;
   dst.emissiveIntensity = st.baseEmissiveInt;
   dst.shininess = src.shininess ?? 145;
   if (src.specular) dst.specular.copy(src.specular);
-  dst.opacity = 1.0;
+  dst.opacity = src.opacity ?? 1.0;
+  dst.needsUpdate = true;
   st.dimLerp = 0;
 }
 function updateTrayPlaceability(){
@@ -372,21 +377,7 @@ function refillTray(indices = [0, 1, 2], guaranteedFit = false){
 const _bDummy = new THREE.Object3D();
 const _bCol = new THREE.Color();
 function makeInstMat(skin, isStud){
-  // Ultra-fast glossy Color Block Jam Phong shader (3x faster on Mali-G51, razor-sharp highlights, vivid colors!)
-  switch(skin){
-    case "neon":    return new THREE.MeshPhongMaterial({ color: 0xffffff, vertexColors: true, emissive: 0x3a3a3a, emissiveIntensity: 0.42, shininess: 165, specular: 0xc8d8ff });
-    case "diamond": return new THREE.MeshPhongMaterial({ color: 0xffffff, vertexColors: true, shininess: 220, specular: 0xffffff, emissive: 0x1a263a, emissiveIntensity: 0.16 });
-    case "gold":    return new THREE.MeshPhongMaterial({ color: 0xffd24a, vertexColors: true, shininess: 185, specular: 0xfff4c2, emissive: 0x3a2400, emissiveIntensity: 0.22 });
-    case "lava":    return new THREE.MeshPhongMaterial({ color: 0xff5a1a, vertexColors: true, emissive: 0xff2200, emissiveIntensity: 0.55, shininess: 120, specular: 0xffc078 });
-    case "sugar":   return new THREE.MeshPhongMaterial({ color: 0xffffff, vertexColors: true, shininess: 48, specular: 0x808080 });
-    default:        return new THREE.MeshPhongMaterial({
-      color: 0xffffff, vertexColors: true,
-      shininess: isStud ? 175 : 135,
-      specular: new THREE.Color(isStud ? 0xb8c4da : 0x9aa6bc),
-      emissive: new THREE.Color(0x141824),
-      emissiveIntensity: 0.14
-    });
-  }
+  return makeBoardInstMat(skin, isStud);
 }
 function makeBoardInst(geo, mat, cap, shadow = true){
   const im = new THREE.InstancedMesh(geo, mat, cap);
@@ -419,11 +410,14 @@ function applyBoardSkinMaterials(){
   const sm = makeInstMat(skinId, true);
   boardBodiesInst.material = boardBridgeXInst.material = boardBridgeZInst.material = boardBridgeDInst.material = bm;
   boardStudsInst.material = sm;
+  boardStudsInst.geometry = getStudGeoForSkin(skinId);
+  if (typeof ghostInst !== "undefined" && ghostInst) ghostInst.geometry = getGhostGeoForSkin(skinId);
+  for (let i = 0; i < rocketPool.length; i++) setRocketBlockSkin(rocketPool[i], i % BLOCK_COLORS.length, skinId);
 }
 
 function syncBoardBridges(){
   let nCell = 0, nX = 0, nZ = 0, nD = 0;
-  const useTint = (skinId !== "gold" && skinId !== "lava");
+  const useTint = !getSkinDef(skinId).tintOverride;
   for(let r = 0; r < SIZE; r++){
     for(let c = 0; c < SIZE; c++){
       const col = grid[r][c];
@@ -797,7 +791,9 @@ function updateActiveRockets(dt){
         rk.hitStopFired = true;
         hitStopT = Math.max(hitStopT, cfg.hitStopMs / 1000);
       }
-      triggerExplosionBurst(cfg.id, bx, by, bz, rk.colorHex, rk.isCombo, isLow, rk.killY, atlasParticles, lineBurst, CELL);
+      const skDef = getSkinDef(skinId);
+      const burstCol = skDef.shardTint ? parseInt(skDef.shardTint.slice(1), 16) : rk.colorHex;
+      triggerExplosionBurst(cfg.id, bx, by, bz, burstCol, rk.isCombo, isLow, rk.killY, atlasParticles, lineBurst, CELL);
       if (rk.popPts > 0) spawnScorePop(bx, by + 0.30, bz, `+${rk.popPts}`);
       g.visible = false;
       g.rotation.set(0, 0, 0);
@@ -1113,13 +1109,13 @@ function afterPlacement(placedCount){
     const pts = (scoreFor(placedCount, clearN) + (combo - 1) * 65) * feverMult;
     const isCombo = (combo >= 2 || linesCleared >= 2) || feverTimer > 0;
     score += pts;
-    // Low-probability booster drop on big 5+ line/combo clears (zero gold involved!)
+    // Low-probability booster drop on big 5+ line/combo clears (respects daily free booster cap!)
     const dropCfg = ECONOMY.comboBoosterReward || { minLinesOrCombo: 5, chance: 0.35 };
     if ((linesCleared >= dropCfg.minLinesOrCombo || combo >= dropCfg.minLinesOrCombo) && Math.random() < dropCfg.chance) {
       const b = BOOSTER_IDS[(Math.random() * BOOSTER_IDS.length) | 0];
-      addBooster(b, 1);
+      const cr = addFreeBoosterCapped(b, 1);
       refreshBoosterStates();
-      toast(`🎁 +1 ${t(b)}!`);
+      toast(cr.granted > 0 ? `🎁 +1 ${t(b)}!` : t("capToGold"));
     }
     addFeverCharge(linesCleared >= 2 || combo >= 2 ? 58 : 38);
     const styleIdx = rocketCells(clr.cells, isCombo, pts);
@@ -1213,14 +1209,26 @@ function tryPlace(piece, ox, oy){
     addCellMesh(cx, cy, piece.color);
     n++;
   }
-  // Short dust/light ring under the placed piece (shared burst pool, 0 extra draw calls)
+  // Skin-specific placement sparkle + audio cue (0 extra draw calls!)
   {
+    const skDef = getSkinDef(skinId);
     let sx = 0, sz = 0;
     for(const [x, y] of piece.cells){ sx += ox + x; sz += oy + y; }
     const cc = cellWorld(sx / n, sz / n, BOARD_Y + 0.05);
     lineBurst.spawnImpactEffects(cc.x, cc.y, cc.z, qualityProfile === "low");
+    if (skDef.id !== "classic" && qualityProfile !== "low") {
+      const spHex = parseInt((skDef.placeSpark || "#ffffff").slice(1), 16);
+      for (let k = 0; k < 4; k++) {
+        atlasParticles.emitAdd(
+          cc.x + (Math.random() - 0.5) * 0.45, cc.y + 0.14, cc.z + (Math.random() - 0.5) * 0.45,
+          (Math.random() - 0.5) * 1.4, 1.1 + Math.random() * 1.0, (Math.random() - 0.5) * 1.4,
+          TILE.STAR, spHex, 0xffffff, 0.28, 0.04, 0.9, 0, 0.34, -1.8, 1.0, 3.0, 0, 0, 9.5
+        );
+      }
+    }
+    const playFn = skDef.placeSfx && sfx[skDef.placeSfx];
+    if (typeof playFn === "function") playFn(); else sfx.snap();
   }
-  sfx.snap();
   return true;
 }
 
@@ -1550,8 +1558,7 @@ function doHammerAt(cx, cy){
   );
 }
 
-// Item 7: On-Screen Dragon Claw Attack — actual voxelDragon swoops, extends brick arm/claw, grips & flings block off-screen!
-// Logic clears INSTANTLY; input is NEVER locked!
+// Item 4: Single-Cell Slow & Readable 7-Phase Dragon Claw Attack (~3.0s, logic instant, input NEVER locked!)
 function doClawAt(cx, cy){
   clawAim = false;
   hideBoosterRibbon();
@@ -1559,55 +1566,68 @@ function doClawAt(cx, cy){
   refreshBoosterStates();
   lastUndoSnap = snapshot();
   const colIdx = grid[cy][cx];
+  if (colIdx < 0) return;
+  const skDef = getSkinDef(skinId);
   const colorHex = BLOCK_COLORS[colIdx % BLOCK_COLORS.length];
-  // BFS connected same-color cells (max 9 cells so a whole connected piece is grabbed!)
-  const cluster = [];
-  const vis = new Set();
-  const q = [[cx, cy]];
-  vis.add(`${cx},${cy}`);
-  while (q.length && cluster.length < 9) {
-    const [x, y] = q.shift();
-    cluster.push([x, y]);
-    for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
-      const nx = x + dx, ny = y + dy;
-      const key = `${nx},${ny}`;
-      if (nx >= 0 && ny >= 0 && nx < SIZE && ny < SIZE && !vis.has(key) && grid[ny][nx] === colIdx) {
-        vis.add(key);
-        q.push([nx, ny]);
-      }
-    }
+  const burstHex = skDef.shardTint ? parseInt(skDef.shardTint.slice(1), 16) : colorHex;
+  const wp = cellWorld(cx, cy, BOARD_Y - 0.10);
+
+  // Brief target cell highlight pulse via ghostEdgeInst before dragon grabs
+  if (!drag) {
+    _bDummy.position.set(wp.x, BOARD_Y + CELL * 0.78, wp.z);
+    _bDummy.rotation.set(0, 0, 0);
+    _bDummy.scale.setScalar(1.06);
+    _bDummy.updateMatrix();
+    _bCol.setHex(0xFFE04A);
+    ghostEdgeInst.setMatrixAt(0, _bDummy.matrix);
+    ghostEdgeInst.setColorAt(0, _bCol);
+    ghostEdgeInst.count = 1;
+    ghostEdgeInst.instanceMatrix.needsUpdate = true;
+    if (ghostEdgeInst.instanceColor) ghostEdgeInst.instanceColor.needsUpdate = true;
   }
-  let minX = 99, minY = 99, sumX = 0, sumY = 0;
-  for (const [x, y] of cluster) {
-    if (x < minX) minX = x;
-    if (y < minY) minY = y;
-    sumX += x; sumY += y;
-    // INSTANT game logic: clear cells immediately while on-screen dragon performs claw attack!
-    grid[y][x] = -1;
-    removeCellMesh(x, y);
-  }
-  const relCells = cluster.map(([x, y]) => [x - minX, y - minY]);
-  const pieceGeo = getMergedPieceGeo(relCells);
-  const wp = cellWorld(sumX / cluster.length, sumY / cluster.length, BOARD_Y - 0.10);
+
+  // INSTANT game logic: clear ONLY the single selected cell!
+  grid[cy][cx] = -1;
+  removeCellMesh(cx, cy);
   syncBoardBridges();
   updateTrayPlaceability();
-  score += cluster.length * 20;
+  score += 40;
   updateHUD();
 
+  const pieceGeo = getMergedPieceGeo([[0, 0]], skinId);
+  const matSrc = blockMat(skinId, colIdx);
   sfx.pick();
+  camZoomPulse = Math.max(camZoomPulse, 0.36);
+
   voxelDragon.clawAttack(
-    wp.x, wp.y, wp.z, pieceGeo, colorHex,
+    wp.x, wp.y, wp.z, pieceGeo, colorHex, matSrc,
     { burst: lineBurst, smoke: rocketParticles },
-    () => {
-      sfx.clawGrab();
-      cameraShake(0.28);
-      haptic(30, save.haptics !== false);
-    },
-    () => {
-      sfx.clawFling();
-    },
-    () => {
-      if (state === "playing" && !hasAnyMove(grid, tray)) triggerRescueOrGameOver();
+    {
+      onGrab(){
+        if (!drag && lastGhostKey === "") ghostEdgeInst.count = 0;
+        sfx.clawGrab();
+        cameraShake(0.28);
+        haptic(28, save.haptics !== false);
+      },
+      onLift(){
+        sfx.clawLift();
+        camZoomPulse = Math.max(camZoomPulse, 0.45);
+      },
+      onThrow(){
+        sfx.clawThrow();
+      },
+      onExplode(ex, ey, ez){
+        const styleIdx = pickClearStyle();
+        const cfg = CLEAR_FX_LIST[styleIdx] || CLEAR_FX_LIST[0];
+        triggerExplosionBurst(cfg.id, ex, ey, ez, burstHex, true, qualityProfile === "low", 10.5, atlasParticles, lineBurst, CELL);
+        sfx.clawExplode(cfg.sfxId);
+        cameraShake(0.36);
+        haptic([20, 24, 34], save.haptics !== false);
+        spawnScorePop(ex, ey + 0.25, ez, "+40");
+      },
+      onDone(){
+        if (state === "playing" && !hasAnyMove(grid, tray)) triggerRescueOrGameOver();
+      }
     },
     qualityProfile === "low"
   );
@@ -1854,7 +1874,7 @@ function startDrag(i, cx, cy){
   trayObjs[i].group.visible = false;
   dragFpsN = 0; dragFpsAcc = 0; dragFpsMax = 0;
   dragJSAcc = 0; dragJSMax = 0; dragJSN = 0; dragRenAcc = 0; dragRenMax = 0; dragRenN = 0;
-  dragMesh.geometry = getMergedPieceGeo(piece.cells);
+  dragMesh.geometry = getMergedPieceGeo(piece.cells, skinId);
   dragMesh.material = blockMat(skinId, piece.color);
   const { w, h } = dims(piece.cells);
   dragShadow.scale.set(Math.max(1.15, w * 0.96), 1, Math.max(1.15, h * 0.96));
@@ -2209,7 +2229,7 @@ function rotateTrayPiece(i){
   const fit = Math.min(0.84, 1.56 / Math.max(w, h, 1.5));
   obj.fit = fit;
   const mesh = obj.inner.isMesh ? obj.inner : obj.inner.children[0];
-  if (mesh && mesh.isMesh) mesh.geometry = getMergedPieceGeo(cells);
+  if (mesh && mesh.isMesh) mesh.geometry = getMergedPieceGeo(cells, skinId);
   obj.inner.scale.setScalar(fit);
   // Smooth 140ms CW snap-in visual spin (starts +90° and eases to 0 so orientation ALWAYS matches logic!)
   obj.inner.rotation.y = Math.PI / 2;
@@ -2436,7 +2456,8 @@ function updateHUD(){
   $("hudGoldVal").textContent = fmtNum(save.gold);
   $("menuGoldVal").textContent = fmtNum(save.gold);
   if ($("menuBest")) $("menuBest").textContent = `🏆 ${t("best")}: ${fmtNum(best)}`;
-  if ($("dailyDot")) $("dailyDot").classList.toggle("show", canClaimDailyLogin());
+  if ($("dailyDot")) $("dailyDot").classList.toggle("show", hasAnyDailyNotification());
+  if (typeof dailyUI !== "undefined" && dailyUI) dailyUI.refreshAdFreeBadges();
   updateBgRentBadge();
 }
 
@@ -2518,6 +2539,9 @@ const ScreenMgr = {
       const top = this.stack[this.stack.length - 1];
       if (top === "skinPreviewOverlay") { closeSkinModal(); return; }
       if (top === "bgPreviewOverlay") { closeBgModal(); return; }
+      if (top === "dailyOverlay") { if (dailyUI) dailyUI.close(); return; }
+      if (top === "privacyOverlay") { this.close("privacyOverlay"); return; }
+      if (top === "adPrefsOverlay") { this.close("adPrefsOverlay"); return; }
       if (top === "shopOverlay") { closeShop(); return; }
       if (top === "refillOfferOverlay") { closeRefillOffer(true); return; }
       if (top === "settingsOverlay") { this.close("settingsOverlay"); return; }
@@ -2571,6 +2595,16 @@ function showOverlay(id){ ScreenMgr.open(id, { force: true }); }
 function hideOverlay(id){ ScreenMgr.close(id, { noLock: true }); }
 function hideAllOverlays(){ ScreenMgr.closeAll(true); }
 
+// Item 2: Pre-built Daily Rewards & Brick Prize Wheel Controller
+const dailyUI = createDailyController({
+  ScreenMgr,
+  safeClick,
+  toast,
+  updateHUD,
+  refreshBoosterStates,
+  onRewardFX: () => { shopDirty = true; }
+});
+
 function showMenu(){
   const t0 = performance.now();
   const prevState = state;
@@ -2590,16 +2624,8 @@ function showMenu(){
   syncModeUI();
   updateHUD();
   refreshBoosterStates();
+  dailyUI.refreshAdFreeBadges();
   if (prevState === "playing") logTransitionPerf("game->menu", t0);
-  if (canClaimDailyLogin()) {
-    const res = claimDailyLoginReward();
-    if (res.ok) {
-      sfx.dailyReward();
-      refreshBoosterStates();
-      updateHUD();
-      toast(`🎁 ${t("dailyChestName")}: +1 ${t("tabBoosters")}!`);
-    }
-  }
 }
 
 let rescueUsed = 0;
@@ -2625,7 +2651,8 @@ function startGame(){
   wasInDanger = false;
   runEvoLines = 0; runEvoXp = 0;
   applyDragonColor();
-  clearRentedSkin();
+  skinId = getBlockSkin();
+  applyBoardSkinMaterials();
   state = "playing"; paused = false;
   score = 0; combo = 0;
   resetFever();
@@ -2818,13 +2845,62 @@ safeClick($("btnGoDoubleCoins"), async () => {
   }
 });
 
-// Settings: Privacy Policy & UMP Ad Preferences (Item 3: NO Hints Toggle!)
-safeClick($("btnPrivacyPolicy"), () => {
-  toast(`🔒 ${t("privacy")}: AdMob, Google Play Billing & Firebase Crashlytics`);
+// ---------------- Item 1b & 1c: Real Scrollable Privacy Policy Modal & Google UMP Ad Preferences Modal ----------------
+function openPrivacyModal(){
+  if ($("priv_title")) $("priv_title").textContent = t("privacyTitle");
+  if ($("priv_h1")) $("priv_h1").textContent = t("privacyDataTitle");
+  if ($("priv_p1")) $("priv_p1").textContent = t("privacyDataBody");
+  if ($("priv_h2")) $("priv_h2").textContent = t("privacyThirdTitle");
+  if ($("priv_p2")) $("priv_p2").textContent = t("privacyThirdBody");
+  if ($("priv_h3")) $("priv_h3").textContent = t("privacyDeleteTitle");
+  if ($("priv_p3")) $("priv_p3").textContent = t("privacyDeleteBody");
+  if ($("priv_email")) $("priv_email").textContent = GAME_CONFIG.privacyContactEmail || "";
+  const bBtn = $("btnPrivacyBrowser");
+  if (bBtn) {
+    const hasUrl = !!(GAME_CONFIG.privacyPolicyUrl && GAME_CONFIG.privacyPolicyUrl.trim());
+    bBtn.style.display = hasUrl ? "" : "none";
+    bBtn.textContent = "🌐 " + t("openInBrowser");
+  }
+  if ($("btnPrivacyOk")) $("btnPrivacyOk").textContent = t("close");
+  ScreenMgr.open("privacyOverlay");
+}
+safeClick($("btnPrivacyPolicy"), () => { sfx.select(); openPrivacyModal(); });
+safeClick($("btnPrivacyClose"), () => ScreenMgr.close("privacyOverlay"));
+safeClick($("btnPrivacyOk"), () => ScreenMgr.close("privacyOverlay"));
+safeClick($("btnPrivacyBrowser"), () => {
+  const url = GAME_CONFIG.privacyPolicyUrl;
+  if (url) window.open(url, "_blank", "noopener");
 });
-safeClick($("btnAdPrefs"), async () => {
-  const ok = await ads.openPrivacyOptions();
-  toast(ok ? `✅ ${t("adPrefs")}` : `⚙️ ${t("adPrefs")}`);
+
+function populateAdPrefsModal(statusMsg = ""){
+  if ($("adp_title")) $("adp_title").textContent = t("adPrefsTitle");
+  if ($("adp_body")) $("adp_body").textContent = t("adPrefsBody");
+  if ($("adp_status")) $("adp_status").textContent = statusMsg;
+  if ($("btnAdPrefsRetry")) $("btnAdPrefsRetry").textContent = "⚙️ " + t("adPrefsRetry");
+  if ($("btnAdPrefsOk")) $("btnAdPrefsOk").textContent = t("close");
+}
+async function openAdPrefsFlow(){
+  const res = await ads.openPrivacyOptions();
+  console.log(`[UMP] openPrivacyOptions -> mode=${res.mode} ok=${res.ok} reason=${res.reason}`);
+  if (res.ok) {
+    toast("✅ " + t("adPrefsTitle"));
+    return;
+  }
+  populateAdPrefsModal(t("adPrefsUmpMissing"));
+  ScreenMgr.open("adPrefsOverlay");
+}
+safeClick($("btnAdPrefs"), () => { sfx.select(); openAdPrefsFlow(); });
+safeClick($("btnAdPrefsClose"), () => ScreenMgr.close("adPrefsOverlay"));
+safeClick($("btnAdPrefsOk"), () => ScreenMgr.close("adPrefsOverlay"));
+safeClick($("btnAdPrefsRetry"), async () => {
+  const res = await ads.openPrivacyOptions();
+  console.log(`[UMP] retry -> mode=${res.mode} ok=${res.ok} reason=${res.reason}`);
+  if (res.ok) {
+    ScreenMgr.close("adPrefsOverlay");
+    toast("✅ " + t("adPrefsTitle"));
+  } else {
+    populateAdPrefsModal(t("adPrefsUmpMissing"));
+  }
 });
 
 // Android Hardware Back Button handler routed cleanly through ScreenMgr
@@ -2834,6 +2910,10 @@ function gameOver(){
   state = "over";
   cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
   hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner();
+  clearRentedSkin();
+  clearRentedBlockSkin();
+  skinId = getBlockSkin();
+  applyBoardSkinMaterials();
   updateDangerState(false);
   sfx.lose();
   let filled = 0;
@@ -2890,6 +2970,7 @@ function gameOver(){
   $("go_best").textContent = `${t("best")}: ${fmtNum(best)}`;
   $("go_new").textContent = `★ ${t("newRecord")} ★`;
   $("go_new").classList.toggle("show", isBest && score > 0);
+  dailyUI.refreshAdFreeBadges();
   setTimeout(() => ScreenMgr.open("gameOverOverlay", { force: true }), 220);
 }
 
@@ -2925,6 +3006,7 @@ function renderShop(){
     const defs = [
       { id: "boosters", lbl: t("tabBoosters") },
       { id: "dragon",   lbl: t("tabDragon") },
+      { id: "blocks",   lbl: t("tabBlocks") },
       { id: "bg",       lbl: t("tabBg") },
       { id: "packs",    lbl: t("tabPacks") }
     ];
@@ -3031,23 +3113,30 @@ function renderShop(){
       dg.appendChild(tile);
     }
     body.appendChild(dg);
+    return;
+  }
 
-    const h = document.createElement("h2");
-    h.style.marginTop = "12px";
-    h.textContent = "🧱 " + t("blockSkinsTitle");
-    body.appendChild(h);
+  if (shopTab === "blocks") {
+    // Item 3: Dedicated Block Skins Tab (10 truly distinct skins: free, gold, premium IAP / ad-rent / 3 vouchers!)
+    const vChip = document.createElement("div");
+    vChip.className = "chip";
+    vChip.style.margin = "4px auto 8px";
+    vChip.textContent = `🎟️ ${t("wVoucher")}: ${fmtNum(save.skinVouchers || 0)}/3`;
+    body.appendChild(vChip);
+
     const bg = document.createElement("div");
     bg.className = "shop-grid3";
     const bActive = getBlockSkin();
-    const swMap = { classic: "#1E6FFF", neon: "#00B8D9", diamond: "#BFE8FF", gold: "#FFC800", lava: "#FF8A00", sugar: "#FF68B4" };
+    const premPrice = iap.getPriceState("block_skin_unlock");
     for (const s of SKIN_LIST) {
       const owned = isBlockSkinOwned(s.id);
       const sel = bActive === s.id;
       const tile = document.createElement("div");
       tile.className = "skin-tile" + (sel ? " active" : "");
-      tile.innerHTML = `<div class="skin-orb" style="background:${swMap[s.id] || "#888"}"></div>
+      let stTxt = sel ? ("✔ " + t("active")) : (owned ? ("✔ " + t("owned")) : (s.access === "gold" ? `🪙 ${fmtNum(s.price)}` : premPrice.text));
+      tile.innerHTML = `<div class="skin-orb" style="background:radial-gradient(circle at 32% 28%,#fff9,#fff0 32%,${s.swatch} 74%)"></div>
         <div class="skin-lbl">${t("bs_" + s.id)}</div>
-        <div class="skin-st">${sel ? "✔ " + t("active") : owned ? "✔ " + t("owned") : `🪙 ${fmtNum(s.price)}`}</div>`;
+        <div class="skin-st">${stTxt}</div>`;
       safeClick(tile, () => openPreview("block", s.id));
       bg.appendChild(tile);
     }
@@ -3258,23 +3347,36 @@ function openPreview(kind, id){
     const owned = isBlockSkinOwned(id);
     const sel = getBlockSkin() === id;
     statusEl.textContent = sel ? "✔ " + t("active") : (owned ? "✔ " + t("owned") : "");
-    const btnBsGold = $("btnBsGold"), btnBsAd = $("btnBsAd");
-    btnBsGold.style.display = sel ? "none" : "";
-    btnBsAd.style.display = (owned || sel) ? "none" : "";
-    if(owned && !sel){
-      btnBsGold.textContent = "✔ " + t("equip");
-      btnBsGold.disabled = false;
-    } else if(!owned){
-      btnBsGold.textContent = `🪙 ${fmtNum(s.price)}`;
-      btnBsGold.disabled = save.gold < s.price;
-      btnBsAd.disabled = !adReady;
-      btnBsAd.textContent = adReady ? `▶ ${t("watchAd")}` : `▶ ${t("notReady")}`;
+    const btnEquip = $("btnBsEquip"), btnGold = $("btnBsGold"), btnVouch = $("btnBsVoucher"), btnAd = $("btnBsAd"), btnBuy = $("btnBsBuy");
+    btnEquip.style.display = (owned && !sel) ? "" : "none";
+    btnEquip.textContent = "✔ " + t("equip");
+
+    btnGold.style.display = (!owned && s.access === "gold") ? "" : "none";
+    if (!owned && s.access === "gold") {
+      btnGold.textContent = `🪙 ${fmtNum(s.price)}`;
+      btnGold.disabled = save.gold < s.price;
     }
+
+    const vNeed = ECONOMY.goldSinks?.voucherUnlockCost || 3;
+    const vHave = save.skinVouchers || 0;
+    btnVouch.style.display = (!owned && vHave > 0) ? "" : "none";
+    btnVouch.disabled = vHave < vNeed;
+    btnVouch.textContent = `🎟️ ${t("voucherUnlock")} (${vHave}/${vNeed})`;
+
+    btnAd.style.display = (!owned && !sel) ? "" : "none";
+    btnAd.disabled = !adReady;
+    btnAd.textContent = adReady ? `▶ ${t("rentOneGame")}` : `▶ ${t("notReady")}`;
+
+    const ps = iap.getPriceState("block_skin_unlock");
+    btnBuy.style.display = (!owned && s.access === "premium") ? "" : "none";
+    btnBuy.disabled = !ps.ready;
+    btnBuy.textContent = ps.ready ? `💎 ${t("buy")} (${ps.text})` : "...";
+
     preview.showBlockSkin(id);
   }
   ScreenMgr.open("skinPreviewOverlay");
-  // Item 6: Auto-resize preview canvas to bounded .preview-stage & auto-fit camera!
-  requestAnimationFrame(() => { if (preview) preview.resize(); });
+  // Item 1d: Resize preview AFTER overlay is visible so aspect & bounding sphere fit accurately!
+  requestAnimationFrame(() => requestAnimationFrame(() => { if (preview) preview.resize(); }));
 }
 
 function closeSkinModal(){
@@ -3300,21 +3402,48 @@ safeClick($("btnSkinBuy"), async () => {
   if(ok){ unlockSkin(previewId); selectSkin(previewId); afterSkinChange(); toast("✅ " + t("owned")); }
   else toast(iap._lastError || "—");
 });
+safeClick($("btnBsEquip"), () => {
+  if(previewKind !== "block" || !previewId) return;
+  if(isBlockSkinOwned(previewId)){ selectBlockSkin(previewId); skinId = previewId; clearBlockMatCacheSafe(); afterSkinChange(); }
+});
 safeClick($("btnBsGold"), () => {
   if(previewKind !== "block" || !previewId) return;
   const s = SKIN_LIST.find(x => x.id === previewId);
-  if(isBlockSkinOwned(previewId)){ selectBlockSkin(previewId); skinId = previewId; clearBlockMatCacheSafe(); afterSkinChange(); return; }
+  if(!s || s.access !== "gold") return;
   if(save.gold < s.price){ toast(t("cantAfford")); return; }
   addGold(-s.price); unlockBlockSkin(previewId);
   skinId = previewId; clearBlockMatCacheSafe(); afterSkinChange();
   toast("✅ " + t("owned"));
 });
+safeClick($("btnBsVoucher"), () => {
+  if(previewKind !== "block" || !previewId) return;
+  const res = unlockBlockSkinWithVouchers(previewId);
+  if(!res.ok){ toast(t("locked")); return; }
+  skinId = previewId; clearBlockMatCacheSafe(); afterSkinChange();
+  toast("🎟️ " + t("owned"));
+});
 safeClick($("btnBsAd"), async () => {
   if(previewKind !== "block" || !previewId) return;
   if(!ads.isRewardedReady()){ toast(t("notReady")); return; }
-  const ok = await ads.showRewarded("block_skin_unlock");
-  if(ok){ unlockBlockSkin(previewId); skinId = previewId; clearBlockMatCacheSafe(); afterSkinChange(); toast("✅ " + t("owned")); }
-  else toast(t("notReady"));
+  const ok = await ads.showRewarded("block_skin_rent_" + previewId);
+  if(ok){
+    rentBlockSkin(previewId);
+    skinId = previewId;
+    clearBlockMatCacheSafe();
+    afterSkinChange();
+    toast("✅ " + t("adReward"));
+  } else toast(t("notReady"));
+});
+safeClick($("btnBsBuy"), async () => {
+  if(previewKind !== "block" || !previewId) return;
+  const ok = await iap.buy("block_skin_unlock");
+  if(ok){
+    unlockBlockSkin(previewId);
+    skinId = previewId;
+    clearBlockMatCacheSafe();
+    afterSkinChange();
+    toast("✅ " + t("owned"));
+  } else toast(iap._lastError || "—");
 });
 function clearBlockMatCacheSafe(){ try{ clearBlockMatCache(); }catch(_){} }
 function afterSkinChange(){
@@ -3360,17 +3489,18 @@ function closeShop(){
   else if(state === "over"){ ScreenMgr.open("gameOverOverlay", { force: true }); }
   else { $("hud").style.display = "block"; }
 }
-safeClick($("btnShop"), () => { sfx.select(); openShop("boosters"); });
+// ---------------- Item 1a: Centralized Home Menu Routing Table (Shop != Daily!) ----------------
+const HOME_MENU_ROUTES = [
+  { id: "btnPlay",      target: "game",            action: () => { sfx.select(); startGame(); } },
+  { id: "btnShop",      target: "shopOverlay",     action: () => { sfx.select(); openShop("boosters"); } },
+  { id: "btnDailyHome", target: "dailyOverlay",    action: () => { sfx.select(); dailyUI.open("streak"); } },
+  { id: "btnSettings",  target: "settingsOverlay", action: () => { sfx.select(); ScreenMgr.open("settingsOverlay"); } },
+  { id: "menuGoldChip", target: "shopOverlay:packs", action: () => { sfx.select(); openShop("packs"); } }
+];
+for (const r of HOME_MENU_ROUTES) safeClick($(r.id), r.action);
+console.log("[ROUTES] " + HOME_MENU_ROUTES.map(r => `${r.id}->${r.target}`).join(" | "));
+
 safeClick($("btnGoShop"), () => { sfx.select(); openShop("boosters"); });
-safeClick($("btnDailyHome"), () => {
-  sfx.select();
-  if (canClaimDailyLogin()) {
-    const res = claimDailyLoginReward();
-    if (res.ok) { sfx.coin(); toast(`🎁 ${t("dailyChestName")}: +1!`); refreshBoosterStates(); updateHUD(); return; }
-    toast(t("clockError")); return;
-  }
-  openShop("boosters");
-});
 safeClick($("btnShopBack"), closeShop);
 safeClick($("btnSkinClose"), closeSkinModal);
 safeClick($("btnBgClose"), closeBgModal);
@@ -3403,7 +3533,6 @@ function syncModeUI(){
 safeClick($("btnModeEndless"), () => { save.gameMode = "endless"; persist(); sfx.select(); syncModeUI(); applyEvoDragonVisual(); });
 safeClick($("btnModeEvo"), () => { save.gameMode = "evo"; persist(); sfx.select(); syncModeUI(); applyEvoDragonVisual(); });
 
-safeClick($("btnPlay"), () => { sfx.select(); startGame(); });
 safeClick($("btnRetry"), async () => {
   sfx.select();
   await ads.showInterstitial(lastRunWasBest);
@@ -3421,10 +3550,8 @@ safeClick($("btnQuitAsk"), () => $("quitConfirmBox").classList.add("show"));
 safeClick($("btnQuitStay"), () => $("quitConfirmBox").classList.remove("show"));
 safeClick($("btnQuit"), () => { paused = false; ScreenMgr.close("pauseOverlay"); gameOver(); });
 safeClick($("hudGoldChip"), () => { sfx.select(); openShop("packs"); });
-safeClick($("menuGoldChip"), () => { sfx.select(); openShop("packs"); });
 safeClick($("btnSound"), () => { const on = !save.sound; setMuted(!on); save.sound = on; persist(); syncToggles(); });
 
-safeClick($("btnSettings"), () => { sfx.select(); ScreenMgr.open("settingsOverlay"); });
 safeClick($("btnSettingsBack"), () => ScreenMgr.close("settingsOverlay"));
 safeClick($("btnReset"), () => { resetSave(); location.reload(); });
 
@@ -3473,17 +3600,17 @@ $("togSound").onclick = () => { save.sound = save.sound === false; persist(); sy
 $("togMusic").onclick = () => { save.music = save.music === false; persist(); syncToggles(); };
 $("togHaptics").onclick = () => { save.haptics = save.haptics === false; persist(); syncToggles(); };
 
-// ---------------- Item 4: 13-Language i18n Picker (Auto-detect + RTL Support) ----------------
+// ---------------- Item 5: 13-Language i18n Picker with Crisp Inline SVG Flags (< 6 KB, Zero Broken Emojis!) ----------------
 function buildLangRow(el){
   if (!el) return;
   el.innerHTML = "";
   const cur = getLang();
   for(const l of LANGS){
-    const meta = LOCALE_META[l] || { label: l };
+    const meta = LOCALE_META.find(m => m.code === l) || { label: l, rtl: false };
     const b = document.createElement("button");
     b.className = "lang" + (cur === l ? " active" : "");
-    b.textContent = meta.label;
     b.dir = meta.rtl ? "rtl" : "ltr";
+    b.innerHTML = `<span class="flag-ic">${FLAG_SVG[l] || ""}</span><span>${meta.label}</span>`;
     b.onclick = () => {
       setLang(l);
       save.lang = l;
@@ -3493,6 +3620,7 @@ function buildLangRow(el){
       buildLangRow($("langRow"));
       buildLangRow($("pauseLangRow"));
       renderShop();
+      dailyUI.render();
     };
     el.appendChild(b);
   }
@@ -3541,6 +3669,10 @@ function applyLang(){
   buildLangRow($("langRow"));
   buildLangRow($("pauseLangRow"));
   syncToggles();
+  if (typeof dailyUI !== "undefined" && dailyUI) {
+    dailyUI.render();
+    dailyUI.refreshAdFreeBadges();
+  }
 }
 
 // ---------------- pointer events ----------------
@@ -3638,6 +3770,9 @@ function isSceneOccluded(){
     $("shopOverlay").classList.contains("show") ||
     $("skinPreviewOverlay").classList.contains("show") ||
     $("bgPreviewOverlay").classList.contains("show") ||
+    $("dailyOverlay").classList.contains("show") ||
+    $("privacyOverlay").classList.contains("show") ||
+    $("adPrefsOverlay").classList.contains("show") ||
     $("settingsOverlay").classList.contains("show");
 }
 
@@ -3889,6 +4024,7 @@ function loop(){
   if (!hasActivity && (Math.floor(t * 30) === Math.floor((t - dt) * 30))) return;
   renderDirty = false;
 
+  tickAnimatedSkinMaterials(t, qualityProfile === "low");
   boardAPI.update(t);
   camera.position.copy(camRig.pos);
   if (camZoomPulse > 0) {
@@ -4015,10 +4151,12 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
   applyLang();
   syncToggles();
   applyDragonColor();
+  applyBoardSkinMaterials();
   refreshBoosterStates();
   updateHUD();
-  // Item 5: Pre-build Shop DOM & pre-decode images once during boot so transitions take <100ms!
+  // Pre-build Shop & Daily Reward DOM once during boot so transitions take <100ms!
   renderShop();
+  dailyUI.render();
   try {
     document.querySelectorAll("img").forEach(im => { if (im.decode) im.decode().catch(() => {}); });
   } catch (_) {}
@@ -4030,7 +4168,7 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
     for (let si = 0; si < shapeKeys.length; si++) {
       let c = SHAPES[shapeKeys[si]];
       for (let r = 0; r < 4; r++) {
-        getMergedPieceGeo(c);
+        getMergedPieceGeo(c, skinId);
         c = rotateCells(c);
       }
       if ((si + 1) % 6 === 0) {
@@ -4050,9 +4188,10 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
     }
     await nextFrame();
 
-    // 3) Pre-compile all block skin materials, per-slot tray materials & color variants
+    // 3) Pre-compile all 10 block skin materials, per-slot tray materials & color variants
     const warm = new THREE.Scene();
-    for (const sk of ["classic","neon","diamond","gold","lava","sugar"]) {
+    for (const skObj of SKIN_LIST) {
+      const sk = skObj.id;
       for (let ci = 0; ci < BLOCK_COLORS.length; ci++) {
         blockMat(sk, ci);
         blockTopMat(sk, ci);

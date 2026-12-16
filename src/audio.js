@@ -353,7 +353,10 @@ export const sfx = {
   melt:         () => audioManager.play("block_melt", { duckMs: 420 }),
   fire:         (skinId = "ruby") => sfx.breath(skinId),
   clawGrab:     () => audioManager.play("claw_grab", { duckMs: 280 }),
+  clawLift:     () => audioManager.play("ui_open", { pitch: 1.18, duck: false }),
   clawFling:    () => audioManager.play("claw_fling", { duckMs: 320 }),
+  clawThrow:    () => audioManager.play("claw_fling", { duckMs: 320 }),
+  clawExplode:  (sfxId) => audioManager.play(sfxId || "clear_lava", { duckMs: 360 }),
 
   // Dragon vocalizations
   dragonIdle:   () => audioManager.play("dragon_idle", { duck: false }),

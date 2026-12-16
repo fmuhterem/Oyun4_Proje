@@ -87,6 +87,12 @@ export const IAP_PRODUCTS = {
     nonConsumable: false,
     debugPrice: "₺59,99"
   },
+  block_skin_unlock: {
+    sku: "com.rocketblock.block_skin_unlock",
+    entitlement: "block_skin",
+    nonConsumable: false,
+    debugPrice: "₺49,99"
+  },
   bg_bundle_all: {
     sku: "com.rocketblock.bg_bundle_all",
     entitlement: "bg_bundle_all",

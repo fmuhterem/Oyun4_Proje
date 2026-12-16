@@ -1,7 +1,7 @@
 // Block piece meshes — Single Merged Geometry per shape (1 draw call per tray/drag piece, ZERO drag allocations!).
 import * as THREE from "three";
 import {
-  blockMat, blockTopMat, BLOCK_GEO, STUD_GEO,
+  blockMat, blockTopMat, BLOCK_GEO, STUD_GEO, getStudGeoForSkin, getSkinDef, SKIN_DEFS,
   BRIDGE_X_GEO, BRIDGE_Z_GEO, BRIDGE_DIAG_GEO,
   CONTACT_SHADOW_GEO, CONTACT_SHADOW_MAT, CELL, mergeGeometries
 } from "./world.js";
@@ -30,11 +30,13 @@ function cloneTranslated(geo, dx, dy, dz){
   return g;
 }
 
-export function getMergedPieceGeo(cells){
-  const key = shapeKey(cells);
+export function getMergedPieceGeo(cells, skinId = "classic"){
+  const studShape = getSkinDef(skinId).studShape || "round";
+  const key = shapeKey(cells) + "@" + studShape;
   const cached = MERGED_PIECE_CACHE.get(key);
   if (cached) return cached;
 
+  const studGeo = getStudGeoForSkin(skinId);
   const xs = cells.map(c => c[0]), ys = cells.map(c => c[1]);
   const x0 = (Math.min(...xs) + Math.max(...xs)) / 2;
   const y0 = (Math.min(...ys) + Math.max(...ys)) / 2;
@@ -45,7 +47,7 @@ export function getMergedPieceGeo(cells){
     const px = (x - x0) * CELL;
     const pz = (y - y0) * CELL;
     parts.push(cloneTranslated(BLOCK_GEO, px, 0, pz));
-    parts.push(cloneTranslated(STUD_GEO, px, 0, pz));
+    parts.push(cloneTranslated(studGeo, px, 0, pz));
 
     const hasR = cellSet.has(`${x + 1},${y}`);
     const hasD = cellSet.has(`${x},${y + 1}`);
@@ -66,7 +68,7 @@ export function makeBlockMesh(colorIdx, skinId, withShadow = false){
   const s = skinId || "classic";
   const grp = new THREE.Group();
   const body = new THREE.Mesh(BLOCK_GEO, blockMat(s, colorIdx));
-  const stud = new THREE.Mesh(STUD_GEO, blockTopMat(s, colorIdx));
+  const stud = new THREE.Mesh(getStudGeoForSkin(s), blockTopMat(s, colorIdx));
   body.castShadow = body.receiveShadow = false;
   stud.castShadow = stud.receiveShadow = false;
   grp.add(body, stud);
@@ -80,10 +82,10 @@ export function makeBlockMesh(colorIdx, skinId, withShadow = false){
   return grp;
 }
 
-// Tray piece: ONE single merged Mesh (1 draw call, cached geometry, shared MeshStandardMaterial!)
+// Tray piece: ONE single merged Mesh (1 draw call, cached geometry, shared skin material & custom studs!)
 export function makePieceMesh(piece, skinId){
   const s = skinId || "classic";
-  const geo = getMergedPieceGeo(piece.cells);
+  const geo = getMergedPieceGeo(piece.cells, s);
   const mesh = new THREE.Mesh(geo, blockMat(s, piece.color));
   mesh.castShadow = false;
   mesh.receiveShadow = false;
@@ -119,18 +121,12 @@ export function setRocketBlockSkin(grp, colorIdx, skinId){
   if (b && b.userData) {
     const s = skinId || "classic";
     if (b.userData.body) b.userData.body.material = blockMat(s, colorIdx);
-    if (b.userData.stud) b.userData.stud.material = blockTopMat(s, colorIdx);
+    if (b.userData.stud) {
+      b.userData.stud.geometry = getStudGeoForSkin(s);
+      b.userData.stud.material = blockTopMat(s, colorIdx);
+    }
   }
 }
 
-import ECONOMY from "./economy.json";
-const _bsPrices = ECONOMY.goldSinks?.blockSkins || {};
-export const SKIN_LIST = [
-  { id:"classic",  price: _bsPrices.classic ?? 0 },
-  { id:"neon",     price: _bsPrices.neon    ?? 400 },
-  { id:"sugar",    price: _bsPrices.sugar   ?? 500 },
-  { id:"diamond",  price: _bsPrices.diamond ?? 650 },
-  { id:"gold",     price: _bsPrices.gold    ?? 800 },
-  { id:"lava",     price: _bsPrices.lava    ?? 950 }
-];
+export const SKIN_LIST = SKIN_DEFS;
 export { BLOCK_COLORS };

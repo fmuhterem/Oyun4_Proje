@@ -158,11 +158,12 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   .brick-badge.brick-purple { background:#B02BE0; color:#fff; border-color:#EBB8FF; }
 
   /* Tabs */
-  .brick-tabs { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin:10px 0; }
+  .brick-tabs { display:grid; grid-template-columns:repeat(5,1fr); gap:5px; margin:10px 0; }
+  .brick-tabs.tabs-2 { grid-template-columns:1fr 1fr; gap:8px; }
   .brick-tab {
-    font-family:inherit; font-weight:900; font-size:clamp(10.5px, 2.9vw, 12px); padding:9px 3px;
+    font-family:inherit; font-weight:900; font-size:clamp(10px, 2.7vw, 12px); padding:9px 2px;
     border-radius:11px; border:2px solid #483d7a; border-bottom:4px solid #130e2b;
-    background:#211a45; color:#d4cef5; cursor:pointer; line-height:1.1; overflow:hidden; text-overflow:ellipsis;
+    background:#211a45; color:#d4cef5; cursor:pointer; line-height:1.1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
     transition:transform .07s ease-out;
   }
   .brick-tab:active, .brick-tab.pressed { transform:translateY(2px); }
@@ -351,22 +352,91 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   }
   .pf-actions.show { display:inline-flex; }
 
-  /* ---------- Item 6: Fixed Bounded Shop Preview Stage (Max 60% Viewport Height) ---------- */
+  /* ---------- Item 1d: Large Full-Width Shop Preview Stage (~58-62% Viewport Height, Never Clips Controls!) ---------- */
+  #skinPreviewOverlay, #bgPreviewOverlay, #privacyOverlay, #adPrefsOverlay { z-index: 65; }
   .preview-panel {
     display:flex; flex-direction:column; align-items:center; gap:8px;
+    width:100% !important; max-width:min(96vw, 480px) !important;
   }
   .preview-stage {
-    position:relative; width:100%; height:min(42dvh, 250px); max-height:60dvh;
+    position:relative; width:100%; height:min(58dvh, 590px); min-height:220px; max-height:62dvh;
     border-radius:16px; overflow:hidden; border:2.5px solid #594D9E;
-    background:radial-gradient(circle at 50% 45%, #2B2163 0%, #140F30 100%);
+    background:radial-gradient(circle at 50% 42%, #312672 0%, #151034 100%);
     flex-shrink:0;
   }
   .preview-stage canvas { width:100% !important; height:100% !important; display:block; }
   .preview-stage-bg {
-    position:relative; width:100%; height:min(30dvh, 165px); max-height:60dvh;
+    position:relative; width:100%; height:min(54dvh, 520px); min-height:200px; max-height:60dvh;
     border-radius:16px; overflow:hidden; border:2.5px solid #594D9E; flex-shrink:0;
   }
-  .preview-actions { width:100%; display:flex; flex-direction:column; gap:8px; }
+  .preview-actions { width:100%; display:flex; flex-direction:column; gap:7px; }
+
+  /* ---------- Item 2: Daily Reward (7-Day Soft Streak + Brick Prize Wheel) ---------- */
+  .adfree-badge {
+    display:none; align-items:center; gap:5px; padding:4px 10px; border-radius:999px;
+    background:linear-gradient(180deg,#FFE04A,#FF8A00); color:#2B1500;
+    border:2px solid #FFF5B0; border-bottom:3px solid #A85200;
+    font-size:11.5px; font-weight:900; margin:4px auto 0; white-space:nowrap;
+  }
+  .streak-grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:7px; margin-top:6px; }
+  .streak-card {
+    position:relative; padding:8px 5px; border-radius:13px;
+    background:#231C4D; border:2px solid #4A4085; border-bottom:4px solid #100C26;
+    display:flex; flex-direction:column; align-items:center; gap:2px; text-align:center;
+  }
+  .streak-card.grand {
+    grid-column:span 3; flex-direction:row; justify-content:space-between; padding:10px 12px;
+    background:linear-gradient(180deg,#4D2A8A,#28165C); border-color:#FFC800; border-bottom-color:#A87A00;
+  }
+  .streak-card.today {
+    background:linear-gradient(180deg,#3C2F85,#231A5C);
+    border-color:#FFC800; border-bottom-color:#A87A00;
+    box-shadow:0 0 14px rgba(255,200,0,.45);
+  }
+  .streak-card.done { border-color:#17B26A; background:#17383A; opacity:.92; }
+  .streak-card.locked { opacity:.62; }
+  .st-day { font-size:11px; font-weight:900; color:#FFE04A; }
+  .st-ic  { font-size:22px; line-height:1.1; }
+  .st-val { font-size:10.5px; font-weight:800; color:#fff; line-height:1.15; }
+  .st-tag { font-size:10px; font-weight:900; color:#3CD68B; }
+  .streak-card.locked .st-tag { color:#9AA4C4; }
+
+  .wheel-grand-banner {
+    display:inline-flex; align-items:center; justify-content:center; gap:6px;
+    padding:6px 12px; border-radius:999px; margin:2px auto 6px;
+    background:linear-gradient(180deg,#FFE04A,#FF8A00); color:#2B1500;
+    border:2px solid #FFF5B0; border-bottom:3px solid #A85200;
+    font-size:12px; font-weight:900;
+  }
+  .wheel-stage { position:relative; display:flex; align-items:center; justify-content:center; margin:4px auto; }
+  #wheelCanvas { display:block; margin:0 auto; }
+  .wheel-info-btn {
+    position:absolute; top:2px; right:4px; width:30px; height:30px; padding:0;
+    border-radius:10px; font-size:14px; z-index:4;
+  }
+  .wheel-info-btn::before { display:none; }
+  [dir="rtl"] .wheel-info-btn { right:auto; left:4px; }
+  .wheel-odds-box {
+    display:none; margin:6px 0; padding:8px 10px; border-radius:12px;
+    background:#171236; border:2px solid #594D9E; font-size:11.5px; text-align:start;
+    max-height:130px; overflow-y:auto;
+  }
+  .wheel-odds-box.show { display:block; }
+  .odds-row { display:flex; justify-content:space-between; gap:8px; padding:2px 0; border-bottom:1px solid rgba(255,255,255,.08); }
+  .odds-row b { color:#FFC800; }
+  .fly-token {
+    position:fixed; z-index:160; font-size:22px; pointer-events:none;
+    transition:transform .65s cubic-bezier(.2,.9,.3,1), opacity .65s ease-out;
+  }
+
+  /* Privacy & UMP Info Sections */
+  .policy-scroll {
+    text-align:start; background:#171236; border:2px solid #4A4085; border-radius:14px;
+    padding:12px; margin:10px 0; max-height:48dvh; overflow-y:auto; -webkit-overflow-scrolling:touch;
+    display:flex; flex-direction:column; gap:10px;
+  }
+  .policy-sec h3 { font-size:13.5px; color:#FFC800; margin-bottom:3px; }
+  .policy-sec p  { font-size:12px; color:#E0DAFF; line-height:1.4; }
 
   /* ---------- Shop Clean Layout ---------- */
   .starter-card {
@@ -446,18 +516,20 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   .quit-confirm.show { display:block; }
 
   #langRow, #pauseLangRow {
-    display:grid; grid-template-columns:repeat(auto-fill, minmax(84px, 1fr)); gap:6px;
-    margin:8px 0; max-height:142px; overflow-y:auto; padding:2px;
+    display:grid; grid-template-columns:repeat(auto-fill, minmax(104px, 1fr)); gap:6px;
+    margin:8px 0; max-height:152px; overflow-y:auto; padding:2px;
   }
   .vol-row { display:flex; align-items:center; gap:8px; background:#231C4D; border:2px solid #4A4085;
     border-radius:12px; padding:8px 10px; font-weight:900; font-size:12.5px; color:#fff; }
   .vol-row input[type="range"] { flex:1; accent-color:#FFC800; height:6px; cursor:pointer; }
   .lang {
-    padding:7px 6px; border-radius:10px; border:2px solid #4A4085; border-bottom:3px solid #100C26;
+    display:inline-flex; align-items:center; justify-content:flex-start; gap:6px;
+    padding:7px 7px; border-radius:10px; border:2px solid #4A4085; border-bottom:3px solid #100C26;
     background:#231C4D; color:#d4cef5; font-weight:900; font-size:11.5px; cursor:pointer;
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
   }
   .lang.active { background:linear-gradient(180deg,#5293FF,#1E6FFF); color:#fff; border-color:#B5D2FF; border-bottom-color:#0D40A6; }
+  .flag-ic { display:inline-flex; align-items:center; flex-shrink:0; }
 
   /* ---------- Item 4: Arabic RTL Support ---------- */
   [dir="rtl"] .brick-close-btn { right:auto; left:10px; }
@@ -471,8 +543,8 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     .btn-play-giant { padding:12px 14px; font-size:18px; }
     .home-bottom { gap:8px; }
     .panel.royal { padding:11px; }
-    .preview-stage { height:min(36dvh, 200px); }
-    .preview-stage-bg { height:min(24dvh, 130px); }
+    .preview-stage { height:min(46dvh, 270px); min-height:190px; }
+    .preview-stage-bg { height:min(40dvh, 220px); min-height:160px; }
   }
 </style>
 </head>
@@ -567,6 +639,7 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     </div>
     <div class="home-title-wrap">
       <div class="home-title" id="m_title">EMBERBRICK 3D</div>
+      <div><span class="adfree-badge" id="menuAdFreeBadge"></span></div>
     </div>
   </div>
   <div class="home-bottom">
@@ -590,6 +663,7 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     <div class="go-score" id="go_score">0</div>
     <div class="go-best" id="go_best">Rekor: 0</div>
     <span class="brick-badge brick-yellow go-new" id="go_new">★ Yeni Rekor! ★</span>
+    <div><span class="adfree-badge" id="goAdFreeBadge"></span></div>
     <div id="go_runGold" style="margin:6px 0;font-size:13.5px;font-weight:900;color:#FFC800"></div>
     <div id="go_evoSummary" style="display:none;margin:6px 0;padding:8px 10px;border-radius:12px;background:#231C4D;border:1.5px solid #FFC800;font-size:12.5px;font-weight:800;color:#FFE04A"></div>
     <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
@@ -645,9 +719,9 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   </div>
 </div>
 
-<!-- Item 6: Bounded 3D Skin / Block Preview Modal (Max 60% Height Stage) -->
+<!-- Item 1d: Large Full-Width 3D Skin / Block Preview Modal (~60% Viewport Height) -->
 <div class="overlay" id="skinPreviewOverlay">
-  <div class="panel royal preview-panel" style="max-width:min(92vw,360px)">
+  <div class="panel royal preview-panel">
     <button class="brick-btn brick-red brick-close-btn" id="btnSkinClose">✕</button>
     <h2 id="sp_title">Ejderha</h2>
     <div class="preview-stage" id="skinPreviewStage">
@@ -660,15 +734,18 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
       <button class="brick-btn brick-purple studs-3" id="btnSkinBuy" style="width:100%">...</button>
     </div>
     <div id="bsRow" class="preview-actions" style="display:none">
+      <button class="brick-btn brick-green studs-3" id="btnBsEquip" style="width:100%;display:none">✔ Kullan</button>
       <button class="brick-btn brick-yellow studs-3" id="btnBsGold" style="width:100%"></button>
-      <button class="brick-btn brick-blue studs-3" id="btnBsAd" style="width:100%">▶ Reklamla Aç</button>
+      <button class="brick-btn brick-orange studs-3" id="btnBsVoucher" style="width:100%;display:none">🎟️ Aç (3 Kupon)</button>
+      <button class="brick-btn brick-blue studs-3" id="btnBsAd" style="width:100%">▶ 1 Oyun Dene (Reklam)</button>
+      <button class="brick-btn brick-purple studs-3" id="btnBsBuy" style="width:100%;display:none">...</button>
     </div>
   </div>
 </div>
 
-<!-- Item 6: Bounded Background Theme Preview Modal -->
+<!-- Item 1d: Large Background Theme Preview Modal -->
 <div class="overlay" id="bgPreviewOverlay">
-  <div class="panel royal preview-panel" style="max-width:min(92vw,360px)">
+  <div class="panel royal preview-panel">
     <button class="brick-btn brick-red brick-close-btn" id="btnBgClose">✕</button>
     <h2 id="bp_title">Arka Plan</h2>
     <div class="preview-stage-bg">
@@ -679,6 +756,58 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
       <button class="brick-btn brick-green studs-3" id="btnBgSelect" style="width:100%">✔ Kullan</button>
       <button class="brick-btn brick-blue studs-3" id="btnBgRent" style="width:100%">▶ Reklam · 3 Saat</button>
       <button class="brick-btn brick-purple studs-3" id="btnBgBuy" style="width:100%">...</button>
+    </div>
+  </div>
+</div>
+
+<!-- Item 2: Pre-Built Daily Reward Modal (7-Day Soft Streak + 10-Slice Brick Prize Wheel) -->
+<div class="overlay" id="dailyOverlay">
+  <div class="panel royal" style="max-width:min(95vw,440px)">
+    <button class="brick-btn brick-red brick-close-btn" id="btnDailyClose">✕</button>
+    <h1 id="dailyTitle">Günlük Ödüller</h1>
+    <div class="chip" id="dailyVoucherChip" style="margin:4px auto">🎟️ 0/3</div>
+    <div class="brick-tabs tabs-2" id="dailyTabs"></div>
+    <div id="dailyStreakView"></div>
+    <div id="dailyWheelView" style="display:none">
+      <div class="wheel-grand-banner" id="wheelGrandBanner">👑 BÜYÜK ÖDÜL: 24sa Reklamsız</div>
+      <div class="wheel-stage">
+        <canvas id="wheelCanvas" width="248" height="248"></canvas>
+        <button class="brick-btn brick-slate wheel-info-btn" id="btnWheelOdds" aria-label="Probabilities">i</button>
+      </div>
+      <div class="wheel-odds-box" id="wheelOddsBox"></div>
+      <div id="wheelTimer" style="font-size:12px;font-weight:900;color:#FFE04A;margin:4px 0 8px"></div>
+      <button class="brick-btn brick-green studs-3" id="btnWheelSpin" style="width:100%">🎡 Ücretsiz Çevir</button>
+    </div>
+  </div>
+</div>
+
+<!-- Item 1c: Scrollable In-App Privacy Policy Modal -->
+<div class="overlay" id="privacyOverlay">
+  <div class="panel royal" style="max-width:min(94vw,430px)">
+    <button class="brick-btn brick-red brick-close-btn" id="btnPrivacyClose">✕</button>
+    <h1 id="priv_title">Gizlilik Politikası</h1>
+    <div class="policy-scroll">
+      <div class="policy-sec"><h3 id="priv_h1">Toplanan Veriler</h3><p id="priv_p1"></p></div>
+      <div class="policy-sec"><h3 id="priv_h2">Üçüncü Taraf Hizmetler</h3><p id="priv_p2"></p></div>
+      <div class="policy-sec"><h3 id="priv_h3">Veri Silme ve İletişim</h3><p id="priv_p3"></p><p id="priv_email" style="color:#FFC800;font-weight:900;margin-top:4px"></p></div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <button class="brick-btn brick-blue studs-3" id="btnPrivacyBrowser" style="width:100%">🌐 Tarayıcıda Aç</button>
+      <button class="brick-btn brick-slate small studs-2" id="btnPrivacyOk" style="width:100%">Kapat</button>
+    </div>
+  </div>
+</div>
+
+<!-- Item 1b: Google UMP Ad Preferences Info & Form Trigger Modal -->
+<div class="overlay" id="adPrefsOverlay">
+  <div class="panel royal" style="max-width:min(92vw,390px)">
+    <button class="brick-btn brick-red brick-close-btn" id="btnAdPrefsClose">✕</button>
+    <h2 id="adp_title">Reklam Tercihleri</h2>
+    <p id="adp_body" style="margin:8px 0 10px;text-align:start"></p>
+    <div id="adp_status" style="font-size:12px;font-weight:900;color:#FFC800;margin-bottom:10px"></div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <button class="brick-btn brick-blue studs-3" id="btnAdPrefsRetry" style="width:100%">⚙️ Onay Formunu Aç</button>
+      <button class="brick-btn brick-slate small studs-2" id="btnAdPrefsOk" style="width:100%">Kapat</button>
     </div>
   </div>
 </div>
