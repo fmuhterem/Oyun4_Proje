@@ -9,6 +9,7 @@ import {
 import { t, fmtNum } from "./i18n.js";
 import { sfx, haptic } from "./audio.js";
 import { BrickTab } from "./brick_ui.js";
+import { ev } from "./analytics.js";
 
 const $ = id => document.getElementById(id);
 
@@ -510,6 +511,7 @@ export function createDailyController({ ScreenMgr, safeClick, toast, updateHUD, 
         safeClick(btn, () => {
           const res = claimDailyQuest(q.id);
           if (!res.ok) { toast(res.reason === "incomplete" ? t("questIncomplete") : t("dailyClaimed")); return; }
+          ev.questClaimed && ev.questClaimed(q.id, res.gold + (res.bonus || 0), !!res.bonus);
           sfx.dailyReward();
           haptic([20, 28, 35], save.haptics !== false);
           spawnFlyBurst(btn, "🪙");

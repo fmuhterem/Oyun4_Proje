@@ -753,11 +753,19 @@ export function addFeatureViaAd(name){
   return { ok: true, granted: n };
 }
 // Slow, balanced Run Gold calculation (~20..60 gold/run)
+// ---------- Dragon Festival (Fri–Sun): 2x run gold — the "today is different" D7 hook ----------
+export function isDragonFestivalDay(){
+  if (isClockTampered()) return false;
+  const d = new Date(secureLocalDay() + "T12:00:00");
+  const w = d.getDay();
+  return w === 5 || w === 6 || w === 0; // Fri, Sat, Sun (local day)
+}
 export function calcRunGold(scoreNow, linesNow, maxComboNow = 0){
   const cfg = ECONOMY.goldPerGame || { min: 20, max: 60, scoreDivisor: 140, perLine: 3, comboBonus: 4 };
   if (scoreNow <= 0 && linesNow <= 0) return 0;
   const raw = Math.floor(scoreNow / cfg.scoreDivisor) + linesNow * cfg.perLine + Math.max(0, maxComboNow - 1) * cfg.comboBonus;
-  return Math.max(cfg.min, Math.min(cfg.max, cfg.min + Math.floor(raw * 0.45)));
+  const base = Math.max(cfg.min, Math.min(cfg.max, cfg.min + Math.floor(raw * 0.45)));
+  return isDragonFestivalDay() ? Math.min(cfg.max * 2, base * 2) : base;
 }
 // Gold Sinks ONLY: Dragon Feed (Evo XP), Cosmetic Block Skins, Mystery Chest (Evo XP / Block Skin — NEVER boosters with gold!)
 export function buyDragonFeedWithGold(){

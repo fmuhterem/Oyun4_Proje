@@ -16,7 +16,8 @@ const FLUSH_NOW_EVENTS = new Set([
   "game_start", "game_over", "new_record",
   "level_start", "level_complete", "level_fail",
   "rewarded_ad_started", "rewarded_ad_completed", "interstitial_shown",
-  "iap_open", "iap_completed", "daily_reward_claimed", "wheel_spin", "chest_open"
+  "iap_open", "iap_completed", "daily_reward_claimed", "wheel_spin", "chest_open",
+  "quest_claimed"
 ]);
 
 // ---------- Remote Config ----------
@@ -173,6 +174,7 @@ export const ev = {
   rentStarted(itemType, itemId){ analytics.log("rent_started", { item_type: itemType || "unknown", item_id: itemId || "" }); },
   skinSelected(skinId, kind){ analytics.log("skin_selected", { skin_id: skinId || "", kind: kind || "unknown" }); },
   dailyRewardClaimed(day, doubled = false){ analytics.log("daily_reward_claimed", { day, doubled: !!doubled }); },
+  questClaimed(questId, gold, allDone = false){ analytics.log("quest_claimed", { quest_id: questId || "", gold: gold || 0, all_done: !!allDone }); },
   wheelSpin(rewardType, isAdSpin = false){ analytics.log("wheel_spin", { reward_type: rewardType || "unknown", is_ad_spin: !!isAdSpin }); },
   wheelSpun(sliceId, isAdSpin = false){ this.wheelSpin(sliceId, isAdSpin); }, // legacy alias
   wheelAdExtraSpin(adSpinsUsed){ analytics.log("wheel_spin", { reward_type: "ad_extra_spin", ad_spins_used: adSpinsUsed || 0 }); },

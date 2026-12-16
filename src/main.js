@@ -31,7 +31,7 @@ import {
   BOARD_DEFS, boardThemeOwned, boardThemeRentInfo, rentBoardTheme, ownBoardTheme,
   selectBoardTheme, activeBoardThemeId, rentInfo, rentUsedToday,
   canClaimDailyLogin, claimDailyLoginReward, hasAnyDailyNotification,
-  questProgress, questScoreRun,
+  questProgress, questScoreRun, getDailyQuests, getDailyStreakState, isDragonFestivalDay,
   getBoosterAdState, addFeatureViaAd, calcRunGold, buyDragonFeedWithGold, openMysteryChestWithGold,
   getMysteryChestOdds, buyGoldCosmetic, toggleEquipGoldCosmetic, getUnlockedFxIds, toggleFavoriteFx, getActiveFxPool,
   getLevelTargetLines, completeLevelModeStage, resetRunEvo, claimShareReward,
@@ -3019,6 +3019,7 @@ function scheduleHeavyNativeInit(){
 
 function startGame(){
   scheduleHeavyNativeInit(); // first real gameplay frame settles, THEN native SDKs spin up
+  if (isDragonFestivalDay()) toast(`🔥 ${t("festivalToast")}`); // weekend 2x gold hook
   cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
   hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner(); hideAdOfferToast(); hideNoMovesBanner();
   flushReturningPad(); drag = null; dragGroup.visible = false; hideGhost();
@@ -3490,8 +3491,64 @@ function gameOver(wasNoMoves = false){
   voxelDragon.setSad(true); // sakin/üzgün ejderha pozu (3D sahne, küçük ikon başlık yanında)
   drawGameOverSnap();
   animateGoScore(score, isRecord);
+  renderComebackCard(isRecord, score);
   dailyUI.refreshAdFreeBadges();
   setTimeout(() => ScreenMgr.open("gameOverOverlay", { force: true }), 220);
+}
+
+// Comeback card on game-over: "one more hand" (record gap) + "come back tomorrow"
+// (streak reward preview, today's quest progress, Dragon Festival notice).
+function _streakRewardText(rew){
+  if (!rew) return "";
+  const parts = [];
+  if (rew.grand) parts.push("👑");
+  if (rew.gold) parts.push(`🪙${fmtNum(rew.gold)}`);
+  if (rew.vouchers) parts.push(`🎟️×${rew.vouchers}`);
+  if (rew.boosters) {
+    const bIc = { hammer: "🔨", undo: "↩️", rotate: "🔄", refresh: "✨", dragonFire: "🔥", dragonClaw: "🐾" };
+    const ks = Object.keys(rew.boosters);
+    if (ks.length >= 6) parts.push("⚡×1");
+    else ks.forEach(k => parts.push(`${bIc[k] || "⚡"}×${rew.boosters[k]}`));
+  }
+  return parts.join(" ");
+}
+function renderComebackCard(isRecord, scoreNow){
+  const cb = $("goComeback");
+  if (!cb) return;
+  const lines = [];
+  // 1) Record gap — only when the run was CLOSE (within 25% or 500 pts): motivates "one more hand"
+  if (!isRecord && scoreNow > 0) {
+    const gap = best - scoreNow;
+    if (gap > 0 && gap <= Math.max(500, best * 0.25)) {
+      lines.push(`🎯 ${t("goCbRecord", { n: fmtNum(gap) })}`);
+    }
+  }
+  // 2) Tomorrow's streak reward preview — never lose the streak habit
+  try {
+    const st = getDailyStreakState();
+    if (st && !st.clockError && st.rewards && st.rewards.length) {
+      const idx = st.claimedToday ? ((st.currentIdx + 1) % st.rewards.length) : st.currentIdx;
+      const rew = st.rewards[idx];
+      const txt = _streakRewardText(rew);
+      if (txt) lines.push(`📅 ${t("goCbTomorrow", { d: rew.day })}: ${txt}`);
+    }
+  } catch (_) {}
+  // 3) Today's quest progress
+  try {
+    const qs = getDailyQuests();
+    if (qs && !qs.clockError && qs.quests.length) {
+      const claimable = qs.quests.filter(q => q.done && !q.claimed).length;
+      lines.push(claimable > 0
+        ? `⚔️ ${t("goCbQuestsReady", { d: qs.doneCount, n: qs.quests.length })}`
+        : `⚔️ ${t("goCbQuests", { d: qs.doneCount, n: qs.quests.length })}`);
+    }
+  } catch (_) {}
+  // 4) Dragon Festival weekend notice
+  if (isDragonFestivalDay()) lines.push(`🔥 ${t("goCbFestival")}`);
+
+  if (!lines.length) { cb.style.display = "none"; cb.innerHTML = ""; return; }
+  cb.innerHTML = lines.map(l => `<div class="cb-line">${l}</div>`).join("");
+  cb.style.display = "";
 }
 
 // Item 9: 8x8 board snapshot on the "continue" offer card (bottom 3 rows highlighted = will be cleared)
