@@ -3514,7 +3514,8 @@ function renderShop(){
       const isSel = sel === th.id;
       const tile = document.createElement("div");
       tile.className = "skin-tile" + (isSel ? " active" : "");
-      const status = isSel ? "✔ " + t("active") : (th.erisim === "free" ? t("free") : (owned ? "✔ " + t("owned") : (ri.active ? "⏳ " + fmtRentLeft(ri.hoursLeft) : t("locked"))));
+      const ownedLbl = th.erisim === "free" ? t("owned") : t("foreverBadge");
+      const status = isSel ? "✔ " + t("active") : (th.erisim === "free" ? t("free") : (owned ? "✔ " + ownedLbl : (ri.active ? "⏳ " + fmtRentLeft(ri.hoursLeft) : t("locked"))));
       tile.innerHTML = `<div class="skin-orb" style="background:${th.onizleme || "#99c6ff"}"></div>
         <div class="skin-lbl">${getLang() === "tr" ? (th.ad || th.id) : (th.adEn || th.ad || th.id)}</div>
         <div class="skin-st">${status}</div>`;
@@ -3678,7 +3679,7 @@ function openBgPreview(id){
   btnBuy.style.display = (th.erisim !== "free" && !owned) ? "" : "none";
   btnBuy.disabled = !ps.ready;
   btnBuy.textContent = ps.ready ? `💎 ${t("buy")} (${ps.text})` : "...";
-  $("bp_status").textContent = isSel ? "✔ " + t("active") : owned ? "✔ " + t("owned") : rentable ? "⏳ " + fmtRentLeft(ri.hoursLeft) : "";
+  $("bp_status").textContent = isSel ? "✔ " + t("active") : owned ? "✔ " + (th.erisim === "free" ? t("owned") : t("foreverBadge")) : rentable ? "⏳ " + fmtRentLeft(ri.hoursLeft) : "";
   ScreenMgr.open("bgPreviewOverlay");
 }
 const closeBgModal = () => {
