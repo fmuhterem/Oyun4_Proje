@@ -8,10 +8,10 @@ import {
 } from "./save.js";
 
 const DEFAULT_THEMES = [
+  { id:"ejderha_dagi_magarasi", ad:"Kraliyet Moru", adEn:"Royal Violet", onizleme:"linear-gradient(180deg,#39267a,#583cb8,#231854)", erisim:"free",
+    katmanlar:[{ dosya:null, derinlik:0, gradient:"radial-gradient(ellipse 78% 52% at 50% 34%, #7a58e6 0%, rgba(122,88,230,0) 70%), linear-gradient(180deg, #32216e 0%, #4b33a0 50%, #21164e 100%)" }] },
   { id:"varsayilan_acik_mavi", ad:"Gökyüzü Mavisi", adEn:"Sky Blue", onizleme:"linear-gradient(180deg,#99c6ff,#badbff,#85b8fc)", erisim:"free",
     katmanlar:[{ dosya:null, derinlik:0, gradient:"radial-gradient(ellipse 78% 52% at 50% 34%, #dceeff 0%, rgba(220,238,255,0) 70%), linear-gradient(180deg, #99c6ff 0%, #badbff 48%, #85b8fc 100%)" }] },
-  { id:"ejderha_dagi_magarasi", ad:"Kraliyet Moru", adEn:"Royal Violet", onizleme:"linear-gradient(180deg,#39267a,#583cb8,#231854)", erisim:"rent", kiraSureMs:10800000, kiraLimitMs:86400000, iapProductId:"com.rocketblock.bg_dragon_cave",
-    katmanlar:[{ dosya:null, derinlik:0, gradient:"radial-gradient(ellipse 78% 52% at 50% 34%, #7a58e6 0%, rgba(122,88,230,0) 70%), linear-gradient(180deg, #32216e 0%, #4b33a0 50%, #21164e 100%)" }] },
   { id:"zumrut_ova", ad:"Zümrüt Nane", adEn:"Emerald Mint", onizleme:"linear-gradient(180deg,#5fd39b,#8ce8bc,#42b87f)", erisim:"rent", kiraSureMs:10800000, kiraLimitMs:86400000, iapProductId:"com.rocketblock.bg_emerald_meadow",
     katmanlar:[{ dosya:null, derinlik:0, gradient:"radial-gradient(ellipse 78% 52% at 50% 34%, #c0f7da 0%, rgba(192,247,218,0) 70%), linear-gradient(180deg, #5fd39b 0%, #8be6b8 50%, #42b87f 100%)" }] },
   { id:"volkan_kalbi", ad:"Sıcak Mercan", adEn:"Warm Sunset", onizleme:"linear-gradient(180deg,#ff7f59,#ffa36b,#e65c4f)", erisim:"rent", kiraSureMs:10800000, kiraLimitMs:86400000, iapProductId:"com.rocketblock.bg_volcano_heart",

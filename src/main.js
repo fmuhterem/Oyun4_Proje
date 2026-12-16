@@ -8,7 +8,8 @@ import {
   BLOCK_GEO, STUD_GEO, GHOST_CELL_GEO, BRIDGE_X_GEO, BRIDGE_Z_GEO, BRIDGE_DIAG_GEO,
   CONTACT_SHADOW_GEO, CONTACT_SHADOW_MAT,
   INITIAL_PROFILE, getSavedQualityProfile, saveQualityProfile, profileMaxDpr,
-  CELL, IS_MOBILE_GPU, clearBlockMatCache, applyStudioEnvironment, blockMat, blockTopMat
+  CELL, IS_MOBILE_GPU, clearBlockMatCache, applyStudioEnvironment, blockMat, blockTopMat,
+  getBreathTheme
 } from "./world.js";
 import { makePieceMesh, makeBlockMesh, makeRocketBlock, setRocketBlockSkin, getMergedPieceGeo, SKIN_LIST } from "./pieces.js";
 import { createVoxelDragon } from "./dragon_voxel.js";
@@ -35,29 +36,53 @@ import { analytics, ev } from "./analytics.js";
 import { t, setLang, getLang, LANGS } from "./i18n.js";
 import { IAP_PRODUCTS } from "./iap_config.js";
 
-// ---------------- boot ----------------
+// ---------------- 2-Stage Boot: Big Glowing Icon (~1.3s) -> Crossfade to Loading / Game ----------------
+// Warm-up & pre-compilation run in the background during the icon splash (ZERO extra wait!)
 const $ = id => document.getElementById(id);
+const bootIconSplash = $("bootIconSplash");
 const bootFill = $("bootFill"), bootLoader = $("bootLoader");
+const SPLASH_MIN_MS = 1300;
+const splashStartedAt = performance.now();
+let iconSplashDone = false;
+let bootWarmReady = false;
+let bootFinished = false;
 let bootP = 0;
 const bootTick = setInterval(() => {
-  bootP = Math.min(72, bootP + 4 + Math.random() * 7);
-  bootFill.style.transform = `scaleX(${bootP / 100})`;
-}, 120);
-let bootFinished = false;
-function bootDone(){
-  if(bootFinished) return;
+  bootP = Math.min(82, bootP + 5 + Math.random() * 7);
+  if (bootFill) bootFill.style.transform = `scaleX(${bootP / 100})`;
+}, 100);
+function dismissIconSplash(){
+  if (iconSplashDone) return;
+  iconSplashDone = true;
+  if (bootIconSplash) {
+    bootIconSplash.classList.add("done");
+    setTimeout(() => { if (bootIconSplash && bootIconSplash.parentNode) bootIconSplash.remove(); }, 360);
+  }
+  if (bootWarmReady) finishBootToMenu();
+}
+setTimeout(dismissIconSplash, SPLASH_MIN_MS);
+function finishBootToMenu(){
+  if (bootFinished) return;
   bootFinished = true;
   clearInterval(bootTick);
   bootP = 100;
-  bootFill.style.transform = "scaleX(1)";
+  if (bootFill) bootFill.style.transform = "scaleX(1)";
   setTimeout(() => {
-    bootLoader.classList.add("done");
-    setTimeout(() => bootLoader.remove(), 700);
+    if (bootLoader) {
+      bootLoader.classList.add("done");
+      setTimeout(() => { if (bootLoader && bootLoader.parentNode) bootLoader.remove(); }, 420);
+    }
     showMenu();
-  }, 250);
+  }, 120);
 }
-window.addEventListener("load", () => requestAnimationFrame(() => requestAnimationFrame(bootDone)));
-setTimeout(bootDone, 6000); // safety
+function bootDone(){
+  bootWarmReady = true;
+  if (iconSplashDone || (performance.now() - splashStartedAt) >= SPLASH_MIN_MS) {
+    dismissIconSplash();
+    finishBootToMenu();
+  }
+}
+setTimeout(() => { dismissIconSplash(); finishBootToMenu(); }, 5500); // safety
 
 // ---------------- renderer / scene ----------------
 const app = $("app");
@@ -229,8 +254,8 @@ function buildTrayPiece(piece, i, fromHatch = false, staggerOrder = i){
   const g = new THREE.Group();
   const inner = makePieceMesh(piece, skinId);
   const { w, h } = dims(piece.cells);
-  // Chunky, crisp scale filling ~90% of the tray slot so vivid colors & 2x2 LEGO studs shine clearly!
-  const fit = Math.min(0.84, 1.62 / Math.max(w, h, 1.5));
+  // Chunky, crisp scale fitting even 1x5 / 5x1 cleanly inside the tray slot without overflow!
+  const fit = Math.min(0.84, 1.56 / Math.max(w, h, 1.5));
   inner.scale.setScalar(fit);
   // Subtle contact shadow grounding each tray piece on the pad
   const sh = new THREE.Mesh(CONTACT_SHADOW_GEO, CONTACT_SHADOW_MAT);
@@ -486,16 +511,60 @@ function worldYForNdcY(wx, wz, ndcY){
   return wy;
 }
 
-// 4 Surprise Variety Line-Clear Explosion Styles (0=Rocket, 1=Vortex Tornado, 2=Firework Fountain, 3=Domino Shockwave!)
+// ---------------- 10 Distinct Random Line-Clear Explosion Choreographies ----------------
+// Single shared system using existing pre-allocated InstancedMesh pools (+0 draw calls, 0 allocs!).
+// Supports ?debug&clearfx=1..10 to force any exact variant for testing & frame-time benchmarking.
+const CLEAR_FX_LIST = [
+  { id: 1, name: "fire",     thruster: true,  flyDur: 0.64, delayStep: 0.020, trailCols: [0xffd54f, 0xff7a1a, 0xff3d00], smokeCol: 0x3d465c, burst: { shape: "brick",    sparkCols: [0xffffff, 0xffd54f, 0xff7a1a], ringColor: 0xff9800, ringScale: 1.15 } },
+  { id: 2, name: "crystal",  thruster: false, flyDur: 0.60, delayStep: 0.020, trailCols: [0xffffff, 0xb8f4ff, 0x7ae8ff], smokeCol: null,     burst: { shape: "crystal",  shardCols: [0xffffff, 0xb8f4ff, 0x4dd8ff, 0x99f2ff], sparkCols: [0xffffff, 0xb8f4ff], ringColor: 0x80f0ff, doubleRing: true, ringScale: 1.25 } },
+  { id: 3, name: "electric", thruster: false, flyDur: 0.56, delayStep: 0.018, zigzag: 0.24, trailCols: [0xffffff, 0x52c8ff, 0x1e6fff], smokeCol: null, burst: { shape: "crystal", shardCols: [0x52c8ff, 0xffffff, 0x1e6fff], sparkCols: [0xffffff, 0x6ee7ff, 0x1e6fff], ringColor: 0x4cc9ff, flashScale: 3.4, flashDur: 0.16, doubleRing: true, ringScale: 1.35 } },
+  { id: 4, name: "confetti", thruster: false, flyDur: 0.62, delayStep: 0.022, trailCols: [0xff3b5c, 0xffd24a, 0x2ee65c, 0x38bdf8, 0xc084fc], smokeCol: null, burst: { shape: "confetti", shardCols: [0xff3b5c, 0xffd24a, 0x2ee65c, 0x38bdf8, 0xc084fc, 0xff8a00], sparkCols: [0xfff59d, 0xff99c8, 0x7ae8ff], ringColor: 0xffe066, durMult: 1.35, burstSpeed: 0.92 } },
+  { id: 5, name: "ice",      thruster: false, flyDur: 0.64, delayStep: 0.022, trailCols: [0xdff8ff, 0x8ad9ff, 0x38bdf8], smokeCol: 0xbce8ff, burst: { shape: "crystal",  shardCols: [0xffffff, 0xd4f4ff, 0x7ed4ff, 0x38bdf8], sparkCols: [0xffffff, 0xb8f4ff], ringColor: 0xb8f4ff, ringScale: 1.20 } },
+  { id: 6, name: "magic",    thruster: false, flyDur: 0.62, delayStep: 0.020, swirl: 0.22, trailCols: [0xff99e6, 0xffe066, 0xc84dff], smokeCol: 0x6e3ca8, burst: { shape: "flower",   shardCols: [0xff80df, 0xffe066, 0xc84dff, 0xffffff], sparkCols: [0xffa6f5, 0xffe97a, 0xffffff], ringColor: 0xff80df, doubleRing: true, durMult: 1.25 } },
+  { id: 7, name: "bubble",   thruster: false, flyDur: 0.64, delayStep: 0.022, wobble: 0.18, trailCols: [0x7ae8ff, 0x38bdf8, 0xd4f8ff], smokeCol: 0x7ed8ff, burst: { shape: "droplet",  shardCols: [0x7ae8ff, 0x38bdf8, 0xb8f4ff, 0xffffff], sparkCols: [0xd4f8ff, 0x38bdf8, 0xffffff], ringColor: 0x5ce1ff, doubleRing: true, ringScale: 1.30 } },
+  { id: 8, name: "vortex",   thruster: false, flyDur: 0.66, delayStep: 0.016, vortex: true, trailCols: [0xc84dff, 0x7ae8ff, 0xffe066], smokeCol: 0x4b3388, burst: { shape: "brick",    sparkCols: [0xffffff, 0xc84dff, 0x7ae8ff], ringColor: 0xc84dff, doubleRing: true, ringScale: 1.55, burstSpeed: 1.28 } },
+  { id: 9, name: "domino",   thruster: false, flyDur: 0.46, delayStep: 0.055, domino: true, trailCols: [0xffe066, 0xff9f1c, 0xffffff], smokeCol: null,     burst: { shape: "brick",    sparkCols: [0xffffff, 0xffe066, 0xff9f1c], ringColor: 0xffe066, ringScale: 1.20 } },
+  { id: 10, name: "firework",thruster: true,  flyDur: 0.68, delayStep: 0.020, firework: true, trailCols: [0xfff59d, 0xff9800, 0xff5277], smokeCol: 0x485168, burst: { shape: "flower", sparkCols: null, ringColor: 0xffe97a, durMult: 1.35, burstSpeed: 1.15 } }
+];
+const FORCED_CLEAR_FX = (() => {
+  const n = parseInt(_urlParams.get("clearfx") || "0", 10);
+  return (n >= 1 && n <= 10) ? (n - 1) : -1;
+})();
 let lastClearStyle = -1;
+let activeClearStyleIdx = -1;
+const clearFxStats = CLEAR_FX_LIST.map(f => ({ id: f.id, name: f.name, frames: 0, totalMs: 0, maxMs: 0 }));
+
 function pickClearStyle(){
-  let s = (Math.random() * 4) | 0;
-  if (s === lastClearStyle) s = (s + 1 + ((Math.random() * 3) | 0)) % 4;
+  if (FORCED_CLEAR_FX >= 0) return FORCED_CLEAR_FX;
+  // Equal 10% distribution, never repeats the exact same animation twice in a row!
+  let s = (Math.random() * CLEAR_FX_LIST.length) | 0;
+  if (s === lastClearStyle) s = (s + 1 + ((Math.random() * (CLEAR_FX_LIST.length - 1)) | 0)) % CLEAR_FX_LIST.length;
   lastClearStyle = s;
   return s;
 }
 
-function spawnRocket(c, r, colorIdx, delay = 0, isCombo = false, popPts = 0, style = 0, centerX = 0, centerZ = 0){
+// Per-variant Audio & Haptic hook (easy to expand with distinct cues per theme!)
+function playClearFxHook(styleIdx, comboNow, isCombo){
+  const cfg = CLEAR_FX_LIST[styleIdx] || CLEAR_FX_LIST[0];
+  switch (cfg.id) {
+    case 1: sfx.rocket(comboNow); break;
+    case 2: case 5: sfx.pop(comboNow + 2); break;
+    case 3: sfx.shockwave(comboNow + 1); break;
+    case 4: case 6: sfx.coin(); break;
+    case 7: sfx.pop(comboNow + 1); break;
+    case 8: sfx.vortex(comboNow); break;
+    case 9: sfx.shockwave(comboNow); break;
+    case 10: sfx.firework(comboNow); break;
+    default: sfx.rocket(comboNow);
+  }
+  const hap = cfg.id === 3 || cfg.id === 8
+    ? [20, 22, 26]
+    : (isCombo ? [18, 24, 24] : [14]);
+  haptic(hap, save.haptics !== false);
+}
+
+function spawnRocket(c, r, colorIdx, delay = 0, isCombo = false, popPts = 0, styleIdx = 0, centerX = 0, centerZ = 0){
+  const cfg = CLEAR_FX_LIST[styleIdx] || CLEAR_FX_LIST[0];
   let grp = rocketPool.pop();
   if(!grp){
     grp = makeRocketBlock(colorIdx, skinId);
@@ -508,19 +577,18 @@ function spawnRocket(c, r, colorIdx, delay = 0, isCombo = false, popPts = 0, sty
   grp.rotation.set(0, 0, 0);
   grp.scale.setScalar(1);
   grp.visible = true;
-  // Show rocket thruster flames on Rocket & Firework styles; hide on Vortex/Shockwave for distinct silhouettes!
-  const showThruster = (style === 0 || style === 2);
-  if (grp.userData.flameOuter) grp.userData.flameOuter.visible = showThruster;
-  if (grp.userData.flameInner) grp.userData.flameInner.visible = showThruster;
+  if (grp.userData.flameOuter) grp.userData.flameOuter.visible = !!cfg.thruster;
+  if (grp.userData.flameInner) grp.userData.flameInner.visible = !!cfg.thruster;
   markDirty();
-  const apexY = worldYForNdcY(p.x, p.z, style === 3 ? 0.58 : 0.90);
+  const apexY = worldYForNdcY(p.x, p.z, cfg.domino ? 0.72 : 0.91);
   const topY  = worldYForNdcY(p.x, p.z, 0.995);
   const burstY = Math.min(apexY, topY - CELL * 1.5);
   const dx = p.x - centerX, dz = p.z - centerZ;
   const distC = Math.max(0.25, Math.hypot(dx, dz));
   activeRockets.push({
     grp,
-    style,
+    styleIdx,
+    cfg,
     baseX: p.x,
     baseY: p.y,
     baseZ: p.z,
@@ -528,9 +596,9 @@ function spawnRocket(c, r, colorIdx, delay = 0, isCombo = false, popPts = 0, sty
     centerZ,
     orbitR: distC,
     orbitAng: Math.atan2(dz, dx),
-    fwVx: (dx / distC) * (1.2 + Math.random() * 1.1) + (Math.random() - 0.5) * 0.7,
-    fwVz: (dz / distC) * (0.9 + Math.random() * 0.9) + (Math.random() - 0.5) * 0.6,
-    flyY: burstY - (style === 2 ? Math.random() * 0.85 : 0),
+    fwVx: (dx / distC) * (1.25 + Math.random() * 1.0) + (Math.random() - 0.5) * 0.65,
+    fwVz: (dz / distC) * (0.90 + Math.random() * 0.85) + (Math.random() - 0.5) * 0.55,
+    flyY: burstY - (cfg.firework ? Math.random() * 0.75 : 0),
     burstY,
     killY: topY + CELL * 2.0,
     colorHex: BLOCK_COLORS[colorIdx % BLOCK_COLORS.length],
@@ -538,7 +606,8 @@ function spawnRocket(c, r, colorIdx, delay = 0, isCombo = false, popPts = 0, sty
     emitAcc: 0,
     isCombo,
     popPts,
-    spin: (style === 3 ? 11.0 : 3.2) * (Math.random() > 0.5 ? 1 : -1)
+    seed: Math.random() * 6.28,
+    spin: (cfg.domino ? 11.0 : 3.4) * (Math.random() > 0.5 ? 1 : -1)
   });
 }
 function updateActiveRockets(dt){
@@ -550,72 +619,81 @@ function updateActiveRockets(dt){
     if(rk.age < 0) continue;
     const g = rk.grp;
     const t = rk.age;
+    const cfg = rk.cfg;
     const fOut = g.userData.flameOuter;
     const fIn = g.userData.flameInner;
-    const flyDur = rk.style === 3 ? 0.44 : (rk.style === 1 ? 0.62 : 0.66);
-    const swellEnd = flyDur + 0.07;
+    const flyDur = cfg.flyDur;
+    const swellEnd = flyDur + 0.065;
 
     if(t < flyDur){
       const p = t / flyDur;
-      if (rk.style === 0) {
-        // Style 0: 🚀 Classic Rocket Launch (ease-in boost + fire & smoke trail)
+      if (cfg.vortex) {
+        // 8) Vortex: spiral tightly inward at apex into ONE single point before exploding outward!
         const ep = p * p;
-        g.position.set(rk.baseX, rk.baseY + ep * (rk.flyY - rk.baseY), rk.baseZ);
-        g.rotation.y += rk.spin * dt;
-        g.scale.setScalar(1.0);
-        const flick = 0.85 + Math.random() * 0.65;
-        if (fOut) fOut.scale.set(0.95 + Math.random() * 0.2, flick * 1.15, 0.95 + Math.random() * 0.2);
-        if (fIn) fIn.scale.set(0.9, flick, 0.9);
-      } else if (rk.style === 1) {
-        // Style 1: 🌪️ Vortex Tornado (blocks spiral inward & upward in a tight spinning whirlwind!)
-        const ep = p * p;
-        const ang = rk.orbitAng + p * Math.PI * 3.6;
-        const rNow = rk.orbitR * (1 - p * 0.72) + 0.18;
-        const nx = rk.centerX + Math.cos(ang) * rNow;
-        const nz = rk.centerZ + Math.sin(ang) * rNow;
-        const ny = rk.baseY + ep * (rk.flyY - rk.baseY);
-        g.position.set(nx, ny, nz);
-        g.rotation.y += 9.5 * dt;
-        g.rotation.z = Math.sin(p * Math.PI * 3) * 0.35;
-        g.scale.setScalar(1.0 - p * 0.12);
-      } else if (rk.style === 2) {
-        // Style 2: 🎆 Firework Fountain (diverging graceful parabolic firework arcs!)
+        const ang = rk.orbitAng + p * Math.PI * 4.0;
+        const rNow = rk.orbitR * Math.max(0.04, 1 - p * 0.96);
+        g.position.set(rk.centerX + Math.cos(ang) * rNow, rk.baseY + ep * (rk.flyY - rk.baseY), rk.centerZ + Math.sin(ang) * rNow);
+        g.rotation.y += 11.0 * dt;
+        g.rotation.z = Math.sin(p * Math.PI * 4) * 0.35;
+        g.scale.setScalar(1.0 - p * 0.16);
+      } else if (cfg.firework) {
+        // 10) Firework: graceful diverging parabolic firework launch!
         const ep = 1 - (1 - p) * (1 - p);
-        const nx = rk.baseX + rk.fwVx * p * 0.95;
-        const nz = rk.baseZ + rk.fwVz * p * 0.85;
-        const ny = rk.baseY + ep * (rk.flyY - rk.baseY);
-        g.position.set(nx, ny, nz);
+        g.position.set(rk.baseX + rk.fwVx * p * 0.95, rk.baseY + ep * (rk.flyY - rk.baseY), rk.baseZ + rk.fwVz * p * 0.80);
         g.rotation.x += 5.5 * dt;
         g.rotation.y += 4.5 * dt;
         g.scale.setScalar(1.0 + p * 0.14);
         const flick = 0.8 + Math.random() * 0.7;
-        if (fOut) fOut.scale.set(0.7, flick * 1.35, 0.7);
-      } else {
-        // Style 3: ⚡ Domino Shockwave (crisp snappy pop-up + high-speed hover spin!)
+        if (fOut) fOut.scale.set(0.75, flick * 1.35, 0.75);
+      } else if (cfg.domino) {
+        // 9) Domino wave: crisp pop-up along the row + fast spin!
         const ep = 1 - Math.pow(1 - p, 3);
         g.position.set(rk.baseX, rk.baseY + ep * (rk.flyY - rk.baseY), rk.baseZ);
         g.rotation.y += rk.spin * dt;
         g.rotation.x = Math.sin(p * Math.PI) * 0.45;
         g.scale.setScalar(1.0 + Math.sin(p * Math.PI) * 0.22);
+      } else {
+        // 1 Fire, 2 Crystal, 3 Electric (zig-zag), 4 Confetti, 5 Ice, 6 Magic (swirl), 7 Bubble (wobble)
+        const ep = p * p;
+        let offX = 0, offZ = 0;
+        if (cfg.zigzag) offX = Math.sin(p * 34 + rk.seed) * cfg.zigzag;
+        else if (cfg.swirl) { offX = Math.cos(p * 16 + rk.seed) * cfg.swirl; offZ = Math.sin(p * 16 + rk.seed) * cfg.swirl; }
+        else if (cfg.wobble) offX = Math.sin(p * 12 + rk.seed) * cfg.wobble;
+        g.position.set(rk.baseX + offX, rk.baseY + ep * (rk.flyY - rk.baseY), rk.baseZ + offZ);
+        g.rotation.y += rk.spin * dt;
+        g.scale.setScalar(1.0);
+        if (cfg.thruster) {
+          const flick = 0.85 + Math.random() * 0.65;
+          if (fOut) fOut.scale.set(0.95 + Math.random() * 0.2, flick * 1.15, 0.95 + Math.random() * 0.2);
+          if (fIn) fIn.scale.set(0.9, flick, 0.9);
+        }
       }
       rk.emitAcc += dt;
-      if (rk.emitAcc >= (isLow ? 0.05 : 0.025)) {
+      if (rk.emitAcc >= (isLow ? 0.055 : 0.026)) {
         rk.emitAcc = 0;
-        if (rk.style === 1 || rk.style === 3) {
-          rocketParticles.emitFlame(g.position.x, g.position.y, g.position.z, (Math.random() - 0.5) * 1.2, -0.6, (Math.random() - 0.5) * 1.2, 0.72, 0.24, rk.colorHex);
-        } else {
-          rocketParticles.emitRocketTrail(g.position.x, g.position.y, g.position.z, isLow);
+        const tc = cfg.trailCols[(Math.random() * cfg.trailCols.length) | 0];
+        rocketParticles.emitFlame(
+          g.position.x + (Math.random() - 0.5) * 0.14, g.position.y - 0.12, g.position.z + (Math.random() - 0.5) * 0.14,
+          (Math.random() - 0.5) * 0.9, -1.2 - Math.random() * 0.8, (Math.random() - 0.5) * 0.9,
+          cfg.id === 7 ? 0.95 : 0.72, 0.22 + Math.random() * 0.10, cfg.id === 10 ? rk.colorHex : tc
+        );
+        if (cfg.smokeCol && !isLow) {
+          rocketParticles.emitSmoke(
+            g.position.x + (Math.random() - 0.5) * 0.16, g.position.y - 0.16, g.position.z + (Math.random() - 0.5) * 0.16,
+            (Math.random() - 0.5) * 0.8, -0.9 - Math.random() * 0.6, (Math.random() - 0.5) * 0.8,
+            cfg.id === 7 ? 0.95 : 0.76, 0.38, cfg.smokeCol
+          );
         }
       }
     } else if(t < swellEnd){
-      const p = (t - flyDur) / 0.07;
-      g.scale.setScalar(1.0 + p * 0.30);
+      const p = (t - flyDur) / 0.065;
+      g.scale.setScalar(1.0 + p * 0.28);
       if (fOut) fOut.visible = false;
       if (fIn) fIn.visible = false;
     } else {
       const bx = g.position.x, by = g.position.y, bz = g.position.z;
-      lineBurst.spawnBurst(bx, by, bz, rk.colorHex, rk.isCombo || rk.style === 2, isLow, rk.killY);
-      rocketParticles.emitFireball(bx, by, bz, rk.isCombo || rk.style === 3);
+      lineBurst.spawnBurst(bx, by, bz, rk.colorHex, rk.isCombo, isLow, rk.killY, cfg.burst);
+      if (cfg.id === 1 || cfg.id === 10) rocketParticles.emitFireball(bx, by, bz, rk.isCombo);
       if (rk.popPts > 0) spawnScorePop(bx, by + 0.32, bz, `+${rk.popPts}`);
       g.visible = false;
       g.rotation.set(0, 0, 0);
@@ -624,8 +702,10 @@ function updateActiveRockets(dt){
     }
   }
 }
-function rocketCells(cells, isCombo = false, totalPts = 0){
-  const style = pickClearStyle();
+function rocketCells(cells, isCombo = false, totalPts = 0, forcedIdx = -1){
+  const styleIdx = forcedIdx >= 0 ? forcedIdx : pickClearStyle();
+  activeClearStyleIdx = styleIdx;
+  const cfg = CLEAR_FX_LIST[styleIdx] || CLEAR_FX_LIST[0];
   const midIdx = Math.floor(cells.length / 2);
   let cx = 0, cz = 0;
   for (const { x, y } of cells) {
@@ -638,12 +718,11 @@ function rocketCells(cells, isCombo = false, totalPts = 0){
     grid[y][x] = -1;
     removeCellMesh(x, y);
     if(colorIdx >= 0){
-      const stepDelay = style === 3 ? idx * 0.032 : idx * 0.020;
-      spawnRocket(x, y, colorIdx, stepDelay, isCombo, idx === midIdx ? totalPts : 0, style, cx, cz);
+      spawnRocket(x, y, colorIdx, idx * cfg.delayStep, isCombo, idx === midIdx ? totalPts : 0, styleIdx, cx, cz);
     }
   });
   syncBoardBridges();
-  return style;
+  return styleIdx;
 }
 function cameraShake(power = 1){
   shakeT = Math.max(shakeT, 0.35 * power);
@@ -764,11 +843,12 @@ function updateDangerState(hadClear){
   }
 }
 
-// Visual-only Tutorial Finger (glides from best tray block -> exact target board cell, ZERO text wall!)
-let tutActive = false, tutT = 0, tutFrom = { x: 0, y: 0 }, tutTo = { x: 0, y: 0 };
-const tutHandEl = $("tutHand");
+// Visual-only Tutorial Finger (properly clears inline opacity, cancels pending timer & disposes DOM on completion!)
+let tutActive = false, tutT = 0, tutTimer = null, tutFrom = { x: 0, y: 0 }, tutTo = { x: 0, y: 0 };
+let tutHandEl = $("tutHand");
 function startTutorialHint(){
-  if (save.tutDone || state !== "playing") return;
+  tutTimer = null;
+  if (save.tutDone || state !== "playing" || !tutHandEl || drag) return;
   const mv = findBestHintMove(grid, tray);
   if (!mv || !tray[mv.i]) return;
   const { w, h } = getViewportSize();
@@ -781,11 +861,21 @@ function startTutorialHint(){
   tutTo.y   = (-p1.y * 0.5 + 0.5) * h - 8;
   tutT = 0;
   tutActive = true;
-  if (tutHandEl) tutHandEl.classList.add("show");
+  tutHandEl.style.display = "block";
+  tutHandEl.classList.add("show");
 }
 function stopTutorialHint(markDone = false){
   tutActive = false;
-  if (tutHandEl) tutHandEl.classList.remove("show");
+  if (tutTimer) { clearTimeout(tutTimer); tutTimer = null; }
+  if (tutHandEl) {
+    tutHandEl.classList.remove("show");
+    tutHandEl.style.opacity = "0";
+    tutHandEl.style.display = "none";
+    if (markDone) {
+      tutHandEl.remove();
+      tutHandEl = null;
+    }
+  }
   if (markDone && !save.tutDone) { save.tutDone = true; persist(); }
 }
 function updateTutorialHint(dt){
@@ -815,13 +905,8 @@ function afterPlacement(placedCount){
     const isCombo = (combo >= 2 || linesCleared >= 2) || feverTimer > 0;
     score += pts;
     addFeverCharge(linesCleared >= 2 || combo >= 2 ? 58 : 38);
-    const style = rocketCells(clr.cells, isCombo, pts);
-    // Variety pre-baked audio matching the surprise explosion style!
-    if (style === 1) sfx.vortex(combo);
-    else if (style === 2) sfx.firework(combo);
-    else if (style === 3) sfx.shockwave(combo);
-    else sfx.rocket(combo);
-    haptic(isCombo ? [18, 24, 24] : [14], save.haptics !== false);
+    const styleIdx = rocketCells(clr.cells, isCombo, pts);
+    playClearFxHook(styleIdx, combo, isCombo);
 
     // First-ever line clear celebration!
     if (!firstClearDone) {
@@ -1756,11 +1841,13 @@ function doFire(){
   if (!targetCells.length) { hammerBusy = false; return; }
   mx /= targetCells.length; mz /= targetCells.length;
 
-  // Cinematic Dragon Fire: fly to center of board -> volumetric fire + dark smoke -> blocks glow & melt -> fly back to perch!
+  // Cinematic Dragon Breath (skin-specific element: fire / ice / acid / gold / cosmic!) -> melt -> fly back to perch!
+  const breathTheme = getBreathTheme(getActiveSkin());
+  voxelDragon.setBreathTheme(breathTheme);
   voxelDragon.flyToCenterAndBreathe(
     mx, BOARD_Y + 0.06, mz, rocketParticles,
     () => {
-      // Ignite moment (fire stream hits target cluster!)
+      // Ignite moment (elemental breath hits target cluster!)
       cameraShake(0.85);
       const meltItems = [];
       for (const tc of targetCells) {
@@ -1773,7 +1860,7 @@ function doFire(){
       dragonMelt.triggerMelt(meltItems, () => {
         score += meltItems.length * 25;
         updateHUD();
-      });
+      }, qualityProfile === "low", breathTheme);
     },
     () => {
       hammerBusy = false;
@@ -1859,6 +1946,7 @@ let rescueUsed = 0;
 
 function startGame(){
   cancelRotate(true); hammerAim = false;
+  stopTutorialHint(false);
   flushReturningPad(); drag = null; dragGroup.visible = false; hideGhost();
   rescueUsed = 0;
   resetIdleTimer();
@@ -1885,7 +1973,7 @@ function startGame(){
   camMode = "game";
   fitToScreen(0.01);
   ev.gameStart && setTimeout(() => ev.gameStart(), 0);
-  if (!save.tutDone) setTimeout(startTutorialHint, 420);
+  if (!save.tutDone && tutHandEl) tutTimer = setTimeout(startTutorialHint, 420);
   // Publisher Playable Ad / Trailer mode (?playable=1)
   if (typeof location !== "undefined" && location.search.includes("playable=1")) {
     const pb = $("playableBanner");
@@ -2076,7 +2164,7 @@ function renderBgThemes(){
   const grid = $("bgThemesGrid");
   if(!grid) return;
   grid.innerHTML = "";
-  const sel = save.bgTheme ? save.bgTheme.selected : "varsayilan_acik_mavi";
+  const sel = save.bgTheme ? save.bgTheme.selected : "ejderha_dagi_magarasi";
   for(const th of listBgThemes()){
     const owned = bgThemeOwned(th.id, th.erisim);
     const ri = bgThemeRentInfo(th.id);
@@ -2230,7 +2318,7 @@ function openPreview(kind, id){
       btnBuy.textContent = isTr ? "💎 Kalıcı Aç ($1.99)" : "💎 Buy ($1.99)";
     }
     const hex = parseInt(s.swatch.slice(1), 16);
-    preview.showDragon(hex);
+    preview.showDragon(hex, id);
   } else {
     const s = SKIN_LIST.find(x => x.id === id) || SKIN_LIST[0];
     $("sp_title").textContent = `🧱 ${t("bs_" + s.id)}`;
@@ -2311,6 +2399,7 @@ function applyDragonColor(){
   const s = DRAGON_SKINS.find(x => x.id === skin) || DRAGON_SKINS[0];
   const hex = parseInt(s.swatch.slice(1), 16);
   voxelDragon.setTint(skin === DRAGON_SKINS[0].id ? 0xffffff : hex);
+  voxelDragon.setBreathTheme(getBreathTheme(skin));
 }
 function openShop(){
   renderShop();
@@ -2703,6 +2792,14 @@ function loop(){
     }
   }
 
+  // Track per-clear-FX frame-time while any line-clear animation is playing
+  if ((activeRockets.length > 0 || lineBurst.isActive()) && activeClearStyleIdx >= 0 && rawDt < 0.25) {
+    const st = clearFxStats[activeClearStyleIdx];
+    const ms = rawDt * 1000;
+    st.frames++; st.totalMs += ms;
+    if (ms > st.maxMs) st.maxMs = ms;
+  }
+
   // Update ONLY active pools (zero wasted CPU/GPU cycles when idle!)
   // RULE: an in-progress clear/hammer/melt/new-piece animation must NEVER freeze
   // just because a drag started — pools self-skip when they have 0 active items.
@@ -2838,10 +2935,16 @@ window.__rb = {
   }),
   save: () => save, histLen: () => hist.length,
   debugFillRow: (r = 7, color = 0) => { for(let c = 0; c < SIZE; c++){ grid[r][c] = (color + c) % 8; addCellMesh(c, r, (color + c) % 8); } updateHUD(); },
-  debugLaunchRow: (r = 4) => {
-    for(let c = 0; c < SIZE; c++){ grid[r][c] = c % 8; addCellMesh(c, r, c % 8); }
-    afterPlacement(8);
+  debugLaunchRow: (r = 4, fxNum = 0) => {
+    const cells = [];
+    for(let c = 0; c < SIZE; c++){ grid[r][c] = c % 7; addCellMesh(c, r, c % 7); cells.push({ x: c, y: r }); }
+    syncBoardBridges();
+    const idx = (fxNum >= 1 && fxNum <= 10) ? (fxNum - 1) : -1;
+    const used = rocketCells(cells, false, 320, idx);
+    playClearFxHook(used, 1, false);
+    return CLEAR_FX_LIST[used].name;
   },
+  clearFxStats: () => clearFxStats.map(s => ({ id: s.id, name: s.name, frames: s.frames, avgMs: s.frames ? +(s.totalMs / s.frames).toFixed(2) : 0, maxMs: +s.maxMs.toFixed(2) })),
   debugRefill: () => refillTray(),
   debugHammer: (c, r) => { if (grid[r] && grid[r][c] >= 0) doHammerAt(c, r); return grid[r] ? grid[r][c] : null; },
   debugPick: (cx, cy) => {
@@ -2923,6 +3026,7 @@ window.__rb = {
     dragGroup.visible = true; dragGroup.position.set(0, BOARD_Y, 0); dragGroup.scale.setScalar(0.0001);
     if (rocketPool[0]) { rocketPool[0].visible = true; rocketPool[0].position.set(0, BOARD_Y, 0); rocketPool[0].scale.setScalar(0.0001); }
     if (voxelDragon.firePts) voxelDragon.firePts.visible = true;
+    if (voxelDragon.feverAura) voxelDragon.feverAura.visible = true;
     if (dragonMelt.spPts) dragonMelt.spPts.visible = true;
     if (hammerSmash.hammer) { hammerSmash.hammer.visible = true; hammerSmash.hammer.position.set(0, BOARD_Y, 0); hammerSmash.hammer.scale.setScalar(0.0001); }
 
@@ -2938,6 +3042,7 @@ window.__rb = {
     dragGroup.visible = false; dragGroup.scale.setScalar(1);
     if (rocketPool[0]) { rocketPool[0].visible = false; rocketPool[0].scale.setScalar(1); }
     if (voxelDragon.firePts) voxelDragon.firePts.visible = false;
+    if (voxelDragon.feverAura) voxelDragon.feverAura.visible = false;
     if (dragonMelt.spPts) dragonMelt.spPts.visible = false;
     if (hammerSmash.hammer) { hammerSmash.hammer.visible = false; hammerSmash.hammer.scale.setScalar(1); }
     if (!benchDone) {

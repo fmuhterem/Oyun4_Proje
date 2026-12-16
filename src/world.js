@@ -568,6 +568,48 @@ const _rCol = new THREE.Color();
 const FLAME_COLS = [0xfff8b8, 0xffd54f, 0xff9800, 0xff5722, 0xe62200];
 const SMOKE_COLS = [0x3d465c, 0x2f374a, 0x525d78, 0x252c3d];
 
+// Per-skin Dragon Breath Elemental Themes (shared pools, ZERO new materials/draw calls!)
+export const DRAGON_BREATH_THEMES = {
+  ruby: {
+    flameCols: [0xfff8b8, 0xffd54f, 0xff9800, 0xff5722, 0xe62200],
+    smokeCols: [0x3d465c, 0x2f374a, 0x525d78],
+    heatHex: 0xffa030, sagHex: 0xff4a00, coolHex: 0xff2a00,
+    dripHex: 0xffa030, sparkHex: 0xffb833, steamHex: 0xe8ecf5,
+    puddleRGB: [1.0, 0.48, 0.10]
+  },
+  sapphire: {
+    flameCols: [0xffffff, 0xb8f4ff, 0x4dd8ff, 0x1e88ff, 0x0052cc],
+    smokeCols: [0xa8dcff, 0x7ab8eb, 0xd4f1ff],
+    heatHex: 0x7ae8ff, sagHex: 0x1e88ff, coolHex: 0x0055cc,
+    dripHex: 0x80e8ff, sparkHex: 0xb8f4ff, steamHex: 0xdff6ff,
+    puddleRGB: [0.35, 0.85, 1.0]
+  },
+  emerald: {
+    flameCols: [0xeaff7a, 0x9eff3b, 0x2ee65c, 0x00b84d, 0x0b7a35],
+    smokeCols: [0x4c8a58, 0x2f693c, 0x6ea876],
+    heatHex: 0xa6ff3b, sagHex: 0x17c94c, coolHex: 0x0c7a2c,
+    dripHex: 0x7eff4d, sparkHex: 0xc8ff66, steamHex: 0xc9ffd8,
+    puddleRGB: [0.32, 0.96, 0.36]
+  },
+  gold: {
+    flameCols: [0xffffff, 0xfff7b8, 0xffe04a, 0xffb800, 0xe68a00],
+    smokeCols: [0xe6c87a, 0xc29e4a, 0xfff0b8],
+    heatHex: 0xffe97a, sagHex: 0xffb800, coolHex: 0xc97b00,
+    dripHex: 0xffdc4a, sparkHex: 0xfff59d, steamHex: 0xfff7d6,
+    puddleRGB: [1.0, 0.82, 0.18]
+  },
+  cosmic: {
+    flameCols: [0xffd6ff, 0xff70e6, 0xc84dff, 0x9d17eb, 0x5c14b8],
+    smokeCols: [0x5a368a, 0x3b2266, 0x7e4eb8],
+    heatHex: 0xff70e6, sagHex: 0xb02be0, coolHex: 0x6214b8,
+    dripHex: 0xd966ff, sparkHex: 0xffa6f5, steamHex: 0xeed6ff,
+    puddleRGB: [0.80, 0.32, 1.0]
+  }
+};
+export function getBreathTheme(skinId){
+  return DRAGON_BREATH_THEMES[skinId] || DRAGON_BREATH_THEMES.ruby;
+}
+
 export class RocketParticlePool {
   constructor(scene){
     this.sCount = 0;
@@ -673,18 +715,20 @@ export class RocketParticlePool {
     }
   }
 
-  emitDragonFire(ox, oy, oz, tx, ty, tz, count = 8){
+  emitDragonFire(ox, oy, oz, tx, ty, tz, count = 8, theme = null){
+    const bt = theme || DRAGON_BREATH_THEMES.ruby;
+    const fCols = bt.flameCols || FLAME_COLS;
+    const sCols = bt.smokeCols || SMOKE_COLS;
     const dx = tx - ox, dy = ty - oy, dz = tz - oz;
     const len = Math.max(0.15, Math.hypot(dx, dy, dz));
     const nx = dx / len, ny = dy / len, nz = dz / len;
-    // Perpendicular basis for organic swirling flame turbulence (NEVER a rigid straight beam!)
     const px = -nz, pz = nx;
     for (let i = 0; i < count; i++) {
-      const frac = i / Math.max(1, count); // 0=near mouth (white-gold hot), 1=toward impact (rolling orange-red billow)
+      const frac = i / Math.max(1, count);
       const spd = 4.6 + Math.random() * 3.8;
       const swirl = (Math.random() - 0.5) * (1.5 + frac * 2.2);
       const lift = (Math.random() - 0.35) * 1.4;
-      const colIdx = Math.min(FLAME_COLS.length - 1, Math.floor(frac * 3.2 + Math.random() * 1.8));
+      const colIdx = Math.min(fCols.length - 1, Math.floor(frac * (fCols.length - 1) + Math.random() * 1.4));
       this.emitFlame(
         ox + nx * (frac * 0.35) + px * (Math.random() - 0.5) * 0.28,
         oy + ny * (frac * 0.35) + (Math.random() - 0.5) * 0.22,
@@ -694,10 +738,9 @@ export class RocketParticlePool {
         nz * spd + pz * swirl,
         1.15 + Math.random() * 0.95,
         0.34 + Math.random() * 0.24,
-        FLAME_COLS[colIdx]
+        fCols[colIdx]
       );
     }
-    // Splash blazing fireballs rolling outward directly at the impact site on the blocks!
     for (let k = 0; k < 3; k++) {
       const a = Math.random() * 6.283;
       const rSpd = 1.2 + Math.random() * 1.8;
@@ -705,10 +748,9 @@ export class RocketParticlePool {
         tx + Math.cos(a) * 0.28, ty + 0.10, tz + Math.sin(a) * 0.28,
         Math.cos(a) * rSpd, 0.75 + Math.random() * 1.15, Math.sin(a) * rSpd,
         1.45 + Math.random() * 0.75, 0.32 + Math.random() * 0.20,
-        FLAME_COLS[1 + ((Math.random() * 4) | 0)]
+        fCols[1 + ((Math.random() * Math.max(1, fCols.length - 1)) | 0)]
       );
     }
-    // Warm rising smoke curls right off the flame edges
     this.emitSmoke(
       ox + nx * 0.4 + px * (Math.random() - 0.5) * 0.35,
       oy + ny * 0.4 + 0.08,
@@ -718,7 +760,7 @@ export class RocketParticlePool {
       nz * 1.6 + pz * (Math.random() - 0.5) * 1.4,
       1.10 + Math.random() * 0.55,
       0.56 + Math.random() * 0.26,
-      SMOKE_COLS[(Math.random() * SMOKE_COLS.length) | 0]
+      sCols[(Math.random() * sCols.length) | 0]
     );
   }
 
@@ -1456,7 +1498,7 @@ export class DragonFireMelt {
     this.sparkCount = 0;
   }
 
-  _spawnDrip(x, y, z, floorY, colorHex){
+  _spawnDrip(x, y, z, floorY, colorHex, dripHex = 0xffa030){
     const i = this.dNext;
     this.dNext = (this.dNext + 1) % this.dMax;
     this.dpx[i] = x + (Math.random() - 0.5) * CELL * 0.4;
@@ -1466,13 +1508,14 @@ export class DragonFireMelt {
     this.dFloor[i] = floorY;
     const dur = 0.5 + Math.random() * 0.25;
     this.dLife[i] = dur; this.dMaxLife[i] = dur;
-    _dmCol.setHex(colorHex).lerp(_dmCol.setHex(0xffa030), 0.45);
+    _dmCol.setHex(colorHex).lerp(_rCol.setHex(dripHex), 0.55);
     this.dripMesh.setColorAt(i, _dmCol);
     if (this.dripMesh.instanceColor) this.dripMesh.instanceColor.needsUpdate = true;
   }
 
-  triggerMelt(items, onDone, isLow = false){
-    // items: [{ x, y, z, colorHex }] — sort left->right for a travelling flame wave (40-60ms stagger)
+  triggerMelt(items, onDone, isLow = false, theme = null){
+    const bt = theme || DRAGON_BREATH_THEMES.ruby;
+    if (this.sparks && this.sparks.material) this.sparks.material.color.setHex(bt.sparkHex);
     items = items.slice().sort((a, b) => a.x - b.x);
     let spIdx = 0;
     const dripMax = isLow ? 3 : 5;
@@ -1482,7 +1525,7 @@ export class DragonFireMelt {
       if (!grp) continue;
       const ud = grp.userData, m = ud.mat;
       m.color.setHex(it.colorHex);
-      m.emissive.setHex(0xff6a00);
+      m.emissive.setHex(bt.heatHex);
       m.emissiveIntensity = 0;
       m.opacity = 1;
       grp.position.set(it.x, it.y, it.z);
@@ -1495,14 +1538,13 @@ export class DragonFireMelt {
 
       const pudIdx = this.pudFree.length ? this.pudFree.pop() : -1;
       this.active.push({
-        grp, ud, x: it.x, y: it.y, z: it.z,
+        grp, ud, bt, x: it.x, y: it.y, z: it.z,
         baseHex: it.colorHex, delay: i * (isLow ? 0.045 : 0.055),
         age: -i * (isLow ? 0.045 : 0.055), dur: MELT_DUR,
         pudIdx, drips: 0, dripMax, dripT: 0, steamT: 0, jetDone: false, seed: Math.random() * 6.28,
         floorY: it.y - 0.10
       });
 
-      // One-shot fire jet onto the block once its turn arrives (additive flame pool, +0 draw calls)
       if (this.flame) {
         const d = i * (isLow ? 0.045 : 0.055);
         gsap.delayedCall(d, () => {
@@ -1511,7 +1553,7 @@ export class DragonFireMelt {
               it.x + (Math.random() - 0.5) * 0.5, it.y + 2.0 + Math.random() * 0.5, it.z - 1.4 + (Math.random() - 0.5) * 0.4,
               (Math.random() - 0.5) * 0.7, -4.2 - Math.random() * 1.6, 1.1 + Math.random() * 0.7,
               0.9 + Math.random() * 0.5, 0.3 + Math.random() * 0.12,
-              k % 2 ? 0xff7a1a : 0xffd54f
+              bt.flameCols[k % bt.flameCols.length]
             );
           }
         });
@@ -1572,44 +1614,43 @@ export class DragonFireMelt {
       const ud = a.ud, m = ud.mat, grp = a.grp;
       const baseR = ((a.baseHex >> 16) & 255) / 255, baseG = ((a.baseHex >> 8) & 255) / 255, baseB = (a.baseHex & 255) / 255;
 
-      // ---- continuous steam during heat/sag (shared smoke pool, +0 draw calls) ----
+      const bt = a.bt || DRAGON_BREATH_THEMES.ruby;
+      const [pr0, pg0, pb0] = bt.puddleRGB;
+      // ---- continuous steam/vapor during heat/sag (shared smoke pool, +0 draw calls) ----
       if (tc < 0.72) {
         a.steamT += dt;
         if (a.steamT > 0.10 && this.smoke) {
           a.steamT = 0;
           this.smoke.emitSmoke(a.x + (Math.random() - 0.5) * 0.4, a.y + 0.35, a.z + (Math.random() - 0.5) * 0.4,
             (Math.random() - 0.5) * 0.4, 0.9 + Math.random() * 0.5, (Math.random() - 0.5) * 0.4,
-            0.55 + Math.random() * 0.3, 0.5 + Math.random() * 0.2, 0xaab3c8);
+            0.55 + Math.random() * 0.3, 0.5 + Math.random() * 0.2, bt.smokeCols[0]);
         }
       }
 
       let px = 0, pz = 0;
       if (tc < 0.155) {
-        // ===== a) HEAT (~300ms): orange-yellow emissive ramp + jitter =====
         const p = tc / 0.155;
         m.emissiveIntensity = p * 2.4;
-        m.emissive.setHex(0xffa030);
+        m.emissive.setHex(bt.heatHex);
         m.color.setRGB(
-          Math.min(1, baseR + p * 0.55),
-          Math.min(1, baseG * (1 - p * 0.35) + p * 0.30),
-          Math.min(1, baseB * (1 - p * 0.6))
+          Math.min(1, baseR * (1 - p * 0.4) + pr0 * p * 0.55),
+          Math.min(1, baseG * (1 - p * 0.4) + pg0 * p * 0.55),
+          Math.min(1, baseB * (1 - p * 0.4) + pb0 * p * 0.55)
         );
         px = Math.sin(a.age * 47 + a.seed) * 0.012 * p;
         pz = Math.cos(a.age * 39 + a.seed) * 0.012 * p;
         grp.scale.set(1, 1, 1);
         ud.body.scale.set(1, 1, 1); ud.stud.scale.set(1, 1, 1); ud.stud.position.y = 0;
       } else if (tc < 0.155 + 0.256) {
-        // ===== b) SAG (~500ms): studs soften & sink, uneven squash/skew, ember red =====
         const p = (tc - 0.155) / 0.256;
         const e = p * p * (3 - 2 * p);
         m.emissiveIntensity = 2.4 - e * 0.4;
-        m.emissive.setHex(0xff4a00);
+        m.emissive.setHex(bt.sagHex);
         m.color.setRGB(
-          Math.min(1, baseR * (1 - e * 0.45) + e * 0.85),
-          baseG * (1 - e * 0.7),
-          baseB * (1 - e * 0.85)
+          Math.min(1, baseR * (1 - e * 0.55) + pr0 * e * 0.85),
+          Math.min(1, baseG * (1 - e * 0.55) + pg0 * e * 0.85),
+          Math.min(1, baseB * (1 - e * 0.55) + pb0 * e * 0.85)
         );
-        // studs melt into the body
         ud.stud.scale.set(1 + e * 0.15, Math.max(0.08, 1 - e * 0.92), 1 + e * 0.15);
         ud.stud.position.y = -e * 0.16;
         ud.body.scale.set(1 + e * 0.22, Math.max(0.18, 1 - e * 0.62 + Math.sin(p * 9 + a.seed) * 0.05), 1 + e * 0.30);
@@ -1618,41 +1659,34 @@ export class DragonFireMelt {
         px = Math.sin(a.age * 31 + a.seed) * 0.008;
         pz = Math.cos(a.age * 27 + a.seed) * 0.008;
       } else if (tc < 0.155 + 0.256 + 0.308) {
-        // ===== c) DRIP (~600ms): teardrops fall, puddle grows =====
         const p = (tc - 0.411) / 0.308;
         m.emissiveIntensity = 2.0 - p * 0.8;
-        m.emissive.setHex(0xff2a00);
+        m.emissive.setHex(bt.coolHex);
         ud.stud.scale.set(1.15, 0.08, 1.15); ud.stud.position.y = -0.16;
         ud.body.scale.set(1.28, Math.max(0.10, 0.38 - p * 0.22), 1.38);
         grp.rotation.z *= 0.96; grp.rotation.x *= 0.96;
-        // spawn drips staggered through the phase
         const want = Math.min(a.dripMax, Math.floor(p * (a.dripMax + 1)));
         while (a.drips < want) {
           a.drips++;
-          this._spawnDrip(a.x, a.y + 0.1, a.z, a.floorY, a.baseHex);
+          this._spawnDrip(a.x, a.y + 0.1, a.z, a.floorY, a.baseHex, bt.dripHex);
         }
-        // puddle grows & ripples
         const ps = 0.25 + Math.min(1, p * 1.4) * 0.85;
-        this._writePuddle(a, ps, 1.0, 0.48 + p * 0.1, 0.10);
+        this._writePuddle(a, ps, pr0, pg0, pb0);
       } else {
-        // ===== d) COOL (~550ms): puddle darkens -> hardens -> shrinks away =====
         const p = (tc - 0.719) / 0.281;
         m.emissiveIntensity = Math.max(0, 1.2 * (1 - p * 2.2));
-        // hardened shell in block colour, shrinking
         const shrink = Math.max(0.001, 1 - p * 1.15);
         grp.scale.setScalar(shrink);
         grp.position.y = a.y - p * 0.06;
         m.color.setRGB(baseR * 0.55, baseG * 0.55, baseB * 0.55);
         m.opacity = Math.max(0, 1 - p * 0.9);
-        // puddle: bright orange -> dark red -> block-colour crust -> gone
         let pr, pg, pb, ps;
-        if (p < 0.4) { const q = p / 0.4; pr = 1.0; pg = 0.48 - q * 0.28; pb = 0.08; ps = 1.0 + q * 0.15; }
-        else if (p < 0.75) { const q = (p - 0.4) / 0.35; pr = 0.72 - q * 0.4; pg = 0.20 - q * 0.14; pb = 0.06; ps = 1.15 - q * 0.1; }
+        if (p < 0.4) { const q = p / 0.4; pr = pr0; pg = pg0 * (1 - q * 0.25); pb = pb0; ps = 1.0 + q * 0.15; }
+        else if (p < 0.75) { const q = (p - 0.4) / 0.35; pr = pr0 * (0.72 - q * 0.35); pg = pg0 * (0.55 - q * 0.3); pb = pb0 * (0.72 - q * 0.35); ps = 1.15 - q * 0.1; }
         else { const q = (p - 0.75) / 0.25; pr = baseR * 0.7; pg = baseG * 0.7; pb = baseB * 0.7; ps = Math.max(0.001, 0.9 - q * 0.9); }
         this._writePuddle(a, ps, pr, pg, pb);
         if (p > 0.55 && p < 0.6 && this.smoke) {
-          // final white steam puff
-          this.smoke.emitSmoke(a.x, a.y + 0.15, a.z, 0, 1.2, 0, 0.7, 0.4, 0xe8ecf5);
+          this.smoke.emitSmoke(a.x, a.y + 0.15, a.z, 0, 1.2, 0, 0.7, 0.4, bt.steamHex);
         }
       }
       grp.position.set(a.x + px, (tc >= 0.719 ? a.y - (tc - 0.719) / 0.281 * 0.06 : a.y), a.z + pz);
@@ -1993,59 +2027,73 @@ export class LineClearBurstPool {
     }
   }
 
-  spawnBurst(x, y, z, colorHex, isCombo = false, isLow = false, killY = Infinity){
-    const crumbN = isLow ? 6 : (isCombo ? 14 : 11);
-    const sparkN = isLow ? 5 : (isCombo ? 10 : 8);
-    // 10-14 varied-size colored brick shards bursting radially & tumbling down (~0.7s)
+  spawnBurst(x, y, z, colorHex, isCombo = false, isLow = false, killY = Infinity, fx = null){
+    const crumbN = isLow ? 5 : (isCombo ? 14 : 10);
+    const sparkN = isLow ? 4 : (isCombo ? 11 : 8);
+    const sCols = fx && fx.shardCols;
+    const spCols = fx && fx.sparkCols;
+    const shapeMode = (fx && fx.shape) || "brick"; // brick | crystal | confetti | droplet | flower
+    const speedMult = (fx && fx.burstSpeed) || 1.0;
+    const durMult = (fx && fx.durMult) || 1.0;
+
     for (let k = 0; k < crumbN && this.cCount < this.C_MAX; k++) {
       const i = this.cCount++;
-      const a = (k / crumbN) * 6.283 + (Math.random() - 0.5) * 0.55;
-      const spd = 1.8 + Math.random() * 2.6;
-      this.cpx[i] = x + (Math.random() - 0.5) * 0.28;
-      this.cpy[i] = y + (Math.random() - 0.5) * 0.22;
-      this.cpz[i] = z + (Math.random() - 0.5) * 0.28;
+      const a = (k / crumbN) * 6.283 + (Math.random() - 0.5) * 0.45;
+      const spd = (1.8 + Math.random() * 2.5) * speedMult;
+      this.cpx[i] = x + (Math.random() - 0.5) * 0.26;
+      this.cpy[i] = y + (Math.random() - 0.5) * 0.20;
+      this.cpz[i] = z + (Math.random() - 0.5) * 0.26;
       this.cvx[i] = Math.cos(a) * spd;
-      this.cvy[i] = 1.5 + Math.random() * 2.2;
+      this.cvy[i] = (shapeMode === "confetti" ? (2.2 + Math.random() * 1.4) : (1.4 + Math.random() * 2.2)) * speedMult;
       this.cvz[i] = Math.sin(a) * spd;
       this.crx[i] = Math.random() * 6.28; this.cry[i] = Math.random() * 6.28;
-      this.cavx[i] = (Math.random() - 0.5) * 15; this.cavy[i] = (Math.random() - 0.5) * 15;
-      const dur = 0.64 + Math.random() * 0.14;
+      this.cavx[i] = (Math.random() - 0.5) * (shapeMode === "confetti" ? 18 : 15);
+      this.cavy[i] = (Math.random() - 0.5) * 15;
+      const dur = (0.64 + Math.random() * 0.16) * durMult;
       this.clife[i] = dur; this.cmax[i] = dur;
       this.csc[i] = 0.8 + Math.random() * 0.45;
-      this.csx[i] = 0.65 + Math.random() * 0.75;
-      this.csy[i] = 0.55 + Math.random() * 0.70;
-      this.csz[i] = 0.65 + Math.random() * 0.75;
+      if (shapeMode === "confetti") {
+        this.csx[i] = 1.45; this.csy[i] = 0.22; this.csz[i] = 0.65;
+      } else if (shapeMode === "crystal") {
+        this.csx[i] = 0.42; this.csy[i] = 1.65; this.csz[i] = 0.42;
+      } else if (shapeMode === "droplet") {
+        this.csx[i] = 0.72; this.csy[i] = 0.72; this.csz[i] = 0.72;
+      } else {
+        this.csx[i] = 0.65 + Math.random() * 0.75;
+        this.csy[i] = 0.55 + Math.random() * 0.70;
+        this.csz[i] = 0.65 + Math.random() * 0.75;
+      }
       this.cbounced[i] = 0;
       this.cky[i] = killY;
-      _bCol2.setHex(colorHex);
+      _bCol2.setHex(sCols ? sCols[k % sCols.length] : colorHex);
       this.crumbMesh.setColorAt(i, _bCol2);
     }
     if (this.crumbMesh.instanceColor) this.crumbMesh.instanceColor.needsUpdate = true;
 
-    // 8-10 additive white-yellow sparks + brief subtle flash at center
     for (let k = 0; k < sparkN && this.sCount < this.S_MAX; k++) {
       const i = this.sCount++;
-      const a = Math.random() * 6.283;
-      const spd = k === 0 ? 0.15 : (2.6 + Math.random() * 3.0);
+      const a = shapeMode === "flower" ? (k / sparkN) * 6.283 : Math.random() * 6.283;
+      const spd = k === 0 ? 0.12 : ((shapeMode === "flower" ? 3.4 : (2.4 + Math.random() * 3.0)) * speedMult);
       this.spx[i] = x; this.spy[i] = y; this.spz[i] = z;
       this.svx[i] = Math.cos(a) * spd;
-      this.svy[i] = k === 0 ? 0.15 : (1.6 + Math.random() * 2.6);
+      this.svy[i] = k === 0 ? 0.12 : ((shapeMode === "flower" ? Math.sin(k * 1.1) * 1.6 + 1.8 : (1.5 + Math.random() * 2.5)) * speedMult);
       this.svz[i] = Math.sin(a) * spd;
-      const dur = k === 0 ? 0.12 : (0.40 + Math.random() * 0.22);
+      const dur = k === 0 ? (fx && fx.flashDur ? fx.flashDur : 0.13) : ((0.42 + Math.random() * 0.24) * durMult);
       this.slife[i] = dur; this.smax[i] = dur;
-      this.ssc[i] = k === 0 ? 2.5 : (0.85 + Math.random() * 0.55);
-      _bCol2.setHex(k % 2 === 0 ? 0xffffff : 0xffe066);
+      this.ssc[i] = k === 0 ? (fx && fx.flashScale ? fx.flashScale : 2.6) : (0.85 + Math.random() * 0.60);
+      const col = spCols ? spCols[k % spCols.length] : (k % 2 === 0 ? 0xffffff : colorHex);
+      _bCol2.setHex(k === 0 ? 0xffffff : col);
       this.sparkMesh.setColorAt(i, _bCol2);
     }
     if (this.sparkMesh.instanceColor) this.sparkMesh.instanceColor.needsUpdate = true;
 
-    // Expanding thin shockwave ring (~250ms)
-    if (this.rCount < this.R_MAX) {
+    const rings = (fx && fx.doubleRing) ? 2 : 1;
+    for (let r = 0; r < rings && this.rCount < this.R_MAX; r++) {
       const i = this.rCount++;
-      this.rpx[i] = x; this.rpy[i] = y; this.rpz[i] = z;
-      this.rlife[i] = 0.25; this.rmax[i] = 0.25;
-      this.rsc[i] = isCombo ? 2.3 : 1.7;
-      _bCol2.setHex(isCombo ? 0xffe97a : 0xdff6ff);
+      this.rpx[i] = x; this.rpy[i] = y + r * 0.08; this.rpz[i] = z;
+      this.rlife[i] = 0.26 + r * 0.10; this.rmax[i] = 0.26 + r * 0.10;
+      this.rsc[i] = (isCombo ? 2.4 : 1.75) * ((fx && fx.ringScale) || 1.0) * (1 + r * 0.35);
+      _bCol2.setHex((fx && fx.ringColor) || (isCombo ? 0xffe97a : 0xdff6ff));
       this.ringMesh.setColorAt(i, _bCol2);
       if (this.ringMesh.instanceColor) this.ringMesh.instanceColor.needsUpdate = true;
     }
@@ -2221,7 +2269,7 @@ export function createShopPreview(canvas){
   const cam = new THREE.PerspectiveCamera(40, (canvas.clientWidth || 260) / (canvas.clientHeight || 210), 0.1, 50);
   cam.position.set(0, 1.35, 4.1); cam.lookAt(0, 0.25, 0);
 
-  let current = null, voxelPreview = null, mode = "dragon", raf = 0, lastT = performance.now();
+  let current = null, voxelPreview = null, previewPool = null, previewTheme = null, breathAcc = 0, mode = "dragon", raf = 0, lastT = performance.now();
 
   function tick(){
     raf = requestAnimationFrame(tick);
@@ -2232,7 +2280,18 @@ export function createShopPreview(canvas){
     if (current) {
       if (mode === "dragon" && voxelPreview) {
         voxelPreview.update(dt, t);
-        current.rotation.y = t * 0.85; // Full 360° showcase spin of the new voxel LEGO dragon!
+        current.rotation.y = Math.sin(t * 0.75) * 0.85; // Smooth showcase angle so player clearly sees the skin's signature breath!
+        breathAcc += dt;
+        if (previewPool && previewTheme) {
+          if (breathAcc >= 0.09 && (t % 2.4) < 0.95) {
+            breathAcc = 0;
+            const fwdX = Math.sin(current.rotation.y);
+            const fwdZ = Math.cos(current.rotation.y);
+            const mx = fwdX * 0.65, my = 0.22, mz = fwdZ * 0.65;
+            previewPool.emitDragonFire(mx, my, mz, mx + fwdX * 1.55, my - 0.18, mz + fwdZ * 1.55, 4, previewTheme);
+          }
+          previewPool.update(dt);
+        }
       } else {
         current.rotation.y = t * 0.95;
         current.rotation.x = 0.28 + Math.sin(t * 1.2) * 0.1;
@@ -2243,15 +2302,20 @@ export function createShopPreview(canvas){
   }
 
   return {
-    showDragon(colorHex){
+    showDragon(colorHex, skinId = "ruby"){
       cancelAnimationFrame(raf);
       if (current) scene.remove(current);
+      if (!previewPool) previewPool = new RocketParticlePool(scene);
+      previewPool.sCount = 0; previewPool.fCount = 0;
+      previewPool.smokeMesh.count = 0; previewPool.flameMesh.count = 0;
+      previewTheme = getBreathTheme(skinId);
+      breathAcc = 0;
       voxelPreview = null;
       mode = "dragon";
       voxelPreview = createVoxelDragon(scene, colorHex);
       current = voxelPreview.group;
-      current.scale.setScalar(1.02);
-      voxelPreview.setBaseY(-0.62);
+      current.scale.setScalar(0.95);
+      voxelPreview.setBaseY(-0.58);
       lastT = performance.now();
       tick();
     },

@@ -7,19 +7,18 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.os.Build;
+import android.widget.RemoteViews;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import java.util.Calendar;
 
 /**
- * Rich colorful BigPictureStyle daily local notifications (3x/day: 12:30, 17:30, 20:30).
- * Rotates between 3 custom CGI banners: Dragon breathing fire, Dragon Egg evolution & Rocket Combo Blast!
+ * Full-bleed edge-to-edge colorful custom RemoteViews notifications (ZERO black borders!).
+ * Rotates between 3 custom CGI banners (Dragon Fire, Dragon Egg Evolution, Rocket Combo Blast) 3x/day.
  */
 public class DailyNotifyReceiver extends BroadcastReceiver {
-    public static final String CHANNEL_ID = "emberbrick_daily_v1";
+    public static final String CHANNEL_ID = "emberbrick_daily_v2";
     public static final String EXTRA_SLOT = "notify_slot";
 
     private static final int[] DRAWABLES = new int[] {
@@ -28,9 +27,9 @@ public class DailyNotifyReceiver extends BroadcastReceiver {
         R.drawable.notif_combo_blast
     };
     private static final int[] ACCENT_COLORS = new int[] {
-        0xFFFF5A1F, // Fiery Dragon Orange
-        0xFFFFB800, // Golden Dragon Egg
-        0xFF1E6FFF  // Vibrant Rocket Blue
+        0xFFFF5A1F,
+        0xFFFFB800,
+        0xFF5B3FD0
     };
     private static final String[] TITLES_TR = new String[] {
         "🔥 Ejderhan Ateş Püskürtüyor!",
@@ -38,9 +37,9 @@ public class DailyNotifyReceiver extends BroadcastReceiver {
         "🚀 Roketler Fırlamaya Hazır!"
     };
     private static final String[] BODIES_TR = new String[] {
-        "Bloklar tahtada seni bekliyor! Hemen gir, satırları patlat ve kombo yap!",
-        "Patlattığın her satır ejderhanı büyütür! Gel ve yeni evrime ulaş!",
-        "Rekorunu kırma zamanı! Rengarenk blokları gökyüzüne fırlat!"
+        "Bloklar tahtada seni bekliyor! Hemen gir ve kombo patlat!",
+        "Patlattığın her satır ejderhanı büyütür! Yeni evrime ulaş!",
+        "Rekorunu kırma zamanı! Rengarenk blokları gökyüzüne uçur!"
     };
 
     @Override
@@ -62,7 +61,7 @@ public class DailyNotifyReceiver extends BroadcastReceiver {
                 "EmberBrick 3D Hatırlatıcılar",
                 NotificationManager.IMPORTANCE_HIGH
             );
-            ch.setDescription("Ejderha ve blok oyun bildirimleri");
+            ch.setDescription("Renkli ejderha ve blok oyun bildirimleri");
             ch.enableLights(true);
             ch.setLightColor(0xFFFF5A1F);
             ch.enableVibration(true);
@@ -79,23 +78,25 @@ public class DailyNotifyReceiver extends BroadcastReceiver {
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
         PendingIntent contentPi = PendingIntent.getActivity(ctx, 400 + idx, openIntent, piFlags);
 
-        Bitmap banner = BitmapFactory.decodeResource(ctx.getResources(), DRAWABLES[idx]);
-        Bitmap largeIcon = BitmapFactory.decodeResource(ctx.getResources(), R.mipmap.ic_launcher);
+        // Full-bleed edge-to-edge RemoteViews (NO default black frame or side padding!)
+        RemoteViews collapsed = new RemoteViews(ctx.getPackageName(), R.layout.notif_banner_collapsed);
+        collapsed.setImageViewResource(R.id.notif_bg_img, DRAWABLES[idx]);
+        collapsed.setTextViewText(R.id.notif_title, TITLES_TR[idx]);
+        collapsed.setTextViewText(R.id.notif_body, BODIES_TR[idx]);
 
-        NotificationCompat.BigPictureStyle style = new NotificationCompat.BigPictureStyle()
-            .bigPicture(banner)
-            .bigLargeIcon((Bitmap) null)
-            .setBigContentTitle(TITLES_TR[idx])
-            .setSummaryText(BODIES_TR[idx]);
+        RemoteViews expanded = new RemoteViews(ctx.getPackageName(), R.layout.notif_banner_expanded);
+        expanded.setImageViewResource(R.id.notif_bg_img, DRAWABLES[idx]);
+        expanded.setTextViewText(R.id.notif_title, TITLES_TR[idx]);
+        expanded.setTextViewText(R.id.notif_body, BODIES_TR[idx]);
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher_foreground)
-            .setLargeIcon(largeIcon)
             .setContentTitle(TITLES_TR[idx])
             .setContentText(BODIES_TR[idx])
             .setColor(ACCENT_COLORS[idx])
             .setColorized(true)
-            .setStyle(style)
+            .setCustomContentView(collapsed)
+            .setCustomBigContentView(expanded)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(contentPi);
@@ -103,11 +104,9 @@ public class DailyNotifyReceiver extends BroadcastReceiver {
         try {
             NotificationManagerCompat.from(ctx).notify(5100 + idx, builder.build());
         } catch (SecurityException ignored) {
-            // Permission not granted yet on Android 13+
         }
     }
 
-    /** Schedules 3 daily rich reminders (12:30, 17:30, 20:30 local time). */
     public static void scheduleDaily(Context ctx) {
         ensureChannel(ctx);
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);

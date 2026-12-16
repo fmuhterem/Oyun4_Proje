@@ -286,6 +286,18 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
   eggGrp.visible = false;
   root.add(eggGrp);
 
+  // Separate additive Fever Aura Halo Ring (NEVER changes dragon's own skin color during Fever!)
+  const auraGeo = new THREE.RingGeometry(0.68, 1.04, 20);
+  auraGeo.rotateX(-Math.PI / 2);
+  const auraMat = new THREE.MeshBasicMaterial({
+    color: 0xffd24a, transparent: true, opacity: 0.72, side: THREE.DoubleSide,
+    depthWrite: false, blending: THREE.AdditiveBlending
+  });
+  const feverAura = new THREE.Mesh(auraGeo, auraMat);
+  feverAura.position.y = 0.08;
+  feverAura.visible = false;
+  root.add(feverAura);
+
   // Single THREE.Points mouth spark/ember vortex (max 48, used for inhale + billowing fire sparks — NO rigid straight cone!)
   const F_MAX = 48;
   const fPos = new Float32Array(F_MAX * 3);
@@ -310,6 +322,8 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
   let blinkT = 3.2;
   let baseY = 0;
   let feverBoost = false;
+  let breathTheme = null;
+  let feverSparkAcc = 0;
   const _mouthW = new THREE.Vector3();
   const _targetV = new THREE.Vector3();
 
@@ -370,7 +384,12 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
     group: root,
     firePts,
     eggGrp,
+    feverAura,
     setBaseY(y){ baseY = y; root.position.y = y; },
+    setBreathTheme(theme){
+      breathTheme = theme || null;
+      if (breathTheme && fMat) fMat.color.setHex(breathTheme.sparkHex || 0xffd152);
+    },
     setEvoStage(stage, isEvoMode, targetScale = 0.92){
       evoStage = stage;
       evoMode = !!isEvoMode;
@@ -378,13 +397,6 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
       eggGrp.visible = isEgg;
       body.visible = head.visible = wingL.visible = wingR.visible = tail.visible = !isEgg;
       root.scale.setScalar(targetScale);
-      if (evoMode && stage >= 4 && !feverBoost && angryT <= 0) {
-        mat.emissive.setHex(0xffaa00);
-        mat.emissiveIntensity = 0.14;
-      } else if (!feverBoost && angryT <= 0) {
-        mat.emissive.setHex(0x000000);
-        mat.emissiveIntensity = 0.0;
-      }
     },
     triggerAngry(rocketPool){
       angryT = 1.15;
@@ -392,16 +404,18 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
       if (rocketPool) {
         _mouthW.set(0, 11.5 * V, 7.5 * V);
         root.localToWorld(_mouthW);
+        const fCols = (breathTheme && breathTheme.flameCols) || [0xff4500, 0xffd54f];
+        const sCols = (breathTheme && breathTheme.smokeCols) || [0x3b4256];
         for (let k = 0; k < 5; k++) {
           rocketPool.emitSmoke(
             _mouthW.x + (Math.random() - 0.5) * 0.4, _mouthW.y + 0.1, _mouthW.z + 0.2,
             (Math.random() - 0.5) * 1.8, 1.2 + Math.random() * 1.0, 0.8 + Math.random() * 1.2,
-            0.95 + Math.random() * 0.4, 0.55, 0x3b4256
+            0.95 + Math.random() * 0.4, 0.55, sCols[k % sCols.length]
           );
           rocketPool.emitFlame(
             _mouthW.x + (Math.random() - 0.5) * 0.3, _mouthW.y, _mouthW.z + 0.25,
             (Math.random() - 0.5) * 2.2, 0.8 + Math.random() * 1.2, 1.4 + Math.random() * 1.4,
-            0.85, 0.28, k % 2 ? 0xff4500 : 0xffd54f
+            0.85, 0.28, fCols[k % fCols.length]
           );
         }
       }
@@ -420,10 +434,10 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
         }
       }
     },
+    // Fever NEVER alters the dragon's skin color — uses the separate golden Fever Aura halo + sparks!
     setFever(on){
       feverBoost = !!on;
-      mat.emissive.setHex(on ? 0xff7700 : 0x000000);
-      mat.emissiveIntensity = on ? 0.26 : 0.0;
+      feverAura.visible = feverBoost;
     },
     setPerches(list, startIdx = 1){
       perches = list || [];
@@ -541,32 +555,31 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
         }
       }
 
-      // 2) Organic Roaring Dragon Fire Breath: Deep Inhale Glow -> Sweeping Billowing 3D Fireballs + Rising Dark Smoke + Swirling Embers (NO straight beam!)
+      // 2) Organic Skin-Specific Dragon Breath: Inhale Glow -> Sweeping Elemental Torrent + Mist/Smoke (ZERO new draw calls!)
       if (fireAnim && fireAnim.phase === 1) {
         const fa = fireAnim;
+        const bt = breathTheme;
+        const heatHex = (bt && bt.heatHex) || 0xff5500;
+        const fCols = (bt && bt.flameCols) || [0xffd54f];
+        const sCols = (bt && bt.smokeCols) || [0x2f374a, 0x4b556e];
         fa.age += dt;
         root.position.y = fa.hoverY + Math.sin(fa.age * 11) * 0.10;
         if (fa.age < 0.22) {
-          // Anticipation: dragon pulls back inhaling, chest swells & throat heats up orange!
           const p = fa.age / 0.22;
           root.rotation.x = -0.24 * p;
           head.rotation.x = -0.40 * p;
           body.scale.set(1 + p * 0.08, 1 + p * 0.11, 1 + p * 0.08);
-          mat.emissive.setHex(0xff5500);
-          mat.emissiveIntensity = p * 0.32;
           fa.emitAcc += dt;
           if (fa.emitAcc >= 0.055 && fa.rocketPool) {
             fa.emitAcc = 0;
             _mouthW.set(0, 12.6 * V, 8.2 * V);
             root.localToWorld(_mouthW);
-            // Tiny glowing ember sparks gathering around open jaws
             fa.rocketPool.emitFlame(
               _mouthW.x + (Math.random() - 0.5) * 0.35, _mouthW.y + (Math.random() - 0.5) * 0.25, _mouthW.z + (Math.random() - 0.5) * 0.35,
-              0, 0.4, 0, 0.55, 0.18, 0xffd54f
+              0, 0.4, 0, 0.55, 0.18, fCols[0]
             );
           }
         } else if (fa.age < 1.04) {
-          // Living, sweeping torrent of turbulent rolling fireballs + dense dark smoke + swirling embers!
           const bp = (fa.age - 0.22) / 0.82;
           const sweep = Math.sin(bp * Math.PI * 2.2) * 0.42;
           const recoil = Math.sin(fa.age * 28) * 0.05;
@@ -574,8 +587,6 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
           root.rotation.y = fa.faceYaw + sweep * 0.50;
           head.rotation.x = 0.42 + recoil * 1.4;
           head.rotation.y = sweep * 0.65;
-          mat.emissive.setHex(0xff6600);
-          mat.emissiveIntensity = 0.28 + Math.sin(fa.age * 30) * 0.08;
 
           if (!fa.ignited && fa.age >= 0.32) {
             fa.ignited = true;
@@ -591,22 +602,19 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
             const sx = Math.sin(bp * Math.PI * 2.2) * 1.05;
             const jx = sx + (Math.random() - 0.5) * 0.55;
             const jz = Math.cos(bp * Math.PI * 2.2) * 0.45 + (Math.random() - 0.5) * 0.55;
-            fa.rocketPool.emitDragonFire(_mouthW.x, _mouthW.y, _mouthW.z, fa.tx + jx, fa.ty + 0.08, fa.tz + jz, 7);
-            // Rich billowing dark smoke rising from the burning blocks!
+            fa.rocketPool.emitDragonFire(_mouthW.x, _mouthW.y, _mouthW.z, fa.tx + jx, fa.ty + 0.08, fa.tz + jz, 7, bt);
             for (let k = 0; k < 2; k++) {
               fa.rocketPool.emitSmoke(
                 fa.tx + jx * 0.85 + (Math.random() - 0.5) * 0.65,
                 fa.ty + 0.14,
                 fa.tz + jz * 0.85 + (Math.random() - 0.5) * 0.65,
                 (Math.random() - 0.5) * 1.8, 1.3 + Math.random() * 1.3, (Math.random() - 0.5) * 1.8,
-                1.35 + Math.random() * 0.70, 0.65 + Math.random() * 0.30, k === 0 ? 0x2f374a : 0x4b556e
+                1.35 + Math.random() * 0.70, 0.65 + Math.random() * 0.30, sCols[k % sCols.length]
               );
             }
           }
         } else {
           head.rotation.y = 0;
-          mat.emissive.setHex(feverBoost ? 0xff7700 : 0x000000);
-          mat.emissiveIntensity = feverBoost ? 0.26 : 0.0;
           fa.phase = 2;
           const nextIdx = perches.length ? (curPerchIdx + 1) % perches.length : 0;
           const dest = perches[nextIdx] || { x: 0, y: baseY, z: -3.2, ry: 0 };
@@ -621,16 +629,16 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
         }
       }
 
-      // 3) Lively, unmistakable living-dragon motion (plus cute egg wobble at Evo Stage 0 & fiery angry shake!)
+      // 3) Lively living-dragon motion + Separate Fever Aura Ring pulse (dragon body color NEVER mutated by Fever!)
+      if (feverBoost) {
+        const ps = 0.92 + Math.sin(t * 7.5) * 0.14;
+        feverAura.scale.set(ps, ps, 1);
+        feverAura.rotation.z = t * 2.4;
+        auraMat.opacity = 0.52 + Math.sin(t * 9.0) * 0.22;
+      }
       if (angryT > 0) {
         angryT = Math.max(0, angryT - dt);
-        const pulse = Math.sin(t * 36);
-        mat.emissive.setHex(0xff2200);
-        mat.emissiveIntensity = 0.25 + Math.abs(pulse) * 0.35;
-        if (angryT <= 0) {
-          mat.emissive.setHex(feverBoost ? 0xff7700 : (evoMode && evoStage >= 4 ? 0xffaa00 : 0x000000));
-          mat.emissiveIntensity = feverBoost ? 0.26 : (evoMode && evoStage >= 4 ? 0.14 : 0.0);
-        }
+        root.rotation.z = Math.sin(t * 38) * 0.12 * Math.min(1, angryT);
       }
       if (eggGrp.visible) {
         eggGrp.rotation.z = Math.sin(t * (angryT > 0 ? 22 : (hopT > 0 ? 16 : 3.2))) * (angryT > 0 ? 0.24 : (hopT > 0 ? 0.18 : 0.06));

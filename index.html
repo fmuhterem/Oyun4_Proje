@@ -13,13 +13,13 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
 <style>
   * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html,body { width:100%; height:100%; overflow:hidden;
-    background:#9cc8ff;
+    background:#32216e;
     font-family:'Trebuchet MS','Segoe UI',system-ui,sans-serif; user-select:none; -webkit-user-select:none; touch-action:none; }
-  /* Bright, crisp Color Block Jam studio sky-blue backdrop (0 3D meshes, 0 WebGL cost!) */
+  /* Default Royal Violet studio backdrop (Sky Blue remains selectable as a separate free theme!) */
   #bgFX { position:fixed; inset:0; overflow:hidden; pointer-events:none; z-index:0;
     background:
-      radial-gradient(ellipse 78% 52% at 50% 34%, #dceeff 0%, rgba(220,238,255,0) 70%),
-      linear-gradient(180deg, #99c6ff 0%, #badbff 48%, #85b8fc 100%); }
+      radial-gradient(ellipse 78% 52% at 50% 34%, #7a58e6 0%, rgba(122,88,230,0) 70%),
+      linear-gradient(180deg, #32216e 0%, #4b33a0 50%, #21164e 100%); }
   .bg-stack { position:absolute; inset:0; opacity:0; }
   .bg-stack-inner { position:absolute; inset:0; }
   .bg-layer { position:absolute; inset:0; }
@@ -54,11 +54,24 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   .overlay .panel { transform:scale(.97) translate3d(0,4px,0); transition:transform .08s ease-out; }
   .overlay.show .panel { transform:scale(1) translate3d(0,0,0); }
 
-  /* ---------- boot loader ---------- */
+  /* ---------- 2-Stage Boot: Big Glowing Icon (~1.3s) -> Crossfade to Loading Screen ---------- */
+  #bootIconSplash { position:fixed; inset:0; z-index:210; display:flex; align-items:center; justify-content:center;
+    background:radial-gradient(100% 80% at 50% 42%,#5b3ec4 0%,#32216e 58%,#1b1145 100%);
+    transition:opacity .32s ease; }
+  #bootIconSplash.done { opacity:0; pointer-events:none; }
+  .boot-big-icon { width:min(54vw,216px); height:min(54vw,216px); border-radius:48px; object-fit:cover;
+    border:4px solid rgba(255,224,110,.92);
+    box-shadow:0 0 48px rgba(255,180,60,.45), 0 18px 42px rgba(10,5,35,.55);
+    animation:iconPopIn 1.3s cubic-bezier(.22,1,.36,1) forwards; }
+  @keyframes iconPopIn {
+    0%{ transform:scale(.76); opacity:.25; filter:brightness(.92); }
+    45%{ transform:scale(1.04); opacity:1; filter:brightness(1.12); }
+    100%{ transform:scale(1.0); opacity:1; filter:brightness(1.02); }
+  }
   #bootLoader { position:fixed; inset:0; z-index:200; display:flex; flex-direction:column;
     align-items:center; justify-content:center; gap:20px;
-    background:radial-gradient(120% 90% at 50% 0%,#5db2ff 0%,#2f8ef7 48%,#1b5fd0 100%);
-    transition:opacity .6s ease; }
+    background:radial-gradient(100% 80% at 50% 38%,#5a3dc2 0%,#32216e 56%,#1c1248 100%);
+    transition:opacity .38s ease; }
   #bootLoader.done { opacity:0; pointer-events:none; }
   .boot-art { width:min(58vw,240px); height:min(58vw,240px); border-radius:26px; object-fit:cover;
     border:4px solid rgba(255,255,255,.85); box-shadow:0 14px 34px rgba(0,30,90,.5);
@@ -301,13 +314,16 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
 </style>
 </head>
 <body>
-<div id="bootLoader" style="background:radial-gradient(100% 80% at 50% 35%,#eef5ff 0%,#cde0ff 55%,#9ac2fb 100%)">
+<div id="bootIconSplash">
+  <img src="/app-icon.png" alt="EmberBrick 3D" class="boot-big-icon" />
+</div>
+<div id="bootLoader">
   <div class="boot-stage" style="display:flex;align-items:center;justify-content:center">
-    <img src="/app-icon.png" alt="EmberBrick 3D" style="width:152px;height:152px;border-radius:36px;border:4px solid #ffffff;box-shadow:0 12px 30px rgba(20,50,120,0.30);object-fit:cover" />
+    <img src="/app-icon.png" alt="EmberBrick 3D" style="width:146px;height:146px;border-radius:34px;border:3.5px solid #ffd24a;box-shadow:0 12px 30px rgba(12,6,42,.5);object-fit:cover" />
   </div>
-  <div class="boot-title" style="letter-spacing:2px;color:#17326e;text-shadow:0 2px 0 rgba(255,255,255,0.85)">EMBERBRICK 3D</div>
+  <div class="boot-title" style="letter-spacing:2px;color:#ffe45e;text-shadow:0 3px 0 #5c2800">EMBERBRICK 3D</div>
   <div class="boot-bar"><div id="bootFill"></div></div>
-  <div class="boot-label" id="bootLoading" style="color:#2b4a8c">YÜKLENİYOR…</div>
+  <div class="boot-label" id="bootLoading" style="color:#e6dcff">YÜKLENİYOR…</div>
 </div>
 <div id="bgFX">
   <div class="bg-stack" id="bgStackA"></div>

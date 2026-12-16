@@ -49,11 +49,11 @@ export const save = {
   ownedSkins: ["ruby"],
   activeSkin: "ruby",
   rentedSkin: null,   // temporary 1-level rented skin via Rewarded Ad
-  bgTheme: {                       // background theme system
-    selected: "varsayilan_acik_mavi",
-    owned: ["varsayilan_acik_mavi"],
-    bgAll: false,                  // "Tüm Arka Planlar" bundle
-    rent: {},                      // id -> { start: ms, hours: n } (anti-rollback via _clockFloor)
+  bgTheme: {                       // background theme system (Default: Royal Violet; existing saved selections preserved!)
+    selected: "ejderha_dagi_magarasi",
+    owned: ["ejderha_dagi_magarasi", "varsayilan_acik_mavi"],
+    bgAll: false,
+    rent: {},
     _clockFloor: 0
   },
   sessionStartAt: 0,  // ms timestamp — first 90s of session is ad-free
@@ -137,7 +137,7 @@ export function resetSave(){
     receipts:[], sound:true, music:true, haptics:true, lives:5, nextLifeAt:0, lang:"en", lastInterstitialAt:0,
     levelsSinceAd:0, adImmunityUntil:0, rewardedShield:false, winStreak:0,
     ownedSkins:["ruby"], activeSkin:"ruby", rentedSkin:null,
-    bgTheme:{selected:"varsayilan_acik_mavi",owned:["varsayilan_acik_mavi"],bgAll:false,rent:{},_clockFloor:0},
+    bgTheme:{selected:"ejderha_dagi_magarasi",owned:["ejderha_dagi_magarasi","varsayilan_acik_mavi"],bgAll:false,rent:{},_clockFloor:0},
     dragonPass:false, dragonPassClaims:[], wheelDay:"", noAds:false, consecLoss:{level:0,count:0}
   });
   setLang("en"); persist();
@@ -179,7 +179,7 @@ export function clearRentedSkin(){
 // Anti-rollback clock: _clockFloor only ever moves forward; if the user sets the
 // device clock back, effective "now" stays at the floor so rentals can't be extended.
 export function nowSecure(){
-  if(!save.bgTheme) save.bgTheme = { selected:"varsayilan_acik_mavi", owned:["varsayilan_acik_mavi"], bgAll:false, rent:{}, _clockFloor:0 };
+  if(!save.bgTheme) save.bgTheme = { selected:"ejderha_dagi_magarasi", owned:["ejderha_dagi_magarasi","varsayilan_acik_mavi"], bgAll:false, rent:{}, _clockFloor:0 };
   const n = Date.now();
   if(n > (save.bgTheme._clockFloor || 0)) save.bgTheme._clockFloor = n;
   return Math.max(n, save.bgTheme._clockFloor || 0);
@@ -199,7 +199,7 @@ export function bgThemeRentInfo(id){
 }
 // +3h per rewarded ad, hard cap 24h accumulated per theme. Returns false when capped.
 export function rentBgTheme(id, hoursToAdd = 3, capHours = 24){
-  if(!save.bgTheme) save.bgTheme = { selected:"varsayilan_acik_mavi", owned:["varsayilan_acik_mavi"], bgAll:false, rent:{}, _clockFloor:0 };
+  if(!save.bgTheme) save.bgTheme = { selected:"ejderha_dagi_magarasi", owned:["ejderha_dagi_magarasi","varsayilan_acik_mavi"], bgAll:false, rent:{}, _clockFloor:0 };
   const now = nowSecure();
   const r = save.bgTheme.rent[id];
   const info = bgThemeRentInfo(id);
@@ -217,8 +217,8 @@ export function rentBgTheme(id, hoursToAdd = 3, capHours = 24){
   return true;
 }
 export function ownBgTheme(id){
-  if(!save.bgTheme) save.bgTheme = { selected:"varsayilan_acik_mavi", owned:["varsayilan_acik_mavi"], bgAll:false, rent:{}, _clockFloor:0 };
-  if(!Array.isArray(save.bgTheme.owned)) save.bgTheme.owned = ["varsayilan_acik_mavi"];
+  if(!save.bgTheme) save.bgTheme = { selected:"ejderha_dagi_magarasi", owned:["ejderha_dagi_magarasi","varsayilan_acik_mavi"], bgAll:false, rent:{}, _clockFloor:0 };
+  if(!Array.isArray(save.bgTheme.owned)) save.bgTheme.owned = ["ejderha_dagi_magarasi","varsayilan_acik_mavi"];
   if(!save.bgTheme.owned.includes(id)) save.bgTheme.owned.push(id);
   delete save.bgTheme.rent[id]; // owned beats rental
   persist();
@@ -227,14 +227,14 @@ export function selectBgTheme(id){
   if(!save.bgTheme) return false;
   save.bgTheme.selected = id; persist(); return true;
 }
-// Which theme may actually be shown right now (falls back to free default)
+// Which theme may actually be shown right now (falls back to free Royal Violet default; existing saved choice preserved!)
 export function activeBgThemeId(){
-  const sel = save.bgTheme && save.bgTheme.selected ? save.bgTheme.selected : "varsayilan_acik_mavi";
+  const sel = save.bgTheme && save.bgTheme.selected ? save.bgTheme.selected : "ejderha_dagi_magarasi";
   const t = bgThemeMeta(sel);
   if(!t || t.erisim === "free" || bgThemeOwned(sel, t.erisim)) return sel;
   const ri = bgThemeRentInfo(sel);
   if(ri.active) return sel;
-  return "varsayilan_acik_mavi";
+  return "ejderha_dagi_magarasi";
 }
 let _bgMetaCache = null;
 export function bgThemeMeta(id){

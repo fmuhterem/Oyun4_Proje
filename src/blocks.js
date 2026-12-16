@@ -15,39 +15,73 @@ export const BLOCK_COLORS = [
 ];
 export const BLOCK_NAMES = ["red", "blue", "green", "yellow", "orange", "purple", "cyan"];
 
-// Exactly 12 clean, balanced classic Block Blast / Tetris shapes (no weird/asymmetric shapes)
-const S = (cells) => cells;
-export const SHAPES = {
-  dot:    S([[0,0]]),                                                     // 1x1
-  duoH:   S([[0,0],[1,0]]),                                               // 1x2
-  duoV:   S([[0,0],[0,1]]),                                               // 2x1
-  triH:   S([[0,0],[1,0],[2,0]]),                                         // 1x3
-  triV:   S([[0,0],[0,1],[0,2]]),                                         // 3x1
-  i4h:    S([[0,0],[1,0],[2,0],[3,0]]),                                   // 1x4
-  i4v:    S([[0,0],[0,1],[0,2],[0,3]]),                                   // 4x1
-  sq2:    S([[0,0],[1,0],[0,1],[1,1]]),                                   // 2x2
-  sq3:    S([[0,0],[1,0],[2,0],[0,1],[1,1],[2,1],[0,2],[1,2],[2,2]]),     // 3x3
-  lSmall: S([[0,0],[0,1],[1,1]]),                                         // Small L (3 cells)
-  lBig:   S([[0,0],[0,1],[0,2],[1,2]]),                                   // Big L (4 cells)
-  tShape: S([[0,0],[1,0],[2,0],[1,1]])                                    // T (4 cells)
-};
-export const SHAPE_KEYS = Object.keys(SHAPES);
+// Full Block Blast shape catalog: base shapes expanded with ALL unique 90/180/270° rotations
+// AND mirror reflections (L, J, S, Z, T, corners, 1x2..1x5, 2x2, 2x3, 3x3), deduplicated!
+function normCells(cells){
+  let mx = Infinity, my = Infinity;
+  for (const [x, y] of cells) { if (x < mx) mx = x; if (y < my) my = y; }
+  return cells.map(([x, y]) => [x - mx, y - my]).sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+}
+function canonKey(cells){ return normCells(cells).map(([x, y]) => `${x},${y}`).join("|"); }
+function rot90(cells){ return normCells(cells.map(([x, y]) => [-y, x])); }
+function mirrorX(cells){ return normCells(cells.map(([x, y]) => [-x, y])); }
 
-// Balanced weighted bag using ONLY the 12 classic shapes
-const BAG = [
-  "dot","dot",
-  "duoH","duoH","duoV","duoV",
-  "triH","triH","triV","triV",
-  "i4h","i4v",
-  "sq2","sq2","sq2",
-  "sq3",
-  "lSmall","lSmall",
-  "lBig","lBig",
-  "tShape","tShape"
+const BASE_TEMPLATES = [
+  { id: "dot",     weight: 0.75, mirror: false, cells: [[0,0]] },                                           // 1x1 (1)
+  { id: "bar2",    weight: 1.50, mirror: false, cells: [[0,0],[1,0]] },                                     // 1x2, 2x1 (2)
+  { id: "bar3",    weight: 1.45, mirror: false, cells: [[0,0],[1,0],[2,0]] },                               // 1x3, 3x1 (2)
+  { id: "bar4",    weight: 1.10, mirror: false, cells: [[0,0],[1,0],[2,0],[3,0]] },                         // 1x4, 4x1 (2)
+  { id: "bar5",    weight: 0.55, mirror: false, cells: [[0,0],[1,0],[2,0],[3,0],[4,0]] },                   // 1x5, 5x1 (2)
+  { id: "sq2",     weight: 1.45, mirror: false, cells: [[0,0],[1,0],[0,1],[1,1]] },                         // 2x2 (1)
+  { id: "rect23",  weight: 0.70, mirror: false, cells: [[0,0],[1,0],[2,0],[0,1],[1,1],[2,1]] },             // 2x3, 3x2 (2)
+  { id: "sq3",     weight: 0.50, mirror: false, cells: [[0,0],[1,0],[2,0],[0,1],[1,1],[2,1],[0,2],[1,2],[2,2]] }, // 3x3 (1)
+  { id: "corner3", weight: 1.25, mirror: false, cells: [[0,0],[0,1],[1,1]] },                               // Small L corners (4)
+  { id: "l4",      weight: 1.05, mirror: true,  cells: [[0,0],[0,1],[0,2],[1,2]] },                         // Big L & J (8)
+  { id: "corner5", weight: 0.60, mirror: false, cells: [[0,0],[0,1],[0,2],[1,2],[2,2]] },                   // 3x3 Corner L (4)
+  { id: "t4",      weight: 1.05, mirror: false, cells: [[0,0],[1,0],[2,0],[1,1]] },                         // T all 4 dirs (4)
+  { id: "sz4",     weight: 0.90, mirror: true,  cells: [[0,0],[1,0],[1,1],[2,1]] }                          // S & Z all 4 dirs (4)
 ];
 
+export const SHAPES = {};
+export const SHAPE_WEIGHTS = {};
+{
+  const seen = new Set();
+  for (const tpl of BASE_TEMPLATES) {
+    const seeds = tpl.mirror ? [normCells(tpl.cells), mirrorX(tpl.cells)] : [normCells(tpl.cells)];
+    let idx = 0;
+    for (const seed of seeds) {
+      let cur = seed;
+      for (let r = 0; r < 4; r++) {
+        const ck = canonKey(cur);
+        if (!seen.has(ck)) {
+          seen.add(ck);
+          const key = `${tpl.id}_${idx++}`;
+          SHAPES[key] = cur;
+          SHAPE_WEIGHTS[key] = tpl.weight;
+        }
+        cur = rot90(cur);
+      }
+    }
+  }
+}
+export const SHAPE_KEYS = Object.keys(SHAPES); // 37 unique deduplicated variants!
+const recentSets = []; // keeps shape keys from the last 2 trays to boost variety
+
 function rnd(n){ return Math.floor(Math.random()*n); }
-export function pickShape(){ return SHAPES[BAG[rnd(BAG.length)]]; }
+function pickWeighted(entries, weightFn){
+  let total = 0;
+  for (const e of entries) total += Math.max(0.01, weightFn(e));
+  let roll = Math.random() * total;
+  for (const e of entries) {
+    roll -= Math.max(0.01, weightFn(e));
+    if (roll <= 0) return e;
+  }
+  return entries[entries.length - 1];
+}
+export function pickShape(){
+  const k = pickWeighted(SHAPE_KEYS, key => SHAPE_WEIGHTS[key] || 1);
+  return SHAPES[k];
+}
 export function pickColor(){ return rnd(BLOCK_COLORS.length); }
 
 export function makePiece(){ return { cells: pickShape(), color: pickColor(), rot: 0 }; }
@@ -125,10 +159,23 @@ export function makeSmartTray(grid, score = 0, guaranteedFit = false, generousEa
   for (let r = 0; r < SIZE; r++) for (let c = 0; c < SIZE; c++) if (grid[r][c] !== -1) filled++;
   const fillRatio = filled / (SIZE * SIZE);
 
-  // Early 2-minute flow (first games / low score): extra generous clearing/combo setups so players feel brilliant!
   const earlyFlow = generousEarly || score < 1400;
-  // Late-game dramatic tension: high score & crowded board -> still keeps 2/3 solvable, 3rd adds clutch suspense!
   const lateTension = !guaranteedFit && !earlyFlow && score >= 3200 && fillRatio >= 0.72;
+  const recentSet = new Set(recentSets.flat());
+
+  // Weight helper: respects template rarity, penalizes shapes seen in the last 2 trays, and boosts small pieces when board is crowded!
+  const entryWeight = (e) => {
+    let w = SHAPE_WEIGHTS[e.key] || 1.0;
+    if (recentSet.has(e.key)) w *= 0.22;
+    if (fillRatio >= 0.58) {
+      if (e.cells.length <= 2) w *= 2.4;
+      else if (e.cells.length === 3) w *= 1.6;
+      else if (e.cells.length >= 6) w *= 0.35;
+    } else if (fillRatio < 0.30 && e.cells.length === 1) {
+      w *= 0.45;
+    }
+    return w;
+  };
 
   const sim = grid.map(r => r.slice());
   const out = [];
@@ -138,42 +185,45 @@ export function makeSmartTray(grid, score = 0, guaranteedFit = false, generousEa
     const { clearing, fitting } = evalFittingShapes(sim);
     let chosen = null;
 
-    if (lateTension && slot === 2 && Math.random() < 0.45) {
-      // Dramatic clutch piece on slot 3 in deep late-game (never unfair early!)
-      const spicy = ["sq3", "i4h", "i4v", "lBig", "tShape"];
-      const k = spicy[rnd(spicy.length)];
-      out.push({ cells: SHAPES[k], color: pickColor(), rot: 0 });
+    if (lateTension && slot === 2 && Math.random() < 0.40) {
+      const heavy = SHAPE_KEYS.filter(k => !usedKeys.has(k) && SHAPES[k].length >= 4);
+      const k = heavy.length ? pickWeighted(heavy, x => (SHAPE_WEIGHTS[x] || 1) * (recentSet.has(x) ? 0.25 : 1)) : SHAPE_KEYS[0];
+      usedKeys.add(k);
+      out.push({ cells: SHAPES[k], color: pickColor(), rot: 0, key: k });
       continue;
     }
 
     const wantClear = clearing.length > 0 && (
       guaranteedFit ||
-      (earlyFlow && Math.random() < 0.88) ||
-      (!earlyFlow && slot === 0 && Math.random() < 0.78) ||
-      (slot === 1 && Math.random() < 0.48)
+      (earlyFlow && Math.random() < 0.85) ||
+      (!earlyFlow && slot === 0 && Math.random() < 0.72) ||
+      (slot === 1 && Math.random() < 0.42)
     );
 
     if (wantClear) {
-      clearing.sort((a, b) => b.bestClr - a.bestClr);
       const pool = clearing.filter(e => !usedKeys.has(e.key));
       const src = pool.length ? pool : clearing;
-      chosen = src[rnd(Math.min(3, src.length))];
+      chosen = pickWeighted(src, e => entryWeight(e) * (1 + e.bestClr * 1.4));
     } else if (fitting.length > 0) {
-      // Variety-balanced choice: prefer non-duplicate shapes and avoid boring 3x 1x1 dots unless board is super tight
-      const varied = fitting.filter(e => !usedKeys.has(e.key) && (fillRatio > 0.65 || e.cells.length >= 2));
+      const varied = fitting.filter(e => !usedKeys.has(e.key));
       const src = varied.length ? varied : fitting;
-      chosen = src[rnd(src.length)];
+      chosen = pickWeighted(src, entryWeight);
     }
 
     if (chosen) {
       usedKeys.add(chosen.key);
-      out.push({ cells: chosen.cells, color: pickColor(), rot: 0 });
+      out.push({ cells: chosen.cells, color: pickColor(), rot: 0, key: chosen.key });
       simulatePlaceAndClear(sim, chosen.cells, chosen.ox, chosen.oy);
     } else {
-      // Truly deadlocked board fallback: give small helpful piece
-      out.push({ cells: SHAPES.dot, color: pickColor(), rot: 0 });
+      const fallbackKey = "dot_0";
+      usedKeys.add(fallbackKey);
+      out.push({ cells: SHAPES[fallbackKey], color: pickColor(), rot: 0, key: fallbackKey });
     }
   }
+
+  // Record this set for the 2-set variety memory
+  recentSets.push([...usedKeys]);
+  if (recentSets.length > 2) recentSets.shift();
 
   // Shuffle presentation order so the solving sequence feels organic to discover
   for (let i = out.length - 1; i > 0; i--) {
