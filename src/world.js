@@ -568,9 +568,10 @@ const _rCol = new THREE.Color();
 const FLAME_COLS = [0xfff8b8, 0xffd54f, 0xff9800, 0xff5722, 0xe62200];
 const SMOKE_COLS = [0x3d465c, 0x2f374a, 0x525d78, 0x252c3d];
 
-// Per-skin Dragon Breath Elemental Themes (shared pools, ZERO new materials/draw calls!)
+// Per-skin Dragon Breath & Distinct Block Melt Choreography (shared pools, ZERO new draw calls!)
 export const DRAGON_BREATH_THEMES = {
   ruby: {
+    style: "lava",
     flameCols: [0xfff8b8, 0xffd54f, 0xff9800, 0xff5722, 0xe62200],
     smokeCols: [0x3d465c, 0x2f374a, 0x525d78],
     heatHex: 0xffa030, sagHex: 0xff4a00, coolHex: 0xff2a00,
@@ -578,30 +579,34 @@ export const DRAGON_BREATH_THEMES = {
     puddleRGB: [1.0, 0.48, 0.10]
   },
   sapphire: {
+    style: "ice",
     flameCols: [0xffffff, 0xb8f4ff, 0x4dd8ff, 0x1e88ff, 0x0052cc],
     smokeCols: [0xa8dcff, 0x7ab8eb, 0xd4f1ff],
-    heatHex: 0x7ae8ff, sagHex: 0x1e88ff, coolHex: 0x0055cc,
-    dripHex: 0x80e8ff, sparkHex: 0xb8f4ff, steamHex: 0xdff6ff,
+    heatHex: 0xb8f4ff, sagHex: 0x38bdf8, coolHex: 0x0077ff,
+    dripHex: 0x80e8ff, sparkHex: 0xdff8ff, steamHex: 0xdff6ff,
     puddleRGB: [0.35, 0.85, 1.0]
   },
   emerald: {
+    style: "acid",
     flameCols: [0xeaff7a, 0x9eff3b, 0x2ee65c, 0x00b84d, 0x0b7a35],
     smokeCols: [0x4c8a58, 0x2f693c, 0x6ea876],
-    heatHex: 0xa6ff3b, sagHex: 0x17c94c, coolHex: 0x0c7a2c,
+    heatHex: 0xb8ff3b, sagHex: 0x17d94c, coolHex: 0x0c7a2c,
     dripHex: 0x7eff4d, sparkHex: 0xc8ff66, steamHex: 0xc9ffd8,
     puddleRGB: [0.32, 0.96, 0.36]
   },
   gold: {
+    style: "gold",
     flameCols: [0xffffff, 0xfff7b8, 0xffe04a, 0xffb800, 0xe68a00],
     smokeCols: [0xe6c87a, 0xc29e4a, 0xfff0b8],
-    heatHex: 0xffe97a, sagHex: 0xffb800, coolHex: 0xc97b00,
-    dripHex: 0xffdc4a, sparkHex: 0xfff59d, steamHex: 0xfff7d6,
-    puddleRGB: [1.0, 0.82, 0.18]
+    heatHex: 0xfff299, sagHex: 0xffc800, coolHex: 0xd98a00,
+    dripHex: 0xffe45e, sparkHex: 0xfff7b8, steamHex: 0xfff7d6,
+    puddleRGB: [1.0, 0.84, 0.22]
   },
   cosmic: {
+    style: "magic",
     flameCols: [0xffd6ff, 0xff70e6, 0xc84dff, 0x9d17eb, 0x5c14b8],
     smokeCols: [0x5a368a, 0x3b2266, 0x7e4eb8],
-    heatHex: 0xff70e6, sagHex: 0xb02be0, coolHex: 0x6214b8,
+    heatHex: 0xff80f0, sagHex: 0xb833ff, coolHex: 0x6214b8,
     dripHex: 0xd966ff, sparkHex: 0xffa6f5, steamHex: 0xeed6ff,
     puddleRGB: [0.80, 0.32, 1.0]
   }
@@ -1615,19 +1620,28 @@ export class DragonFireMelt {
       const baseR = ((a.baseHex >> 16) & 255) / 255, baseG = ((a.baseHex >> 8) & 255) / 255, baseB = (a.baseHex & 255) / 255;
 
       const bt = a.bt || DRAGON_BREATH_THEMES.ruby;
+      const st = bt.style || "lava";
       const [pr0, pg0, pb0] = bt.puddleRGB;
-      // ---- continuous steam/vapor during heat/sag (shared smoke pool, +0 draw calls) ----
+      // ---- continuous skin-specific vapor/steam/sparkles during heat/sag (shared pools, +0 draw calls) ----
       if (tc < 0.72) {
         a.steamT += dt;
-        if (a.steamT > 0.10 && this.smoke) {
+        if (a.steamT > 0.10) {
           a.steamT = 0;
-          this.smoke.emitSmoke(a.x + (Math.random() - 0.5) * 0.4, a.y + 0.35, a.z + (Math.random() - 0.5) * 0.4,
-            (Math.random() - 0.5) * 0.4, 0.9 + Math.random() * 0.5, (Math.random() - 0.5) * 0.4,
-            0.55 + Math.random() * 0.3, 0.5 + Math.random() * 0.2, bt.smokeCols[0]);
+          if (st === "magic" || st === "gold") {
+            if (this.flame) this.flame.emitFlame(
+              a.x + (Math.random() - 0.5) * 0.45, a.y + 0.28, a.z + (Math.random() - 0.5) * 0.45,
+              (Math.random() - 0.5) * 0.8, 1.3 + Math.random() * 0.9, (Math.random() - 0.5) * 0.8,
+              0.55 + Math.random() * 0.35, 0.42, bt.flameCols[(Math.random() * bt.flameCols.length) | 0]
+            );
+          } else if (this.smoke) {
+            this.smoke.emitSmoke(a.x + (Math.random() - 0.5) * 0.4, a.y + 0.35, a.z + (Math.random() - 0.5) * 0.4,
+              (Math.random() - 0.5) * 0.4, 0.9 + Math.random() * 0.5, (Math.random() - 0.5) * 0.4,
+              0.55 + Math.random() * 0.3, 0.5 + Math.random() * 0.2, bt.smokeCols[0]);
+          }
         }
       }
 
-      let px = 0, pz = 0;
+      let px = 0, pyOff = 0, pz = 0;
       if (tc < 0.155) {
         const p = tc / 0.155;
         m.emissiveIntensity = p * 2.4;
@@ -1637,8 +1651,9 @@ export class DragonFireMelt {
           Math.min(1, baseG * (1 - p * 0.4) + pg0 * p * 0.55),
           Math.min(1, baseB * (1 - p * 0.4) + pb0 * p * 0.55)
         );
-        px = Math.sin(a.age * 47 + a.seed) * 0.012 * p;
-        pz = Math.cos(a.age * 39 + a.seed) * 0.012 * p;
+        const jit = st === "ice" ? 0.024 : (st === "acid" ? 0.018 : 0.012);
+        px = Math.sin(a.age * (st === "ice" ? 72 : 47) + a.seed) * jit * p;
+        pz = Math.cos(a.age * (st === "ice" ? 68 : 39) + a.seed) * jit * p;
         grp.scale.set(1, 1, 1);
         ud.body.scale.set(1, 1, 1); ud.stud.scale.set(1, 1, 1); ud.stud.position.y = 0;
       } else if (tc < 0.155 + 0.256) {
@@ -1651,37 +1666,66 @@ export class DragonFireMelt {
           Math.min(1, baseG * (1 - e * 0.55) + pg0 * e * 0.85),
           Math.min(1, baseB * (1 - e * 0.55) + pb0 * e * 0.85)
         );
-        ud.stud.scale.set(1 + e * 0.15, Math.max(0.08, 1 - e * 0.92), 1 + e * 0.15);
-        ud.stud.position.y = -e * 0.16;
-        ud.body.scale.set(1 + e * 0.22, Math.max(0.18, 1 - e * 0.62 + Math.sin(p * 9 + a.seed) * 0.05), 1 + e * 0.30);
-        grp.rotation.z = Math.sin(p * 5 + a.seed) * 0.10 * e;
-        grp.rotation.x = Math.cos(p * 4 + a.seed) * 0.07 * e;
+        if (st === "magic") {
+          // Magic (Cosmic): levitate, spin & shrink as glowing arcane particles lift off!
+          pyOff = e * 0.42;
+          grp.rotation.y = e * Math.PI * 1.5;
+          ud.body.scale.setScalar(1 - e * 0.35);
+          ud.stud.scale.setScalar(1 - e * 0.35);
+        } else if (st === "acid") {
+          // Acid (Emerald): foaming/bubbling rapid scale pulse + sizzling dissolution!
+          const bub = Math.sin(a.age * 34 + a.seed) * 0.14;
+          ud.stud.scale.set(1 + e * 0.2 + bub, Math.max(0.08, 1 - e * 0.90), 1 + e * 0.2 - bub);
+          ud.stud.position.y = -e * 0.15;
+          ud.body.scale.set(1 + e * 0.28 + bub, Math.max(0.16, 1 - e * 0.65 - bub * 0.5), 1 + e * 0.28 - bub);
+        } else if (st === "ice") {
+          // Ice (Sapphire): brittle crack shiver then sudden thaw collapse into water!
+          const crack = Math.sin(p * 28 + a.seed) * 0.08 * (1 - e);
+          ud.stud.scale.set(1, Math.max(0.12, 1 - e * 0.85), 1);
+          ud.stud.position.y = -e * 0.14;
+          ud.body.scale.set(1 + e * 0.38, Math.max(0.14, 1 - e * 0.72), 1 + e * 0.38);
+          grp.rotation.z = crack;
+        } else {
+          // Lava (Ruby) & Gold: heavy glossy sag & liquid spread!
+          ud.stud.scale.set(1 + e * 0.15, Math.max(0.08, 1 - e * 0.92), 1 + e * 0.15);
+          ud.stud.position.y = -e * 0.16;
+          ud.body.scale.set(1 + e * 0.22, Math.max(0.18, 1 - e * 0.62 + Math.sin(p * 9 + a.seed) * 0.05), 1 + e * 0.30);
+          grp.rotation.z = Math.sin(p * 5 + a.seed) * 0.10 * e;
+          grp.rotation.x = Math.cos(p * 4 + a.seed) * 0.07 * e;
+        }
         px = Math.sin(a.age * 31 + a.seed) * 0.008;
         pz = Math.cos(a.age * 27 + a.seed) * 0.008;
       } else if (tc < 0.155 + 0.256 + 0.308) {
         const p = (tc - 0.411) / 0.308;
         m.emissiveIntensity = 2.0 - p * 0.8;
         m.emissive.setHex(bt.coolHex);
-        ud.stud.scale.set(1.15, 0.08, 1.15); ud.stud.position.y = -0.16;
-        ud.body.scale.set(1.28, Math.max(0.10, 0.38 - p * 0.22), 1.38);
-        grp.rotation.z *= 0.96; grp.rotation.x *= 0.96;
+        if (st === "magic") {
+          pyOff = 0.42 + p * 0.55;
+          grp.rotation.y += dt * 7.5;
+          ud.body.scale.setScalar(Math.max(0.05, 0.65 - p * 0.58));
+          ud.stud.scale.setScalar(Math.max(0.05, 0.65 - p * 0.58));
+        } else {
+          ud.stud.scale.set(1.15, 0.08, 1.15); ud.stud.position.y = -0.16;
+          ud.body.scale.set(st === "ice" ? 1.48 : 1.28, Math.max(0.06, 0.36 - p * 0.24), st === "ice" ? 1.48 : 1.38);
+          grp.rotation.z *= 0.96; grp.rotation.x *= 0.96;
+        }
         const want = Math.min(a.dripMax, Math.floor(p * (a.dripMax + 1)));
         while (a.drips < want) {
           a.drips++;
-          this._spawnDrip(a.x, a.y + 0.1, a.z, a.floorY, a.baseHex, bt.dripHex);
+          this._spawnDrip(a.x, a.y + (st === "magic" ? 0.45 : 0.1), a.z, a.floorY, a.baseHex, bt.dripHex);
         }
-        const ps = 0.25 + Math.min(1, p * 1.4) * 0.85;
+        const ps = (st === "ice" ? 0.42 : 0.25) + Math.min(1, p * 1.45) * (st === "ice" ? 1.05 : 0.85);
         this._writePuddle(a, ps, pr0, pg0, pb0);
       } else {
         const p = (tc - 0.719) / 0.281;
         m.emissiveIntensity = Math.max(0, 1.2 * (1 - p * 2.2));
         const shrink = Math.max(0.001, 1 - p * 1.15);
         grp.scale.setScalar(shrink);
-        grp.position.y = a.y - p * 0.06;
+        pyOff = st === "magic" ? 0.97 + p * 0.35 : -p * 0.06;
         m.color.setRGB(baseR * 0.55, baseG * 0.55, baseB * 0.55);
-        m.opacity = Math.max(0, 1 - p * 0.9);
+        m.opacity = Math.max(0, 1 - p * 0.95);
         let pr, pg, pb, ps;
-        if (p < 0.4) { const q = p / 0.4; pr = pr0; pg = pg0 * (1 - q * 0.25); pb = pb0; ps = 1.0 + q * 0.15; }
+        if (p < 0.4) { const q = p / 0.4; pr = pr0; pg = pg0 * (1 - q * 0.20); pb = pb0; ps = 1.0 + q * 0.15; }
         else if (p < 0.75) { const q = (p - 0.4) / 0.35; pr = pr0 * (0.72 - q * 0.35); pg = pg0 * (0.55 - q * 0.3); pb = pb0 * (0.72 - q * 0.35); ps = 1.15 - q * 0.1; }
         else { const q = (p - 0.75) / 0.25; pr = baseR * 0.7; pg = baseG * 0.7; pb = baseB * 0.7; ps = Math.max(0.001, 0.9 - q * 0.9); }
         this._writePuddle(a, ps, pr, pg, pb);
@@ -1689,7 +1733,7 @@ export class DragonFireMelt {
           this.smoke.emitSmoke(a.x, a.y + 0.15, a.z, 0, 1.2, 0, 0.7, 0.4, bt.steamHex);
         }
       }
-      grp.position.set(a.x + px, (tc >= 0.719 ? a.y - (tc - 0.719) / 0.281 * 0.06 : a.y), a.z + pz);
+      grp.position.set(a.x + px, a.y + pyOff, a.z + pz);
       if (t >= 1) {
         grp.visible = false;
         if (a.pudIdx >= 0) { this.pudFree.push(a.pudIdx); a.pudIdx = -1; }
@@ -2269,7 +2313,7 @@ export function createShopPreview(canvas){
   const cam = new THREE.PerspectiveCamera(40, (canvas.clientWidth || 260) / (canvas.clientHeight || 210), 0.1, 50);
   cam.position.set(0, 1.35, 4.1); cam.lookAt(0, 0.25, 0);
 
-  let current = null, voxelPreview = null, previewPool = null, previewTheme = null, breathAcc = 0, mode = "dragon", raf = 0, lastT = performance.now();
+  let current = null, voxelPreview = null, previewPool = null, previewMelt = null, previewTheme = null, breathAcc = 0, meltCycleT = 0, mode = "dragon", raf = 0, lastT = performance.now();
 
   function tick(){
     raf = requestAnimationFrame(tick);
@@ -2280,17 +2324,23 @@ export function createShopPreview(canvas){
     if (current) {
       if (mode === "dragon" && voxelPreview) {
         voxelPreview.update(dt, t);
-        current.rotation.y = Math.sin(t * 0.75) * 0.85; // Smooth showcase angle so player clearly sees the skin's signature breath!
+        // Subtle gentle sway facing a sample target brick so player clearly sees BOTH skin breath & skin melt!
+        current.rotation.y = -0.35 + Math.sin(t * 0.85) * 0.18;
         breathAcc += dt;
+        meltCycleT += dt;
         if (previewPool && previewTheme) {
-          if (breathAcc >= 0.09 && (t % 2.4) < 0.95) {
+          if (breathAcc >= 0.085 && (meltCycleT % 2.8) < 1.05) {
             breathAcc = 0;
-            const fwdX = Math.sin(current.rotation.y);
-            const fwdZ = Math.cos(current.rotation.y);
-            const mx = fwdX * 0.65, my = 0.22, mz = fwdZ * 0.65;
-            previewPool.emitDragonFire(mx, my, mz, mx + fwdX * 1.55, my - 0.18, mz + fwdZ * 1.55, 4, previewTheme);
+            previewPool.emitDragonFire(-0.22, 0.16, 0.12, 0.92, -0.45, 0.55, 5, previewTheme);
           }
           previewPool.update(dt);
+        }
+        if (previewMelt && previewTheme) {
+          if (meltCycleT >= 2.8) {
+            meltCycleT = 0;
+            previewMelt.triggerMelt([{ x: 0.92, y: -0.58, z: 0.55, colorHex: VB[1] }], null, true, previewTheme);
+          }
+          previewMelt.update(dt);
         }
       } else {
         current.rotation.y = t * 0.95;
@@ -2306,15 +2356,18 @@ export function createShopPreview(canvas){
       cancelAnimationFrame(raf);
       if (current) scene.remove(current);
       if (!previewPool) previewPool = new RocketParticlePool(scene);
+      if (!previewMelt) previewMelt = new DragonFireMelt(scene, { smoke: previewPool, flame: previewPool });
       previewPool.sCount = 0; previewPool.fCount = 0;
       previewPool.smokeMesh.count = 0; previewPool.flameMesh.count = 0;
       previewTheme = getBreathTheme(skinId);
       breathAcc = 0;
+      meltCycleT = 2.45; // triggers breath + live skin melt almost immediately!
       voxelPreview = null;
       mode = "dragon";
       voxelPreview = createVoxelDragon(scene, colorHex);
       current = voxelPreview.group;
-      current.scale.setScalar(0.95);
+      current.position.set(-0.62, -0.58, -0.10);
+      current.scale.setScalar(0.86);
       voxelPreview.setBaseY(-0.58);
       lastT = performance.now();
       tick();

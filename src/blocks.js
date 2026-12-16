@@ -154,24 +154,35 @@ function evalFittingShapes(simGrid){
   return { clearing, fitting };
 }
 
-export function makeSmartTray(grid, score = 0, guaranteedFit = false, generousEarly = false){
+export function makeSmartTray(grid, score = 0, guaranteedFit = false, generousEarly = false, linesTotal = 0){
   let filled = 0;
   for (let r = 0; r < SIZE; r++) for (let c = 0; c < SIZE; c++) if (grid[r][c] !== -1) filled++;
   const fillRatio = filled / (SIZE * SIZE);
 
-  const earlyFlow = generousEarly || score < 1400;
-  const lateTension = !guaranteedFit && !earlyFlow && score >= 3200 && fillRatio >= 0.72;
+  // Item 6f Ethical Fair Linear Difficulty Curve:
+  // - First ~3 games or first ~5 minutes: generous (smaller/fitting pieces favored)
+  // - Afterward: smooth linear difficulty ramp (0..1) by score & total cleared lines
+  // - NEVER artificially generates unplaceable pieces to force purchases; fairness invariant (at least 1 fits) ALWAYS holds!
+  const diff = generousEarly ? 0 : Math.min(1, Math.max(0, (score / 6000) * 0.6 + (linesTotal / 40) * 0.4));
   const recentSet = new Set(recentSets.flat());
 
-  // Weight helper: respects template rarity, penalizes shapes seen in the last 2 trays, and boosts small pieces when board is crowded!
   const entryWeight = (e) => {
     let w = SHAPE_WEIGHTS[e.key] || 1.0;
     if (recentSet.has(e.key)) w *= 0.22;
+    if (generousEarly) {
+      if (e.cells.length <= 3) w *= 1.65;
+      else if (e.cells.length >= 6) w *= 0.45;
+    } else {
+      // Smooth linear shift toward larger shapes as difficulty increases (still always fair!)
+      if (e.cells.length >= 5) w *= (0.75 + diff * 0.85);
+      if (e.cells.length <= 2) w *= (1.25 - diff * 0.45);
+    }
+    // Always protect crowded boards fairly by boosting small/fitting pieces
     if (fillRatio >= 0.58) {
       if (e.cells.length <= 2) w *= 2.4;
       else if (e.cells.length === 3) w *= 1.6;
       else if (e.cells.length >= 6) w *= 0.35;
-    } else if (fillRatio < 0.30 && e.cells.length === 1) {
+    } else if (fillRatio < 0.28 && e.cells.length === 1) {
       w *= 0.45;
     }
     return w;
@@ -185,19 +196,10 @@ export function makeSmartTray(grid, score = 0, guaranteedFit = false, generousEa
     const { clearing, fitting } = evalFittingShapes(sim);
     let chosen = null;
 
-    if (lateTension && slot === 2 && Math.random() < 0.40) {
-      const heavy = SHAPE_KEYS.filter(k => !usedKeys.has(k) && SHAPES[k].length >= 4);
-      const k = heavy.length ? pickWeighted(heavy, x => (SHAPE_WEIGHTS[x] || 1) * (recentSet.has(x) ? 0.25 : 1)) : SHAPE_KEYS[0];
-      usedKeys.add(k);
-      out.push({ cells: SHAPES[k], color: pickColor(), rot: 0, key: k });
-      continue;
-    }
-
+    const clearChance = guaranteedFit ? 1.0
+      : (generousEarly ? 0.82 : Math.max(0.32, 0.72 - diff * 0.35));
     const wantClear = clearing.length > 0 && (
-      guaranteedFit ||
-      (earlyFlow && Math.random() < 0.85) ||
-      (!earlyFlow && slot === 0 && Math.random() < 0.72) ||
-      (slot === 1 && Math.random() < 0.42)
+      slot === 0 ? Math.random() < clearChance : (slot === 1 && Math.random() < clearChance * 0.55)
     );
 
     if (wantClear) {
@@ -215,9 +217,11 @@ export function makeSmartTray(grid, score = 0, guaranteedFit = false, generousEa
       out.push({ cells: chosen.cells, color: pickColor(), rot: 0, key: chosen.key });
       simulatePlaceAndClear(sim, chosen.cells, chosen.ox, chosen.oy);
     } else {
-      const fallbackKey = "dot_0";
-      usedKeys.add(fallbackKey);
-      out.push({ cells: SHAPES[fallbackKey], color: pickColor(), rot: 0, key: fallbackKey });
+      // Fairness fallback: check if ANY shape fits on the actual grid; else give 1x1
+      const realFit = evalFittingShapes(grid).fitting;
+      const fb = realFit.length ? realFit[rnd(realFit.length)] : { key: "dot_0", cells: SHAPES.dot_0 };
+      usedKeys.add(fb.key);
+      out.push({ cells: fb.cells, color: pickColor(), rot: 0, key: fb.key });
     }
   }
 
@@ -225,12 +229,21 @@ export function makeSmartTray(grid, score = 0, guaranteedFit = false, generousEa
   recentSets.push([...usedKeys]);
   if (recentSets.length > 2) recentSets.shift();
 
-  // Shuffle presentation order so the solving sequence feels organic to discover
   for (let i = out.length - 1; i > 0; i--) {
     const j = rnd(i + 1);
     const tmp = out[i]; out[i] = out[j]; out[j] = tmp;
   }
   return out;
+}
+
+// Helper for Item 4: checks if piece fits in ANY 90/180/270° rotation on current grid
+export function canFitIfRotated(grid, cells){
+  let cur = cells;
+  for (let r = 0; r < 3; r++) {
+    cur = rotateCells(cur);
+    if (anyFit(grid, cur)) return true;
+  }
+  return false;
 }
 
 export function isGridEmpty(grid){

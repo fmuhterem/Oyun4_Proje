@@ -18,9 +18,52 @@ export const IAP_PRODUCTS = {
     price: "$1.99",
     nonConsumable: true,
     gold: 2500,
-    boosters: { hammer: 3, shuffle: 3, dragonFire: 2 },
+    boosters: { hammer: 3, refresh: 3, rotate: 2, dragonFire: 2 },
+    bgTheme: "zumrut_ova",
     oneTime: true,
     badgeKey: "badge80"
+  },
+  remove_ads: {
+    sku: "com.rocketblock.remove_ads",
+    entitlement: "remove_ads",
+    price: "$2.99",
+    nonConsumable: true,
+    noAds: true,
+    gold: 500
+  },
+  boost_small: {
+    sku: "com.rocketblock.boost_small",
+    entitlement: "boost_small",
+    price: "$0.99",
+    boosters: { hammer: 2, undo: 2, rotate: 2, refresh: 2, dragonFire: 1 }
+  },
+  boost_medium: {
+    sku: "com.rocketblock.boost_medium",
+    entitlement: "boost_medium",
+    price: "$2.49",
+    boosters: { hammer: 6, undo: 6, rotate: 6, refresh: 6, dragonFire: 3 },
+    anchorBadge: "⭐ En İyi Değer · %40 Fazla"
+  },
+  boost_large: {
+    sku: "com.rocketblock.boost_large",
+    entitlement: "boost_large",
+    price: "$4.99",
+    boosters: { hammer: 14, undo: 14, rotate: 14, refresh: 14, dragonFire: 8 },
+    anchorBadge: "%60 Fazla Değer"
+  },
+  space_clear_pack: {
+    sku: "com.rocketblock.space_clear_pack",
+    entitlement: "space_clear_pack",
+    price: "$0.99",
+    boosters: { hammer: 2, dragonFire: 1 },
+    clearRows: 4
+  },
+  continue_pack: {
+    sku: "com.rocketblock.continue_pack",
+    entitlement: "continue_pack",
+    price: "$0.99",
+    boosters: { hammer: 1, rotate: 1, dragonFire: 1 },
+    clearRows: 4
   },
   vip: {
     sku: "com.rocketblock.vip_dragon_kingdom",
@@ -28,7 +71,7 @@ export const IAP_PRODUCTS = {
     price: "$4.99",
     nonConsumable: true,
     gold: 2500,
-    boosters: { hammer: 3, shuffle: 3, dragonFire: 1 },
+    boosters: { hammer: 3, refresh: 3, dragonFire: 1 },
     vip: true,
     noAds: true,
     goldDragon: true,
@@ -40,7 +83,7 @@ export const IAP_PRODUCTS = {
     entitlement: "weekend_feast",
     price: "$2.99",
     gold: 1800,
-    boosters: { hammer: 2, shuffle: 2 },
+    boosters: { hammer: 2, refresh: 2 },
     unlimitedEnergyHrs: 48,
     badgeKey: "badgeBest"
   },
@@ -57,7 +100,7 @@ export const IAP_PRODUCTS = {
     entitlement: "master_chest",
     price: "$4.99",
     gold: 4000,
-    boosters: { hammer: 4, shuffle: 4, dragonFire: 2 },
+    boosters: { hammer: 4, refresh: 4, dragonFire: 2 },
     badgeKey: "badgePopular"
   },
   legend_treasure: {
@@ -65,7 +108,7 @@ export const IAP_PRODUCTS = {
     entitlement: "legend_treasure",
     price: "$9.99",
     gold: 12000,
-    boosters: { hammer: 8, shuffle: 8, dragonFire: 5 },
+    boosters: { hammer: 8, refresh: 8, dragonFire: 5 },
     badgeKey: "badgeBest"
   },
   chest_gold: {
@@ -79,7 +122,7 @@ export const IAP_PRODUCTS = {
     entitlement: "royal_chest",
     price: "$6.99",
     gold: 5500,
-    boosters: { hammer: 5, shuffle: 5, dragonFire: 2 },
+    boosters: { hammer: 5, refresh: 5, dragonFire: 2 },
     badgeKey: "badgeBest"
   },
   dragon_fire: {

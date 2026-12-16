@@ -15,7 +15,7 @@ import { makePieceMesh, makeBlockMesh, makeRocketBlock, setRocketBlockSkin, getM
 import { createVoxelDragon } from "./dragon_voxel.js";
 import {
   SIZE, SHAPES, BLOCK_COLORS, makeTray, makeSmartTray, findBestHintMove, rotateCells, dims, emptyGrid, canPlace,
-  hasAnyMove, findClears, scoreFor, crush3x3, clearRandom, isGridEmpty, gridDangerLevel
+  hasAnyMove, anyFit, canFitIfRotated, findClears, scoreFor, crush3x3, clearRandom, isGridEmpty, gridDangerLevel
 } from "./blocks.js";
 import {
   save, persist, resetSave, addGold, addBooster, useBooster, buyBooster,
@@ -41,7 +41,7 @@ import { IAP_PRODUCTS } from "./iap_config.js";
 const $ = id => document.getElementById(id);
 const bootIconSplash = $("bootIconSplash");
 const bootFill = $("bootFill"), bootLoader = $("bootLoader");
-const SPLASH_MIN_MS = 1300;
+const SPLASH_MIN_MS = 1200;
 const splashStartedAt = performance.now();
 let iconSplashDone = false;
 let bootWarmReady = false;
@@ -226,8 +226,58 @@ let combo = 0, hist = [];
 let skinId = getBlockSkin();
 let drag = null;              // active drag
 let hammerAim = false;
-let rotateState = null;       // { pad: -1 | 0..2, orig: pieceSnapshot }
+let fireAim = false;          // Item 3: row-target Dragon Fire mode
+let rotateState = null;       // Item 2: { active: true, timer: 10.0 }
+let rotateTouch = null;       // Item 2: tap-vs-drag tracker while rotate active
 let shakeT = 0;
+let runLinesCleared = 0;
+let runCoinsEarned = 0;
+let continueAdUsed = false;
+let doubleCoinUsed = false;
+let spaceOffersThisRun = 0;
+let lastSpaceOfferAt = 0;
+let lastRunWasBest = false;
+
+// Item 4: Pre-allocated per-slot tray materials (ZERO extra draw calls, never mutates shared blockMat!)
+const _dimGrayCol = new THREE.Color(0x5b6478);
+const _tmpLerpCol = new THREE.Color();
+const traySlotMats = [0, 1, 2].map(() => new THREE.MeshPhongMaterial({
+  color: 0xffffff, vertexColors: true, shininess: 145,
+  specular: new THREE.Color(0xa8b8d4), emissive: new THREE.Color(0x141824),
+  emissiveIntensity: 0.14, transparent: true, opacity: 1.0
+}));
+const traySlotState = [0, 1, 2].map(() => ({
+  baseCol: new THREE.Color(0xffffff),
+  baseEmissiveInt: 0.14,
+  canFit: true,
+  canFitRot: false,
+  dimLerp: 0 // 0 = full vivid, 1 = dimmed unplaceable
+}));
+function syncTraySlotMaterial(i, piece){
+  const src = blockMat(skinId, piece.color);
+  const dst = traySlotMats[i];
+  const st = traySlotState[i];
+  st.baseCol.copy(src.color);
+  dst.color.copy(src.color);
+  if (src.emissive) dst.emissive.copy(src.emissive);
+  st.baseEmissiveInt = src.emissiveIntensity ?? 0.14;
+  dst.emissiveIntensity = st.baseEmissiveInt;
+  dst.shininess = src.shininess ?? 145;
+  if (src.specular) dst.specular.copy(src.specular);
+  dst.opacity = 1.0;
+  st.dimLerp = 0;
+}
+function updateTrayPlaceability(){
+  for (let i = 0; i < 3; i++) {
+    const p = tray[i];
+    const st = traySlotState[i];
+    if (!p) { st.canFit = true; st.canFitRot = false; continue; }
+    const fit = anyFit(grid, p.cells);
+    st.canFit = fit;
+    st.canFitRot = !fit && canFitIfRotated(grid, p.cells);
+  }
+  markDirty();
+}
 
 const BOARD_GRP = new THREE.Group();
 scene.add(BOARD_GRP);
@@ -253,6 +303,8 @@ function buildTrayPiece(piece, i, fromHatch = false, staggerOrder = i){
   markDirty();
   const g = new THREE.Group();
   const inner = makePieceMesh(piece, skinId);
+  syncTraySlotMaterial(i, piece);
+  inner.material = traySlotMats[i];
   const { w, h } = dims(piece.cells);
   // Chunky, crisp scale fitting even 1x5 / 5x1 cleanly inside the tray slot without overflow!
   const fit = Math.min(0.84, 1.56 / Math.max(w, h, 1.5));
@@ -280,10 +332,11 @@ function clearTrayObj(i){
 }
 function rebuildTray(){
   for(let i = 0; i < 3; i++) buildTrayPiece(tray[i], i, false, i);
+  updateTrayPlaceability();
 }
 function refillTray(indices = [0, 1, 2], guaranteedFit = false){
-  const generous = (save.gamesPlayed || 0) < 3 || score < 1400;
-  const nt = makeSmartTray(grid, score, guaranteedFit, generous);
+  const generous = (save.gamesPlayed || 0) < 3 || (Date.now() - (save.sessionStartAt || 0)) < 300_000;
+  const nt = makeSmartTray(grid, score, guaranteedFit, generous, runLinesCleared);
   // NEVER block player from grabbing rising pieces! Populate tray IMMEDIATELY so player can snatch pieces mid-rise with 0ms wait!
   trayBusy = false;
   sfx.hatch();
@@ -291,10 +344,13 @@ function refillTray(indices = [0, 1, 2], guaranteedFit = false){
     tray[padIdx] = nt[padIdx];
     buildTrayPiece(tray[padIdx], padIdx, true, order);
   });
+  updateTrayPlaceability();
   boardAPI.animatePadsOpen(
     null,
     () => {
+      updateTrayPlaceability();
       if(state === "playing" && !hasAnyMove(grid, tray)) triggerRescueOrGameOver();
+      else checkSpaceOffer();
     },
     indices
   );
@@ -901,9 +957,13 @@ function afterPlacement(placedCount){
   const feverMult = feverTimer > 0 ? 2 : 1;
   if(clearN > 0){
     combo++;
+    runLinesCleared += linesCleared;
     const pts = (scoreFor(placedCount, clearN) + (combo - 1) * 65) * feverMult;
     const isCombo = (combo >= 2 || linesCleared >= 2) || feverTimer > 0;
     score += pts;
+    const lineGold = linesCleared * 5 + (isCombo ? 5 : 0);
+    runCoinsEarned += lineGold;
+    addGold(lineGold);
     addFeverCharge(linesCleared >= 2 || combo >= 2 ? 58 : 38);
     const styleIdx = rocketCells(clr.cells, isCombo, pts);
     playClearFxHook(styleIdx, combo, isCombo);
@@ -961,6 +1021,8 @@ function afterPlacement(placedCount){
   }
   updateHUD();
   updateDangerState(clearN > 0);
+  updateTrayPlaceability();
+  hideSpaceOffer();
   // piggy bank progress
   fillPiggy(placedCount * 2);
   if(save.piggyFilled){
@@ -969,6 +1031,7 @@ function afterPlacement(placedCount){
   }
   const pendingRefill = tray.every(p => !p); // new tray slides in — not game over
   if(!pendingRefill && !hasAnyMove(grid, tray)) triggerRescueOrGameOver();
+  else if(!pendingRefill) checkSpaceOffer();
 }
 
 // ---------------- placement ----------------
@@ -1335,7 +1398,8 @@ function doHammerAt(cx, cy){
     () => {
       hammerBusy = false;
       score += 30; updateHUD();
-      if(!hasAnyMove(grid, tray)) gameOver();
+      updateTrayPlaceability();
+      if(!hasAnyMove(grid, tray)) triggerRescueOrGameOver();
     },
     qualityProfile === "low"
   );
@@ -1354,16 +1418,17 @@ function onPointerDown(e){
   setPointer(e);
   activePointerId = e.pointerId;
   try { cv.setPointerCapture(e.pointerId); } catch (_) {}
-  // Hammer targeting mode: intersect actual block top plane (BOARD_Y + 0.28) + nearest-filled-cell snap -> 100% 1-TAP SMASH!
+  // Hammer targeting mode: tap filled block -> smash; tap empty off-board space -> cancel without spending charge!
   if(hammerAim){
     const p = rayToY(BOARD_Y + 0.28);
     if(p){
       const { x: fx, y: fy } = worldToCell(p.x, p.z);
       const rx = Math.round(fx), ry = Math.round(fy);
+      const onBoard = fx >= -0.6 && fx <= SIZE - 0.4 && fy >= -0.6 && fy <= SIZE - 0.4;
       let hitX = -1, hitY = -1;
       if(rx >= 0 && ry >= 0 && rx < SIZE && ry < SIZE && grid[ry][rx] !== -1){
         hitX = rx; hitY = ry;
-      } else {
+      } else if(onBoard) {
         let bestD = 0.92;
         for(let dy = -1; dy <= 1; dy++){
           for(let dx = -1; dx <= 1; dx++){
@@ -1376,7 +1441,15 @@ function onPointerDown(e){
       }
       if(hitX >= 0){
         activePointerId = null;
+        hideBoosterRibbon();
         doHammerAt(hitX, hitY);
+        return;
+      }
+      if(!onBoard){
+        activePointerId = null;
+        hammerAim = false;
+        hideBoosterRibbon();
+        refreshBoosterStates();
         return;
       }
     }
@@ -1384,16 +1457,36 @@ function onPointerDown(e){
     toast(getLang() === "tr" ? "🎯 Dolu bir bloğa dokun!" : "🎯 Tap a filled block!");
     return;
   }
-  // Rotate mode active: INSTANT 0ms rotate on pointerdown using strict tray screen hitbox!
+  // Item 3: Dragon Fire row-target mode — tap any board row -> melt that row; tap off-board -> cancel (no charge spent!)
+  if(fireAim){
+    const p = rayToY(BOARD_Y + 0.15);
+    activePointerId = null;
+    if(p){
+      const { x: fx, y: fy } = worldToCell(p.x, p.z);
+      const onBoard = fx >= -0.6 && fx <= SIZE - 0.4 && fy >= -0.6 && fy <= SIZE - 0.4;
+      if(onBoard){
+        const targetRow = Math.max(0, Math.min(SIZE - 1, Math.round(fy)));
+        fireAim = false;
+        hideBoosterRibbon();
+        refreshBoosterStates();
+        doFireRow(targetRow);
+        return;
+      }
+    }
+    fireAim = false;
+    hideBoosterRibbon();
+    refreshBoosterStates();
+    return;
+  }
+  // Item 2: Rotate mode active — TAP (<10px & <300ms) rotates piece 90° CW (unlimited repeats); DRAG (>=10px) drags normally!
   if(rotateState){
     const padIdx = pickPadScreen(e.clientX, e.clientY);
-    activePointerId = null;
     if(padIdx >= 0 && tray[padIdx]){
-      rotatePadOnce(padIdx);
-    } else {
-      sfx.invalid();
-      toast(getLang() === "tr" ? "🔄 Alttaki bir bloğa dokun!" : "🔄 Tap a tray piece!");
+      rotateTouch = { pad: padIdx, x: e.clientX, y: e.clientY, t: performance.now(), pointerType: e.pointerType || "touch" };
+      rotateState.timer = 10.0;
+      return;
     }
+    activePointerId = null;
     return;
   }
   // Normal play: pick pad by strict zero-overlap SCREEN-SPACE rect -> ZERO-LAG INSTANT GRAB on touch-down!
@@ -1410,21 +1503,21 @@ function onPointerUp(e){
   activePointerId = null;
   pendingDrag = null;
   try { if (e.pointerId !== undefined) cv.releasePointerCapture(e.pointerId); } catch (_) {}
-  if (rotateTap && rotateState) {
-    const rt = rotateTap;
-    rotateTap = null;
+  if (rotateTouch && rotateState && !drag) {
+    const rt = rotateTouch;
+    rotateTouch = null;
     const dist = Math.hypot(e.clientX - rt.x, e.clientY - rt.y);
     const dtMs = performance.now() - rt.t;
     const isTap = dist < 10 && dtMs < 300;
     if (isTap && rt.pad >= 0 && tray[rt.pad]) {
-      console.log(`[ROTATE] up ptr=${rt.pointerType} pad=${rt.pad} dist=${dist.toFixed(1)}px dt=${dtMs.toFixed(0)}ms -> TAP_ROTATE`);
-      rotatePadOnce(rt.pad);
+      console.log(`[ROTATE] tap ptr=${rt.pointerType} pad=${rt.pad} dist=${dist.toFixed(1)}px dt=${dtMs.toFixed(0)}ms -> ROTATE_CW`);
+      rotateTrayPiece(rt.pad);
     } else {
-      console.log(`[ROTATE] up ptr=${rt.pointerType} pad=${rt.pad} dist=${dist.toFixed(1)}px dt=${dtMs.toFixed(0)}ms -> ${isTap ? "MISS_EMPTY" : "IGNORED_DRAG"}`);
+      console.log(`[ROTATE] up ptr=${rt.pointerType} pad=${rt.pad} dist=${dist.toFixed(1)}px dt=${dtMs.toFixed(0)}ms -> NOOP`);
     }
     return;
   }
-  rotateTap = null;
+  rotateTouch = null;
   if(drag) endDrag();
 }
 
@@ -1536,6 +1629,15 @@ function startDrag(i, cx, cy){
 // pointermove ONLY records coordinates — ZERO raycast, ZERO math, ZERO allocations!
 function onDragMove(e){
   if (e.pointerId !== undefined && activePointerId !== null && e.pointerId !== activePointerId) return;
+  // Item 2: If Rotate mode is active and finger moves >= 10px, smoothly convert into drag WITHOUT breaking Rotate mode!
+  if (!drag && rotateTouch && rotateState) {
+    if (Math.hypot(e.clientX - rotateTouch.x, e.clientY - rotateTouch.y) < 10) return;
+    const pad = rotateTouch.pad;
+    rotateTouch = null;
+    if (!tray[pad]) return;
+    startDrag(pad, e.clientX, e.clientY);
+    return;
+  }
   // 6px threshold: drag only starts once the finger clearly moves
   if (!drag && pendingDrag) {
     if (Math.hypot(e.clientX - pendingDrag.x, e.clientY - pendingDrag.y) < 6) return;
@@ -1606,6 +1708,8 @@ function endDrag(){
     dragGroup.visible = false;
     tray[i] = null;
     clearTrayObj(i);
+    // Item 2: Placing any piece on the board closes Rotate mode (rotated pieces stay rotated, charge already spent)
+    if (rotateState) endRotateMode("placed");
     if (moveCount < 3) {
       moveCount++;
       movePerfActive = true; movePerfFrames = 0; movePerfAcc = 0; movePerfMax = 0;
@@ -1638,11 +1742,92 @@ function refreshBoosterStates(){
     }
     const btn = document.querySelector(`#boosterDock [data-boost-idx="${i}"]`);
     if(btn){
-      btn.classList.toggle("active-mode", (i === 0 && hammerAim) || (i === 2 && !!rotateState));
+      btn.classList.toggle("active-mode", (i === 0 && hammerAim) || (i === 2 && !!rotateState) || (i === 4 && fireAim));
     }
   });
 }
 function boosterCount(i){ return save.boosters[BOOSTER_NAMES[i]] || 0; }
+
+// ---------------- Item 3: Brick-styled Top Guidance Ribbon & Corner Rotate Tags ----------------
+const rotTagEls = [0, 1, 2].map(i => $("rotTag" + i));
+const _rotTagV = new THREE.Vector3();
+function updateRotTags(show){
+  if (!show) {
+    for (let i = 0; i < 3; i++) if (rotTagEls[i]) rotTagEls[i].classList.remove("show");
+    return;
+  }
+  const { w, h } = getViewportSize();
+  for (let i = 0; i < 3; i++) {
+    const el = rotTagEls[i];
+    if (!el) continue;
+    if (!tray[i] || (drag && drag.i === i)) { el.classList.remove("show"); continue; }
+    _rotTagV.set(PAD_LOCAL[i].x + 0.62, BOARD_Y + 0.56, PAD_LOCAL[i].z + BOARD_Z - 0.50).project(camera);
+    const px = (_rotTagV.x * 0.5 + 0.5) * w;
+    const py = (-_rotTagV.y * 0.5 + 0.5) * h;
+    el.style.transform = `translate3d(${(px - 14).toFixed(1)}px,${(py - 14).toFixed(1)}px,0)`;
+    el.classList.add("show");
+  }
+}
+
+const BOOSTER_RIBBON_COPY = {
+  hammer:     { full: "🔨 Çekiç: Yok etmek istediğin bloğa dokun", short: "🔨 Bloğa dokun" },
+  rotate:     { full: "🔄 Döndürme açık: Bir parçaya dokun", short: "🔄 Parçaya dokun" },
+  refresh:    { full: "✨ Yenile: Tepsideki parçalar değişti!", short: "✨ Tepsi yenilendi" },
+  dragonFire: { full: "🔥 Ejderha nefesi: Bir satıra dokun", short: "🔥 Satıra dokun" },
+  undo:       { full: "↩️ Son hamle geri alındı", short: "↩️ Geri alındı" }
+};
+let ribbonAutoHide = null;
+function showBoosterRibbon(name, autoMs = 0, extraSuffix = ""){
+  const el = $("boosterRibbon"), txt = $("boosterRibbonTxt");
+  if (!el || !txt) return;
+  if (save.showHints === false && name !== "rotate") return;
+  if (!save.guideCounts) save.guideCounts = { hammer: 0, undo: 0, rotate: 0, refresh: 0, dragonFire: 0 };
+  const usedCnt = save.guideCounts[name] || 0;
+  const copy = BOOSTER_RIBBON_COPY[name] || { full: name, short: name };
+  txt.textContent = (usedCnt < 3 ? copy.full : copy.short) + extraSuffix;
+  el.classList.add("show");
+  clearTimeout(ribbonAutoHide);
+  if (autoMs > 0) ribbonAutoHide = setTimeout(() => el.classList.remove("show"), autoMs);
+}
+function hideBoosterRibbon(){
+  clearTimeout(ribbonAutoHide);
+  const el = $("boosterRibbon");
+  if (el) el.classList.remove("show");
+}
+function markGuideUsed(name){
+  if (!save.guideCounts) save.guideCounts = { hammer: 0, undo: 0, rotate: 0, refresh: 0, dragonFire: 0 };
+  save.guideCounts[name] = (save.guideCounts[name] || 0) + 1;
+  persist();
+}
+
+// ---------------- Item 3 / 6c: Ethical Booster Refill Modal (replaces "Hakkın bitti") ----------------
+let refillTargetBooster = null;
+function openRefillOffer(name){
+  refillTargetBooster = name;
+  const titles = {
+    hammer: "🔨 Çekiç Hakkı Al", undo: "↩️ Geri Al Hakkı", rotate: "🔄 Döndürme Hakkı Al",
+    refresh: "✨ Yenile Hakkı Al", dragonFire: "🔥 Ejderha Nefesi Al"
+  };
+  if ($("refillTitle")) $("refillTitle").textContent = titles[name] || "⚡ Özellik Hakkı Al";
+  const adBtn = $("btnRefillAd");
+  const adReady = ads.isRewardedReady();
+  if (adBtn) {
+    adBtn.disabled = !adReady;
+    adBtn.textContent = adReady ? "▶ Reklam İzle: +1 Hak" : "▶ Reklam (Hazır değil)";
+  }
+  const allowGold = (name === "hammer" || name === "refresh");
+  const goldCost = allowGold ? (BOOSTER_PRICES[name] || 0) : 0;
+  const gBtn = $("btnRefillGold");
+  if (gBtn) {
+    gBtn.style.display = (allowGold && goldCost > 0) ? "" : "none";
+    gBtn.disabled = save.gold < goldCost;
+    gBtn.textContent = `🪙 ${goldCost} Altın ile +1 Hak`;
+  }
+  const pBtn = $("btnRefillPack");
+  if (pBtn) pBtn.textContent = `💎 Özellik Paketi (${iap.getLocalPrice("boost_small")})`;
+  ev.offerShown("booster_refill_" + name);
+  ScreenMgr.open("refillOfferOverlay");
+}
 
 // Project the 5 3D console sockets onto the screen and park each HTML booster
 // button exactly inside its carved socket. Re-runs on resize/orientation and
@@ -1680,16 +1865,23 @@ async function handleBooster(i){
   // Clear any lingering pointer lock immediately so the VERY NEXT tap on board/tray works on the 1st touch!
   activePointerId = null;
   pendingDrag = null;
-  rotateTap = null;
-  // Toggle OFF rotate / hammer mode by tapping the same button again (NEVER consumes a charge!)
-  if(name === "rotate" && rotateState){
-    cancelRotate(true);
+  rotateTouch = null;
+  // Toggle OFF hammer / dragonFire by tapping the same button again (NEVER consumes a charge!)
+  if(name === "hammer" && hammerAim){
+    hammerAim = false;
+    hideBoosterRibbon();
     refreshBoosterStates();
     return;
   }
-  if(name === "hammer" && hammerAim){
-    hammerAim = false;
+  if(name === "dragonFire" && fireAim){
+    fireAim = false;
+    hideBoosterRibbon();
     refreshBoosterStates();
+    return;
+  }
+  // Item 2: If Rotate is ALREADY active, tapping Rotate again closes mode (charge was already spent on entry, no refund)
+  if(name === "rotate" && rotateState){
+    endRotateMode("toggle_off");
     return;
   }
   if(name === "rotate" && !tray.some(Boolean)){
@@ -1699,36 +1891,45 @@ async function handleBooster(i){
   }
   const cnt = boosterCount(i);
   if(cnt <= 0){
-    const allowGold = (name === "hammer" || name === "refresh");
-    const goldCost = allowGold ? (BOOSTER_PRICES[name] || 0) : 0;
-    if(allowGold && goldCost > 0 && save.gold >= goldCost){
-      addGold(-goldCost);
-      addBooster(name);
-      updateHUD();
-      toast(`-${goldCost}🪙`);
-      setTimeout(() => ev.boosterUsed(name, "gold"), 0);
-    } else {
-      const ok = await ads.showRewarded("booster_refill_" + name);
-      if(!ok){ sfx.invalid(); toast(t("cantAfford")); return; }
-      addBooster(name);
-      toast(t("adReward"));
-      setTimeout(() => ev.boosterUsed(name, "ad_refill"), 0);
-    }
-  } else {
-    setTimeout(() => ev.boosterUsed(name, "inventory"), 0);
+    // Item 3 / 6c: Ethical Refill Offer Modal instead of "Hakkın bitti" or forced ad!
+    openRefillOffer(name);
+    return;
   }
+  setTimeout(() => ev.boosterUsed(name, "inventory"), 0);
   // Activate SYNCHRONOUSLY & INSTANTLY (0ms delay!)
   switch(name){
     case "hammer":
-      cancelRotate(true);
+      if (rotateState) endRotateMode("other_booster");
+      fireAim = false;
       hammerAim = true;
       sfx.select();
-      toast(getLang() === "tr" ? "🔨 Kırmak istediğin bloğa dokun!" : "🔨 Tap any filled block to smash!");
+      showBoosterRibbon("hammer");
+      markGuideUsed("hammer");
       break;
-    case "undo": cancelRotate(true); hammerAim = false; doUndo(); break;
-    case "rotate": hammerAim = false; enterRotateMode(); break;
-    case "refresh": cancelRotate(true); hammerAim = false; doRefresh(); break;
-    case "dragonFire": cancelRotate(true); hammerAim = false; doFire(); break;
+    case "undo":
+      if (rotateState) endRotateMode("other_booster");
+      hammerAim = false; fireAim = false; hideBoosterRibbon();
+      doUndo();
+      break;
+    case "rotate":
+      hammerAim = false; fireAim = false;
+      startRotateMode();
+      break;
+    case "refresh":
+      if (rotateState) endRotateMode("other_booster");
+      hammerAim = false; fireAim = false;
+      doRefresh();
+      showBoosterRibbon("refresh", 1400);
+      markGuideUsed("refresh");
+      break;
+    case "dragonFire":
+      if (rotateState) endRotateMode("other_booster");
+      hammerAim = false;
+      fireAim = true;
+      sfx.select();
+      showBoosterRibbon("dragonFire");
+      markGuideUsed("dragonFire");
+      break;
   }
   refreshBoosterStates();
 }
@@ -1737,71 +1938,85 @@ function doUndo(){
   if(!s){ sfx.invalid(); toast(getLang() === "tr" ? "Geri alınacak hamle yok!" : "Nothing to undo!"); return; }
   useBooster("undo");
   restore(s);
+  updateTrayPlaceability();
   sfx.swap();
+  showBoosterRibbon("undo", 1200);
 }
 
-// ---- Clean 1-Tap Rotate Booster (Tap piece -> 180ms CW spin -> update logic -> consume 1 charge -> close mode!) ----
-function enterRotateMode(){
-  if(!tray.some(Boolean)){ sfx.invalid(); return; }
-  rotateState = { active: true };
-  rotateTap = null;
-  toast(getLang() === "tr" ? "🔄 Döndürmek istediğin parçaya dokun!" : "🔄 Tap a tray piece to rotate 90°!");
-  sfx.select();
-  console.log("[ROTATE] mode ON");
-}
+// ---------------- Item 2: Rewritten Rotate Mode ----------------
+// Press Rotate -> spend 1 charge immediately -> 10s window -> TAP any tray piece unlimited times to spin 90° CW;
+// Dragging (>=10px) works normally without breaking Rotate mode; placing a piece or 10s timeout closes mode (rotated pieces stay rotated!).
 let rotateAnimating = false;
+function startRotateMode(){
+  if(!tray.some(Boolean)){ sfx.invalid(); return; }
+  if(!useBooster("rotate")) return;
+  rotateState = { active: true, timer: 10.0 };
+  rotateTouch = null;
+  markGuideUsed("rotate");
+  showBoosterRibbon("rotate", 0, " (10s)");
+  updateRotTags(true);
+  refreshBoosterStates();
+  sfx.select();
+  console.log(`[ROTATE] mode ON (10s) remaining=${save.boosters.rotate}`);
+}
 
-function rotatePadOnce(i){
+// Single unified function updating BOTH logic (tray[i].cells, rot, ctr) AND visual (geometry, centered scale, spin)
+function rotateTrayPiece(i){
   if(!rotateState || rotateAnimating || !tray[i] || !trayObjs[i]) return;
   rotateAnimating = true;
+  rotateState.timer = 10.0; // reset inactivity timer on every rotation
   const obj = trayObjs[i];
+  const prevRot = tray[i].rot || 0;
+  const cells = rotateCells(tray[i].cells);
+  const newRot = (prevRot + 1) % 4;
+  // Update logic atomically with visual so drag/placement NEVER sees stale cells!
+  tray[i] = { cells, color: tray[i].color, rot: newRot };
+  obj.piece = tray[i];
+  const { w, h } = dims(cells);
+  const fit = Math.min(0.84, 1.56 / Math.max(w, h, 1.5));
+  obj.fit = fit;
+  const mesh = obj.inner.isMesh ? obj.inner : obj.inner.children[0];
+  if (mesh && mesh.isMesh) mesh.geometry = getMergedPieceGeo(cells);
+  obj.inner.scale.setScalar(fit);
+  // Smooth 140ms CW snap-in visual spin (starts +90° and eases to 0 so orientation ALWAYS matches logic!)
+  obj.inner.rotation.y = Math.PI / 2;
   sfx.swap();
+  updateTrayPlaceability();
+  console.log(`[ROTATE] pad=${i} rot=${prevRot}->${newRot} fits=${anyFit(grid, cells)} cells=${cells.length}`);
   gsap.to(obj.inner.rotation, {
-    y: obj.inner.rotation.y - (Math.PI / 2),
-    duration: 0.18,
-    ease: "back.out(1.7)",
+    y: 0,
+    duration: 0.14,
+    ease: "back.out(1.6)",
+    onUpdate: markDirty,
     onComplete: () => {
-      try {
-        if (tray[i]) {
-          const cells = rotateCells(tray[i].cells);
-          tray[i] = { cells, color: tray[i].color, rot: (tray[i].rot + 1) % 4 };
-          const { w, h } = dims(cells);
-          const fit = Math.min(0.74, 1.44 / Math.max(w, h, 1.6));
-          obj.inner.rotation.y = 0;
-          obj.inner.scale.setScalar(fit);
-          obj.group.scale.setScalar(1);
-          obj.fit = fit;
-          obj.piece = tray[i];
-          const mesh = obj.inner.isMesh ? obj.inner : obj.inner.children[0];
-          if (mesh && mesh.isMesh) mesh.geometry = getMergedPieceGeo(cells);
-          useBooster("rotate");
-          sfx.snap();
-          markDirty();
-          console.log(`[ROTATE] done pad=${i} newRot=${tray[i].rot} remaining=${save.boosters.rotate}`);
-        }
-      } finally {
-        rotateAnimating = false;
-        trayBusy = false;
-        rotateState = null;
-        rotateTap = null;
-        for (let k = 0; k < 3; k++) {
-          if (trayObjs[k]) trayObjs[k].group.scale.setScalar(1);
-        }
-        refreshBoosterStates();
-      }
+      obj.inner.rotation.y = 0;
+      rotateAnimating = false;
+      sfx.snap();
+      markDirty();
     }
   });
 }
-function cancelRotate(silent = false){
+
+function endRotateMode(reason = "done"){
   if(!rotateState) return;
   rotateAnimating = false;
   rotateState = null;
-  rotateTap = null;
+  rotateTouch = null;
+  updateRotTags(false);
+  hideBoosterRibbon();
   for (let k = 0; k < 3; k++) {
-    if (trayObjs[k]) trayObjs[k].group.scale.setScalar(1);
+    if (trayObjs[k]) {
+      trayObjs[k].group.scale.setScalar(1);
+      trayObjs[k].group.position.y = trayObjs[k].baseY;
+      trayObjs[k].group.rotation.y = 0;
+    }
   }
-  $("rotateBar").classList.remove("show", "picked");
-  if(!silent) sfx.invalid();
+  refreshBoosterStates();
+  markDirty();
+  console.log(`[ROTATE] mode OFF reason=${reason}`);
+}
+function cancelRotate(silent = false){
+  endRotateMode(silent ? "silent" : "cancel");
 }
 
 function doRefresh(){
@@ -1810,7 +2025,7 @@ function doRefresh(){
   for(let i = 0; i < 3; i++){ tray[i] = null; clearTrayObj(i); }
   refillTray();
 }
-// Dragon Fire: finds the densest 3x3 area on the board, swoops down & breathes 3D fire to clear it!
+// Dragon Fire: Row-targeted (Item 3) or densest 3x3 fallback, using active dragon skin's unique elemental melt (Item 7)!
 function findDensest3x3(){
   let bestCells = [];
   for(let cy = 1; cy <= SIZE - 2; cy++){
@@ -1821,14 +2036,27 @@ function findDensest3x3(){
   }
   return bestCells.length ? bestCells : clearRandom(grid, 9);
 }
-function doFire(){
-  const cells = findDensest3x3();
-  if(!cells.length){ sfx.invalid(); return; }
+function doFireRow(targetRow = -1){
+  let cells = [];
+  if (targetRow >= 0 && targetRow < SIZE) {
+    for (let c = 0; c < SIZE; c++) if (grid[targetRow][c] !== -1) cells.push({ x: c, y: targetRow });
+    // If tapped row is empty, also grab adjacent rows so player NEVER wastes a charge!
+    if (!cells.length) {
+      for (const dr of [-1, 1, -2, 2]) {
+        const rr = targetRow + dr;
+        if (rr < 0 || rr >= SIZE) continue;
+        for (let c = 0; c < SIZE; c++) if (grid[rr][c] !== -1) cells.push({ x: c, y: rr });
+        if (cells.length) break;
+      }
+    }
+  }
+  if (!cells.length) cells = findDensest3x3();
+  if(!cells.length){ sfx.invalid(); toast("🔥 Temizlenecek blok yok!"); return; }
   if(!useBooster("dragonFire")) return;
+  refreshBoosterStates();
   hist.push(snapshot());
-  hammerBusy = true; // briefly lock input while dragon swoops to board center & breathes fire!
+  hammerBusy = true;
   sfx.fire();
-  // Compute target 3x3 center & capture blocks before melt
   let mx = 0, mz = 0;
   const targetCells = [];
   for(const { x, y } of cells){
@@ -1841,13 +2069,11 @@ function doFire(){
   if (!targetCells.length) { hammerBusy = false; return; }
   mx /= targetCells.length; mz /= targetCells.length;
 
-  // Cinematic Dragon Breath (skin-specific element: fire / ice / acid / gold / cosmic!) -> melt -> fly back to perch!
   const breathTheme = getBreathTheme(getActiveSkin());
   voxelDragon.setBreathTheme(breathTheme);
   voxelDragon.flyToCenterAndBreathe(
     mx, BOARD_Y + 0.06, mz, rocketParticles,
     () => {
-      // Ignite moment (elemental breath hits target cluster!)
       cameraShake(0.85);
       const meltItems = [];
       for (const tc of targetCells) {
@@ -1857,6 +2083,7 @@ function doFire(){
         meltItems.push({ x: tc.wx, y: tc.wy, z: tc.wz, colorHex: tc.colorHex });
       }
       syncBoardBridges();
+      updateTrayPlaceability();
       dragonMelt.triggerMelt(meltItems, () => {
         score += meltItems.length * 25;
         updateHUD();
@@ -1864,10 +2091,62 @@ function doFire(){
     },
     () => {
       hammerBusy = false;
+      updateTrayPlaceability();
       if(!hasAnyMove(grid, tray)) triggerRescueOrGameOver();
     }
   );
   markDirty();
+}
+function doFire(){ doFireRow(-1); }
+
+// Helper: Clear bottom N filled rows cleanly (used by Item 6a Space-Tight Offer & Item 6b Continue)
+function clearBottomRows(rowCount){
+  const cleared = [];
+  for (let r = SIZE - 1; r >= 0 && rowCount > 0; r--) {
+    let any = false;
+    for (let c = 0; c < SIZE; c++) {
+      if (grid[r][c] !== -1) {
+        any = true;
+        cleared.push({ x: c, y: r });
+      }
+    }
+    if (any) rowCount--;
+  }
+  if (cleared.length) {
+    rocketCells(cleared, true, cleared.length * 15);
+    sfx.rocket(2);
+  }
+  updateTrayPlaceability();
+  updateDangerState(true);
+}
+
+// ---------------- Item 6a: Space-Tight Ethical Top Offer Ribbon ----------------
+function hideSpaceOffer(){
+  const el = $("spaceOfferRibbon");
+  if (el) el.classList.remove("show");
+}
+function checkSpaceOffer(){
+  if (state !== "playing" || paused) return;
+  if (spaceOffersThisRun >= 2) return;
+  if (Date.now() - lastSpaceOfferAt < 90_000) return;
+  let filled = 0;
+  for (let r = 0; r < SIZE; r++) for (let c = 0; c < SIZE; c++) if (grid[r][c] !== -1) filled++;
+  const fillRatio = filled / (SIZE * SIZE);
+  const anyUnplaceable = tray.some(p => p && !anyFit(grid, p.cells));
+  if (fillRatio < 0.80 || !anyUnplaceable) return;
+  spaceOffersThisRun++;
+  lastSpaceOfferAt = Date.now();
+  const adBtn = $("btnSpaceAd");
+  const adReady = ads.isRewardedReady();
+  if (adBtn) {
+    adBtn.disabled = !adReady;
+    adBtn.textContent = adReady ? "▶ Reklam: 2 satır aç" : "▶ Reklam (Hazır değil)";
+  }
+  const buyBtn = $("btnSpaceBuy");
+  if (buyBtn) buyBtn.textContent = `💎 4 satır + bomba (${iap.getLocalPrice("space_clear_pack")})`;
+  const el = $("spaceOfferRibbon");
+  if (el) el.classList.add("show");
+  ev.offerShown("space_tight");
 }
 
 // ---------------- HUD / toast ----------------
@@ -1918,20 +2197,103 @@ function updateHUD(){
   updateBgRentBadge();
 }
 
-// ---------------- flow ----------------
-function showOverlay(id){ document.getElementById(String(id).replace(/^#/, "")).classList.add("show"); }
-function hideOverlay(id){ document.getElementById(String(id).replace(/^#/, "")).classList.remove("show"); }
-function hideAllOverlays(){
-  document.querySelectorAll(".overlay").forEach(o => o.classList.remove("show"));
+// ---------------- Item 1b: Centralized Screen Stack Manager (Anti-Ghost-Click + 350ms Lock + 400ms Debounce) ----------------
+const modalShieldEl = $("modalShield");
+const ScreenMgr = {
+  stack: [],
+  lockUntil: 0,
+  lastOpenAt: {},
+  _shieldTimer: null,
+  isLocked(){ return performance.now() < this.lockUntil; },
+  lock(ms = 350){
+    this.lockUntil = Math.max(this.lockUntil, performance.now() + ms);
+    if (modalShieldEl) {
+      modalShieldEl.classList.add("active");
+      clearTimeout(this._shieldTimer);
+      this._shieldTimer = setTimeout(() => modalShieldEl.classList.remove("active"), ms + 10);
+    }
+  },
+  open(id, opts = {}){
+    const clean = String(id).replace(/^#/, "");
+    const now = performance.now();
+    if (!opts.force && this.lastOpenAt[clean] && (now - this.lastOpenAt[clean]) < 400) {
+      console.log(`[SCREEN] debounce skip open(${clean})`);
+      return false;
+    }
+    this.lastOpenAt[clean] = now;
+    const el = $(clean);
+    if (!el) return false;
+    if (opts.replace) {
+      const prev = this.stack.pop();
+      if (prev && prev !== clean) $(prev)?.classList.remove("show");
+    }
+    if (!this.stack.includes(clean)) this.stack.push(clean);
+    el.classList.add("show");
+    console.log(`[SCREEN] open=${clean} stack=[${this.stack.join(",")}]`);
+    return true;
+  },
+  close(id, opts = {}){
+    const clean = String(id).replace(/^#/, "");
+    const el = $(clean);
+    if (el) el.classList.remove("show");
+    const idx = this.stack.lastIndexOf(clean);
+    if (idx >= 0) this.stack.splice(idx, 1);
+    if (!opts.noLock) this.lock(350);
+    console.log(`[SCREEN] close=${clean} stack=[${this.stack.join(",")}]`);
+  },
+  closeAll(noLock = false){
+    document.querySelectorAll(".overlay").forEach(o => o.classList.remove("show"));
+    this.stack.length = 0;
+    if (!noLock) this.lock(350);
+  },
+  back(){
+    if (this.isLocked()) return;
+    if (this.stack.length > 0) {
+      const top = this.stack[this.stack.length - 1];
+      if (top === "skinPreviewOverlay") { closeSkinModal(); return; }
+      if (top === "bgPreviewOverlay") { closeBgModal(); return; }
+      if (top === "shopOverlay") { closeShop(); return; }
+      if (top === "refillOfferOverlay") { closeRefillOffer(true); return; }
+      if (top === "settingsOverlay") { this.close("settingsOverlay"); return; }
+      if (top === "pauseOverlay") { paused = false; this.close("pauseOverlay"); return; }
+      if (top === "rescueOverlay") { paused = false; this.close("rescueOverlay"); gameOver(); return; }
+      if (top === "menuOverlay" || top === "gameOverOverlay") return;
+      this.close(top);
+      return;
+    }
+    if (state === "playing") {
+      paused = !paused;
+      if (paused) this.open("pauseOverlay", { force: true });
+      else this.close("pauseOverlay");
+      $("quitConfirmBox")?.classList.remove("show");
+    }
+  }
+};
+// Unified safe click handler (uses click/pointerup, NEVER pointerdown -> 0% ghost clicks after modal close!)
+function safeClick(el, fn){
+  if (!el) return;
+  el.addEventListener("click", e => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (ScreenMgr.isLocked()) {
+      console.log(`[SCREEN] blocked ghost click on #${el.id || el.className}`);
+      return;
+    }
+    fn(e);
+  });
 }
+function showOverlay(id){ ScreenMgr.open(id, { force: true }); }
+function hideOverlay(id){ ScreenMgr.close(id, { noLock: true }); }
+function hideAllOverlays(){ ScreenMgr.closeAll(true); }
 
 function showMenu(){
-  cancelRotate(true); hammerAim = false;
+  cancelRotate(true); hammerAim = false; fireAim = false;
+  hideBoosterRibbon(); hideSpaceOffer();
   stopTutorialHint(false);
   state = "menu"; paused = false;
   updateDangerState(false);
-  hideAllOverlays();
-  $("menuOverlay").classList.add("show");
+  ScreenMgr.closeAll(true);
+  ScreenMgr.open("menuOverlay", { force: true });
   $("hud").style.display = "none";
   camMode = "menu";
   fitToScreen(0.01);
@@ -1945,10 +2307,19 @@ function showMenu(){
 let rescueUsed = 0;
 
 function startGame(){
-  cancelRotate(true); hammerAim = false;
+  cancelRotate(true); hammerAim = false; fireAim = false;
+  hideBoosterRibbon(); hideSpaceOffer();
   stopTutorialHint(false);
   flushReturningPad(); drag = null; dragGroup.visible = false; hideGhost();
   rescueUsed = 0;
+  runLinesCleared = 0;
+  runCoinsEarned = 0;
+  continueAdUsed = false;
+  doubleCoinUsed = false;
+  spaceOffersThisRun = 0;
+  lastSpaceOfferAt = 0;
+  lastRunWasBest = false;
+  resetFirst5sMonitor();
   resetIdleTimer();
   wasInDanger = false;
   runEvoLines = 0; runEvoXp = 0;
@@ -1960,11 +2331,11 @@ function startGame(){
   hammerBusy = false; trayBusy = false; rotateAnimating = false;
   grid = emptyGrid();
   clearBoardMeshes();
-  const generous = (save.gamesPlayed || 0) < 3;
-  tray = makeSmartTray(grid, 0, true, generous);
+  const generous = (save.gamesPlayed || 0) < 3 || (Date.now() - (save.sessionStartAt || 0)) < 300_000;
+  tray = makeSmartTray(grid, 0, true, generous, 0);
   for(let i = 0; i < 3; i++) clearTrayObj(i);
   rebuildTray();
-  hideAllOverlays();
+  ScreenMgr.closeAll(true);
   $("hud").style.display = "block";
   applyEvoDragonVisual();
   updateDangerState(false);
@@ -1985,23 +2356,18 @@ function startGame(){
   }
 }
 
+// Item 6b: Go directly to ONE clean Game-Over panel (no multi-popup wall!) with optional Continue & big 1-tap New Game!
 function triggerRescueOrGameOver(){
   if (state !== "playing") return;
-  if (rescueUsed < 2) {
-    paused = true;
-    showOverlay("#rescueOverlay");
-    return;
-  }
+  hideSpaceOffer();
   gameOver();
 }
 
-function executeRescue(clearCount, grantBoosters){
-  rescueUsed++;
-  hideOverlay("#rescueOverlay");
+function resumeFromContinue(rowsToClear, grantBoosters){
+  ScreenMgr.close("gameOverOverlay");
+  state = "playing";
   paused = false;
-  const targets = clearRandom(grid, clearCount);
-  for (const { x, y } of targets) { grid[y][x] = -1; removeCellMesh(x, y); }
-  syncBoardBridges();
+  clearBottomRows(rowsToClear);
   if (grantBoosters) {
     addBooster("hammer", 1);
     addBooster("rotate", 1);
@@ -2011,67 +2377,175 @@ function executeRescue(clearCount, grantBoosters){
   refillTray([0, 1, 2], true);
   voxelDragon.celebrate();
   sfx.coin();
-  toast(getLang() === "tr" ? "🔥 Kurtarıldı! Devam et!" : "🔥 Rescued! Keep going!");
+  toast(getLang() === "tr" ? "🔥 Alan açıldı! Devam et!" : "🔥 Space cleared! Keep going!");
 }
 
-if ($("btnRescueAd")) $("btnRescueAd").onclick = async () => {
-  const ok = await ads.showRewarded("second_chance_rescue");
-  if (ok) executeRescue(12, false);
-  else toast(t("cantAfford"));
-};
-if ($("btnRescueMega")) $("btnRescueMega").onclick = async () => {
-  if (save.gold >= 150) {
-    addGold(-150); updateHUD();
-    executeRescue(32, true);
+// Wire Item 3 Ribbon Cancel, Item 3/6c Refill Offer Modal, Item 6a Space-Tight Offer Ribbon, Item 6b Game-Over buttons
+safeClick($("btnRibbonCancel"), () => {
+  if (hammerAim) { hammerAim = false; hideBoosterRibbon(); refreshBoosterStates(); }
+  else if (fireAim) { fireAim = false; hideBoosterRibbon(); refreshBoosterStates(); }
+  else if (rotateState) endRotateMode("ribbon_close");
+});
+function closeRefillOffer(declined = false){
+  if (declined && refillTargetBooster) ev.offerDeclined("booster_refill_" + refillTargetBooster);
+  refillTargetBooster = null;
+  ScreenMgr.close("refillOfferOverlay");
+}
+safeClick($("btnRefillNo"), () => closeRefillOffer(true));
+safeClick($("btnRefillAd"), async () => {
+  const target = refillTargetBooster;
+  if (!target) return;
+  if (!ads.isRewardedReady()) { toast("📵 Reklam şu an hazır değil"); return; }
+  const ok = await ads.showRewarded("booster_refill_" + target);
+  if (ok) {
+    ev.offerAccepted("booster_refill_" + target, "ad");
+    addBooster(target, 1);
+    closeRefillOffer(false);
+    refreshBoosterStates();
+    toast("✅ +1 Hak eklendi!");
   } else {
-    const ok = await iap.buy("rescue_shield_pack");
-    if (ok) executeRescue(32, true);
-    else toast(t("cantAfford"));
+    toast("📵 Reklam tamamlanamadı");
   }
-};
-if ($("btnRescueSkip")) $("btnRescueSkip").onclick = () => {
-  hideOverlay("#rescueOverlay");
-  paused = false;
-  gameOver();
-};
+});
+safeClick($("btnRefillGold"), () => {
+  const target = refillTargetBooster;
+  if (!target) return;
+  const cost = BOOSTER_PRICES[target] || 0;
+  if (cost <= 0 || save.gold < cost) { toast(t("cantAfford")); return; }
+  addGold(-cost);
+  addBooster(target, 1);
+  ev.offerAccepted("booster_refill_" + target, "gold");
+  closeRefillOffer(false);
+  updateHUD();
+  refreshBoosterStates();
+  toast(`✅ -${cost}🪙 · +1 Hak!`);
+});
+safeClick($("btnRefillPack"), async () => {
+  const target = refillTargetBooster;
+  const ok = await iap.buy("boost_small");
+  if (ok) {
+    ev.offerAccepted("booster_refill_" + (target || "pack"), "iap");
+    closeRefillOffer(false);
+    updateHUD();
+    refreshBoosterStates();
+    toast("✅ Özellik Paketi eklendi!");
+  } else {
+    toast(iap._lastError || "Satın alma tamamlanamadı");
+  }
+});
 
-// Settings: Privacy Policy & UMP Ad Preferences buttons
-if ($("btnPrivacyPolicy")) $("btnPrivacyPolicy").onclick = () => {
+// Item 6a: Space-Tight Top Ribbon buttons
+safeClick($("btnSpaceDismiss"), () => {
+  hideSpaceOffer();
+  ev.offerDeclined("space_tight");
+});
+safeClick($("btnSpaceAd"), async () => {
+  if (!ads.isRewardedReady()) { toast("📵 Reklam hazır değil"); return; }
+  const ok = await ads.showRewarded("space_tight_2rows");
+  if (ok) {
+    hideSpaceOffer();
+    ev.offerAccepted("space_tight", "ad");
+    clearBottomRows(2);
+    voxelDragon.celebrate();
+    toast("🔥 2 satır açıldı!");
+  } else {
+    toast("📵 Reklam tamamlanamadı");
+  }
+});
+safeClick($("btnSpaceBuy"), async () => {
+  const ok = await iap.buy("space_clear_pack");
+  if (ok) {
+    hideSpaceOffer();
+    ev.offerAccepted("space_tight", "iap");
+    clearBottomRows(4);
+    refreshBoosterStates();
+    updateHUD();
+    voxelDragon.celebrate();
+    toast("💎 4 satır + bomba eklendi!");
+  } else {
+    toast(iap._lastError || "Satın alma tamamlanamadı");
+  }
+});
+
+// Item 6b: Single Game-Over Continue & x2 Coin buttons
+safeClick($("btnGoContinueAd"), async () => {
+  if (continueAdUsed) return;
+  if (!ads.isRewardedReady()) { toast("📵 Reklam hazır değil"); return; }
+  const ok = await ads.showRewarded("gameover_continue");
+  if (ok) {
+    continueAdUsed = true;
+    ev.offerAccepted("gameover_continue", "ad");
+    resumeFromContinue(3, false);
+  } else {
+    toast("📵 Reklam tamamlanamadı");
+  }
+});
+safeClick($("btnGoContinueBuy"), async () => {
+  const ok = await iap.buy("continue_pack");
+  if (ok) {
+    ev.offerAccepted("gameover_continue", "iap");
+    resumeFromContinue(4, true);
+  } else {
+    toast(iap._lastError || "Satın alma tamamlanamadı");
+  }
+});
+safeClick($("btnGoDoubleCoins"), async () => {
+  if (doubleCoinUsed) return;
+  if (!ads.isRewardedReady()) { toast("📵 Reklam hazır değil"); return; }
+  const bonus = Math.max(25, runCoinsEarned);
+  const ok = await ads.showRewarded("gameover_double_coins");
+  if (ok) {
+    doubleCoinUsed = true;
+    addGold(bonus);
+    ev.offerAccepted("gameover_x2_coins", "ad");
+    updateHUD();
+    const btn = $("btnGoDoubleCoins");
+    if (btn) { btn.disabled = true; btn.textContent = `✔ +${bonus} 🪙 Alındı!`; }
+    sfx.coin();
+    toast(`🪙 +${bonus} Altın eklendi!`);
+  } else {
+    toast("📵 Reklam tamamlanamadı");
+  }
+});
+
+// Settings: Privacy Policy, UMP Ad Preferences & Item 3 Hints Toggle
+safeClick($("btnPrivacyPolicy"), () => {
   toast(getLang() === "tr"
     ? "🔒 Gizlilik: AdMob Reklam Kimliği, Google Play Satın Alma ve Firebase çökme raporları kullanılır. Kişisel bilgi toplanmaz."
     : "🔒 Privacy: Uses AdMob Ad ID, Play Billing & Firebase Crashlytics. No personal info collected.");
-};
-if ($("btnAdPrefs")) $("btnAdPrefs").onclick = async () => {
+});
+safeClick($("btnAdPrefs"), async () => {
   const ok = await ads.openPrivacyOptions();
   toast(ok ? "✅ Reklam tercihleri güncellendi" : "⚙️ Reklam tercihleri yalnızca mobil uygulamada açılır");
-};
+});
+function syncHintsToggleUI(){
+  const b = $("btnToggleHints");
+  if (b) b.textContent = save.showHints === false ? "💡 Özellik İpuçları: KAPALI" : "💡 Özellik İpuçları: AÇIK";
+}
+safeClick($("btnToggleHints"), () => {
+  save.showHints = (save.showHints === false);
+  persist();
+  syncHintsToggleUI();
+  toast(save.showHints ? "💡 İpuçları açıldı" : "💡 İpuçları kapatıldı");
+});
 
-// Android Hardware Back Button handler (called from MainActivity.java)
-window.__onAndroidBack = () => {
-  const openOverlays = ["skinPreviewOverlay", "bgPreviewOverlay", "shopOverlay", "settingsOverlay", "rescueOverlay"];
-  for (const id of openOverlays) {
-    const el = $(id);
-    if (el && el.classList.contains("show")) {
-      el.classList.remove("show");
-      if (id === "rescueOverlay") { paused = false; gameOver(); }
-      return;
-    }
-  }
-  if (state === "playing") {
-    paused = !paused;
-    $("pauseOverlay").classList.toggle("show", paused);
-    $("quitConfirmBox").classList.remove("show");
-  }
-};
+// Android Hardware Back Button handler routed cleanly through ScreenMgr (Item 1b)
+window.__onAndroidBack = () => ScreenMgr.back();
 
 function gameOver(){
   state = "over";
+  cancelRotate(true); hammerAim = false; fireAim = false;
+  hideBoosterRibbon(); hideSpaceOffer();
   stopTutorialHint(false);
   updateDangerState(false);
   sfx.lose();
+  let filled = 0;
+  for (let r = 0; r < SIZE; r++) for (let c = 0; c < SIZE; c++) if (grid[r][c] !== -1) filled++;
+  ev.sessionQuitDifficulty(score, filled / (SIZE * SIZE), runLinesCleared);
   save.gamesPlayed = (save.gamesPlayed || 0) + 1;
   const isFirstGame = save.gamesPlayed === 1 && score > 0;
   const isBest = score > best || isFirstGame;
+  lastRunWasBest = isBest;
   if(score > best){ best = score; save.bestScore = best; }
   // First-game Dragon Gift (+100 gold) & guaranteed "New Record" feel!
   const giftEl = $("go_firstGift");
@@ -2098,13 +2572,30 @@ function gameOver(){
       evoEl.style.display = "none";
     }
   }
+  // Item 6b: Configure optional Continue & x2 Coin buttons honestly
+  const adReady = ads.isRewardedReady();
+  const cAd = $("btnGoContinueAd");
+  if (cAd) {
+    cAd.style.display = continueAdUsed ? "none" : "";
+    cAd.disabled = !adReady;
+    cAd.textContent = adReady ? "▶ Reklam İzle: 3 Satır Aç & Devam Et" : "▶ Reklam (Hazır değil)";
+  }
+  const cBuy = $("btnGoContinueBuy");
+  if (cBuy) cBuy.textContent = `💎 Devam Paketi: 4 Satır + Güç (${iap.getLocalPrice("continue_pack")})`;
+  const dBtn = $("btnGoDoubleCoins");
+  if (dBtn) {
+    const bonus = Math.max(25, runCoinsEarned);
+    dBtn.disabled = doubleCoinUsed || !adReady;
+    dBtn.textContent = doubleCoinUsed
+      ? "✔ x2 Altın Alındı"
+      : (adReady ? `▶ Reklam: +${bonus} 🪙 Ödülünü x2 Yap` : "▶ x2 Altın (Reklam hazır değil)");
+  }
   persist();
   ev.gameOver && setTimeout(() => ev.gameOver(score, best), 0);
   $("go_score").textContent = score;
   $("go_best").textContent = `${t("go_best")}: ${best}`;
   $("go_new").classList.toggle("show", isBest && score > 0);
-  // Fast 1-tap restart panel (no forced ad wall!)
-  setTimeout(() => showOverlay("#gameOverOverlay"), 260);
+  setTimeout(() => ScreenMgr.open("gameOverOverlay", { force: true }), 220);
 }
 
 // ---------------- shop ----------------
@@ -2117,6 +2608,51 @@ function renderShop(){
   // piggy
   $("shopPiggyFill").style.width = `${Math.min(100, (save.piggyGold / 3000) * 100)}%`;
   $("shopPiggyTxt").textContent = `${Math.min(save.piggyGold, 3000)} / 3000 🪙`;
+  // Item 1a & 6e: Populate localized Play Billing prices & "SAHİP" ownership state on all IAP cards!
+  document.querySelectorAll("[data-price]").forEach(el => {
+    const key = el.dataset.price;
+    if (key) el.textContent = iap.getLocalPrice(key);
+  });
+  document.querySelectorAll("#shopOverlay [data-iap]").forEach(btn => {
+    const key = btn.dataset.iap;
+    if (!key || key === "freegold") return;
+    const owned =
+      (key === "starter" && !!save.starterBought) ||
+      (key === "remove_ads" && !!save.noAds) ||
+      (key === "vip" && !!save.vip) ||
+      (key === "bg_bundle_all" && !!(save.bgTheme && save.bgTheme.bgAll));
+    if (owned) {
+      btn.disabled = true;
+      btn.textContent = "✔ SAHİP";
+    } else {
+      btn.disabled = false;
+      const p = iap.getLocalPrice(key);
+      btn.textContent = btn.id === "btn_iap_starter" || btn.id === "btn_iap_remove_ads"
+        ? `💎 Satın Al (${p})`
+        : p;
+    }
+  });
+  const fgBtn = document.querySelector('#shopOverlay [data-iap="freegold"]');
+  if (fgBtn) {
+    const ready = ads.isRewardedReady();
+    fgBtn.disabled = !ready;
+    fgBtn.textContent = ready ? "▶ Reklam İzle (+500 🪙)" : "▶ Hazır değil";
+  }
+  // Item 6c: Daily Free Chest & Daily Bonus x2 (opt-in rewarded ad)
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const chestBtn = $("btnDailyChest");
+  if (chestBtn) {
+    const claimed = save.dailyChestDay === todayStr;
+    chestBtn.disabled = claimed;
+    chestBtn.textContent = claimed ? "✔ Alındı (Yarın)" : "🎁 Aç (Ücretsiz)";
+  }
+  const bonusBtn = $("btnDailyBonus");
+  if (bonusBtn) {
+    const claimed = save.dailyBonusDay === todayStr;
+    const ready = ads.isRewardedReady();
+    bonusBtn.disabled = claimed || !ready;
+    bonusBtn.textContent = claimed ? "✔ Alındı (Yarın)" : (ready ? "▶ Reklam İzle" : "▶ Hazır değil");
+  }
   // dragon skins
   const dg = $("dragonSkinsGrid");
   dg.innerHTML = "";
@@ -2128,8 +2664,8 @@ function renderShop(){
     tile.className = "skin-tile" + (sel ? " active" : "");
     tile.innerHTML = `<div class="skin-orb" style="background:radial-gradient(circle at 35% 30%,#fff8,#fff0 30%,${s.swatch} 75%)"></div>
       <div class="skin-lbl">${getLang() === "tr" ? s.nameTr : s.nameEn}</div>
-      <div class="skin-st">${sel ? "✔ " + t("select") : owned ? t("owned") : s.price}</div>`;
-    tile.onclick = () => openPreview("dragon", s.id);
+      <div class="skin-st">${sel ? "✔ " + t("select") : owned ? "✔ " + t("owned") : iap.getLocalPrice("skin_unlock")}</div>`;
+    safeClick(tile, () => openPreview("dragon", s.id));
     dg.appendChild(tile);
   }
   // block skins
@@ -2145,9 +2681,9 @@ function renderShop(){
     const sw = { classic: "#0066ff", neon: "#39f6ff", diamond: "#bfe8ff", gold: "#ffd24a", lava: "#ff5a1a", sugar: "#ffb3d1" }[s.id] || "#888";
     tile.innerHTML = `<div class="skin-orb" style="width:30px;height:30px;margin:0 auto 6px;background:${sw};border-color:#fff3b0"></div>
       <div class="name" style="font-size:11.5px">${t("bs_" + s.id)}</div>
-      <div class="price" style="font-size:13px">${sel ? "✔" : owned ? t("owned") : s.price + "🪙"}</div>
-      <button class="btn small" style="width:100%;font-size:10.5px;padding:5px 4px">${sel ? t("select") : t("buy")}</button>`;
-    tile.onclick = () => openPreview("block", s.id);
+      <div class="price" style="font-size:13px">${sel ? "✔" : owned ? "✔ " + t("owned") : s.price + "🪙"}</div>
+      <button class="btn small" style="width:100%;font-size:10.5px;padding:5px 4px">${sel ? t("select") : owned ? t("owned") : t("buy")}</button>`;
+    safeClick(tile, () => openPreview("block", s.id));
     bg.appendChild(tile);
   }
   // booster prices: ONLY Hammer & Refresh use Gold; Undo, Rotate & Dragon Fire are AD/IAP ONLY!
@@ -2175,7 +2711,7 @@ function renderBgThemes(){
     tile.innerHTML = `<div class="skin-orb" style="background:${th.onizleme || "#99c6ff"}"></div>
       <div class="skin-lbl">${getLang() === "tr" ? (th.ad || th.id) : (th.adEn || th.ad || th.id)}</div>
       <div class="skin-st">${status}</div>`;
-    tile.onclick = () => openBgPreview(th.id);
+    safeClick(tile, () => openBgPreview(th.id));
     grid.appendChild(tile);
   }
   const bundle = getBgBundle();
@@ -2184,8 +2720,8 @@ function renderBgThemes(){
     tile.className = "skin-tile" + (save.bgTheme && save.bgTheme.bgAll ? " active" : "");
     tile.innerHTML = `<div class="skin-orb" style="background:conic-gradient(#ff6b6b,#ffd24a,#34d399,#38bdf8,#a855f7,#ff6b6b)"></div>
       <div class="skin-lbl">${getLang() === "tr" ? bundle.ad : (bundle.adEn || bundle.ad)}</div>
-      <div class="skin-st">${save.bgTheme && save.bgTheme.bgAll ? "✔ Açık" : "💎 " + bundleIapPrice()}</div>`;
-    tile.onclick = () => buyBgBundle();
+      <div class="skin-st">${save.bgTheme && save.bgTheme.bgAll ? "✔ SAHİP" : "💎 " + iap.getLocalPrice("bg_bundle_all")}</div>`;
+    safeClick(tile, () => buyBgBundle());
     grid.appendChild(tile);
   }
 }
@@ -2208,10 +2744,10 @@ async function bgThemePriceLabel(theme){
   return key ? IAP_PRODUCTS[key].price : "$1.99";
 }
 function openBgPreview(id){
+  if (ScreenMgr.isLocked()) return;
   const th = getBgTheme(id);
   if(!th) return;
   bgPreviewId = id;
-  hideOverlay("#shopOverlay");
   const isTr = getLang() === "tr";
   $("bp_title").textContent = `🎨 ${isTr ? (th.ad || th.id) : (th.adEn || th.ad || th.id)}`;
   const owned = bgThemeOwned(id, th.erisim);
@@ -2223,73 +2759,100 @@ function openBgPreview(id){
   const bpbg = $("bp_preview_bg");
   bpbg.style.background = (th.katmanlar && th.katmanlar[0] && th.katmanlar[0].gradient) || th.onizleme || "#99c6ff";
   const btnSel = $("btnBgSelect"), btnRent = $("btnBgRent"), btnBuy = $("btnBgBuy");
-  // Ultra-clean 1-2 button logic
+  // Ultra-clean 1-2 button logic + honest Ad readiness check
   btnSel.style.display = (usable && !isSel) ? "" : "none";
   btnSel.disabled = false;
   btnSel.textContent = isTr ? "✔ Kullan" : "✔ Equip";
+  const adReady = ads.isRewardedReady();
   btnRent.style.display = (th.erisim === "rent" && !owned && !rentable) ? "" : "none";
-  btnRent.textContent = isTr ? "🎬 Reklam İzle · 3 Saat" : "🎬 Watch Ad · 3h";
+  btnRent.disabled = !adReady;
+  btnRent.textContent = adReady ? (isTr ? "🎬 Reklam İzle · 3 Saat" : "🎬 Watch Ad · 3h") : "🎬 Hazır değil";
   btnBuy.style.display = (th.erisim !== "free" && !owned) ? "" : "none";
   $("bp_status").textContent = isSel
     ? (isTr ? "✔ Aktif" : "✔ Active")
-    : rentable
+    : owned ? "✔ SAHİP" : rentable
       ? `⏳ ${Math.floor(ri.hoursLeft)}s ${Math.floor((ri.hoursLeft % 1) * 60)}dk`
       : "";
   bgThemePriceLabel(th).then(p => {
     const b = $("btnBgBuy");
     if(b && bgPreviewId === id) b.textContent = isTr ? `💎 Kalıcı Aç (${p})` : `💎 Buy (${p})`;
   });
-  showOverlay("#bgPreviewOverlay");
+  ScreenMgr.open("bgPreviewOverlay");
 }
-const closeBgModal = () => { previewBgThemeEnd(); bgPreviewId = null; hideOverlay("#bgPreviewOverlay"); openShop(); };
-$("btnBgSelect").onclick = () => {
+const closeBgModal = () => {
+  previewBgThemeEnd();
+  bgPreviewId = null;
+  ScreenMgr.close("bgPreviewOverlay"); // triggers 350ms #modalShield -> 0% ghost click on shop tiles!
+};
+safeClick($("btnBgSelect"), () => {
   if(!bgPreviewId) return;
   const id = bgPreviewId;
   const th = getBgTheme(id);
   const usable = bgThemeOwned(id, th.erisim) || bgThemeRentInfo(id).active;
   closeBgModal();
-  if(usable){ selectBgTheme(id); applyActiveTheme(); toast(getLang() === "tr" ? "✔ Renk seçildi!" : "✔ Applied!"); }
+  if(usable){ selectBgTheme(id); applyActiveTheme(); renderShop(); toast(getLang() === "tr" ? "✔ Renk seçildi!" : "✔ Applied!"); }
   else toast(t("cantAfford"));
-};
-$("btnBgRent").onclick = async () => {
+});
+safeClick($("btnBgRent"), async () => {
   if(!bgPreviewId) return;
+  if(!ads.isRewardedReady()){ toast("📵 Reklam hazır değil"); return; }
   const id = bgPreviewId;
   const ok = await ads.showRewarded("bg_theme_rent_" + id);
-  if(!ok){ toast("📵 " + (getLang() === "tr" ? "Reklam hazır değil" : "Ad not ready")); return; }
+  if(!ok){ toast("📵 " + (getLang() === "tr" ? "Reklam tamamlanamadı" : "Ad not completed")); return; }
   const added = rentBgTheme(id, 3, 24);
   if(added){
     selectBgTheme(id);
-    previewBgThemeEnd(); bgPreviewId = null;
-    hideOverlay("#bgPreviewOverlay");
-    applyActiveTheme(); renderBgThemes(); updateBgRentBadge();
+    closeBgModal();
+    applyActiveTheme(); renderShop(); updateBgRentBadge();
     toast(getLang() === "tr" ? "✔ 3 saat aktif!" : "✔ Active 3h!");
   } else {
     toast("⏳ 24h limit");
   }
-};
-$("btnBgBuy").onclick = async () => {
+});
+safeClick($("btnBgBuy"), async () => {
   if(!bgPreviewId) return;
   const id = bgPreviewId;
   const th = getBgTheme(id);
   const key = th.iapProductId ? Object.keys(IAP_PRODUCTS).find(k => IAP_PRODUCTS[k].sku === th.iapProductId) : null;
-  if(!key){ toast("—"); return; }
+  console.log(`[SHOP] bgTheme buy clicked id=${id} key=${key}`);
+  if(!key){ toast("⚠️ Ürün ID bulunamadı"); return; }
   const ok = await iap.buy(key);
-  if(ok){ ownBgTheme(id); toast(t("adReward")); closeBgModal(); selectBgTheme(id); applyActiveTheme(); renderBgThemes(); }
-};
+  if(ok){
+    ownBgTheme(id);
+    selectBgTheme(id);
+    applyActiveTheme();
+    closeBgModal();
+    renderShop();
+    updateHUD();
+    toast("✅ Tema kalıcı açıldı!");
+  } else {
+    toast(iap._lastError || "Satın alma tamamlanamadı");
+  }
+});
 async function buyBgBundle(){
+  if (save.bgTheme && save.bgTheme.bgAll) { toast("✔ Zaten sahipsin!"); return; }
+  console.log("[SHOP] buyBgBundle clicked");
   const ok = await iap.buy("bg_bundle_all");
-  if(ok){ if(save.bgTheme) save.bgTheme.bgAll = true; persist(); toast(t("adReward")); renderBgThemes(); }
+  if(ok){
+    if(save.bgTheme) save.bgTheme.bgAll = true;
+    persist();
+    toast("✅ Tüm temalar açıldı!");
+    renderShop();
+    updateHUD();
+  } else {
+    toast(iap._lastError || "Satın alma tamamlanamadı");
+  }
 }
 
 function openPreview(kind, id){
+  if (ScreenMgr.isLocked()) return;
   previewKind = kind; previewId = id;
-  hideOverlay("#shopOverlay");
-  $("skinPreviewOverlay").classList.add("show");
   if(!preview){
     preview = createShopPreview($("skinPreviewCanvas"));
   }
   const isTr = getLang() === "tr";
   const statusEl = $("sp_status");
+  const adReady = ads.isRewardedReady();
   if(kind === "dragon"){
     const s = DRAGON_SKINS.find(x => x.id === id) || DRAGON_SKINS[0];
     $("sp_title").textContent = `🐉 ${isTr ? s.nameTr : s.nameEn}`;
@@ -2298,7 +2861,7 @@ function openPreview(kind, id){
     const btnGold = $("btnSkinGold"), btnBuy = $("btnSkinBuy"), btnRent = $("btnSkinRent");
     const owned = isSkinOwned(id);
     const sel = getActiveSkin() === id;
-    statusEl.textContent = sel ? (isTr ? "✔ Aktif" : "✔ Active") : "";
+    statusEl.textContent = sel ? (isTr ? "✔ Aktif" : "✔ Active") : (owned ? "✔ SAHİP" : "");
     btnRent.style.display = (owned || sel) ? "none" : "";
     btnBuy.style.display = (owned || sel) ? "none" : "";
     btnGold.style.display = sel ? "none" : "";
@@ -2314,8 +2877,9 @@ function openPreview(kind, id){
         ? (isTr ? "✔ Kullan" : "✔ Equip")
         : (isTr ? `🪙 ${cost} Altınla Aç` : `🪙 Unlock (${cost})`);
       btnGold.disabled = !canAfford && cost > 0;
-      btnRent.textContent = isTr ? "🎬 Reklam · 1 Oyun" : "🎬 Ad · 1 Game";
-      btnBuy.textContent = isTr ? "💎 Kalıcı Aç ($1.99)" : "💎 Buy ($1.99)";
+      btnRent.disabled = !adReady;
+      btnRent.textContent = adReady ? (isTr ? "🎬 Reklam · 1 Oyun" : "🎬 Ad · 1 Game") : "🎬 Hazır değil";
+      btnBuy.textContent = isTr ? `💎 Kalıcı Aç (${iap.getLocalPrice("skin_unlock")})` : `💎 Buy (${iap.getLocalPrice("skin_unlock")})`;
     }
     const hex = parseInt(s.swatch.slice(1), 16);
     preview.showDragon(hex, id);
@@ -2326,7 +2890,7 @@ function openPreview(kind, id){
     $("bsRow").style.display = "flex";
     const owned = isBlockSkinOwned(id);
     const sel = getBlockSkin() === id;
-    statusEl.textContent = sel ? (isTr ? "✔ Aktif" : "✔ Active") : "";
+    statusEl.textContent = sel ? (isTr ? "✔ Aktif" : "✔ Active") : (owned ? "✔ SAHİP" : "");
     const btnBsGold = $("btnBsGold"), btnBsAd = $("btnBsAd");
     btnBsGold.style.display = sel ? "none" : "";
     btnBsAd.style.display = (owned || sel) ? "none" : "";
@@ -2339,19 +2903,28 @@ function openPreview(kind, id){
       btnBsGold.style.background = "linear-gradient(180deg,#f5c04e,#c8881e)";
       btnBsGold.textContent = isTr ? `🪙 ${s.price} Altınla Aç` : `🪙 Unlock (${s.price})`;
       btnBsGold.disabled = !canAfford;
-      btnBsAd.textContent = isTr ? "🎬 Reklamla Aç" : "🎬 Free with Ad";
+      btnBsAd.disabled = !adReady;
+      btnBsAd.textContent = adReady ? (isTr ? "🎬 Reklamla Aç" : "🎬 Free with Ad") : "🎬 Hazır değil";
     }
     preview.showBlockSkin(id);
   }
+  ScreenMgr.open("skinPreviewOverlay");
 }
 
-// skin preview buttons (btnSkinClose wired via fastTap below)
-$("btnSkinRent").onclick = async () => {
+function closeSkinModal(){
+  if (preview) preview.stop();
+  ScreenMgr.close("skinPreviewOverlay"); // triggers 350ms #modalShield -> 0% ghost click!
+}
+
+// Item 1a & 1b: Skin preview buttons with safeClick + full logging + clear error feedback
+safeClick($("btnSkinRent"), async () => {
   if(previewKind !== "dragon" || !previewId) return;
+  if(!ads.isRewardedReady()){ toast("📵 Reklam hazır değil"); return; }
   const ok = await ads.showRewarded("dragon_skin_rent");
-  if(ok){ rentSkin(previewId); toast(t("adReward")); applyDragonColor(); hideOverlay("#skinPreviewOverlay"); openShop(); }
-};
-$("btnSkinGold").onclick = () => {
+  if(ok){ rentSkin(previewId); toast(t("adReward")); applyDragonColor(); closeSkinModal(); renderShop(); }
+  else toast("📵 Reklam tamamlanamadı");
+});
+safeClick($("btnSkinGold"), () => {
   if(previewKind !== "dragon" || !previewId) return;
   if(isSkinOwned(previewId)){ selectSkin(previewId); afterSkinChange(); return; }
   const s = DRAGON_SKINS.find(x => x.id === previewId);
@@ -2360,16 +2933,21 @@ $("btnSkinGold").onclick = () => {
   if(cost) addGold(-cost);
   unlockSkin(previewId); selectSkin(previewId);
   afterSkinChange();
-};
-$("btnSkinBuy").onclick = async () => {
+  toast("✅ Ejderha rengi açıldı!");
+});
+safeClick($("btnSkinBuy"), async () => {
   if(previewKind !== "dragon" || !previewId) return;
+  console.log(`[SHOP] dragon skin IAP clicked id=${previewId}`);
   const ok = await iap.buy("skin_unlock");
   if(ok){
     unlockSkin(previewId); selectSkin(previewId);
     afterSkinChange();
+    toast("✅ Ejderha rengi kalıcı açıldı!");
+  } else {
+    toast(iap._lastError || "Satın alma tamamlanamadı");
   }
-};
-$("btnBsGold").onclick = () => {
+});
+safeClick($("btnBsGold"), () => {
   if(previewKind !== "block" || !previewId) return;
   const s = SKIN_LIST.find(x => x.id === previewId);
   if(isBlockSkinOwned(previewId)){ selectBlockSkin(previewId); skinId = previewId; clearBlockMatCacheSafe(); afterSkinChange(); return; }
@@ -2378,19 +2956,22 @@ $("btnBsGold").onclick = () => {
   unlockBlockSkin(previewId);
   skinId = previewId; clearBlockMatCacheSafe();
   afterSkinChange();
-};
-$("btnBsAd").onclick = async () => {
+  toast("✅ Blok görünümü açıldı!");
+});
+safeClick($("btnBsAd"), async () => {
   if(previewKind !== "block" || !previewId) return;
+  if(!ads.isRewardedReady()){ toast("📵 Reklam hazır değil"); return; }
   const ok = await ads.showRewarded("block_skin_unlock");
-  if(ok){ unlockBlockSkin(previewId); skinId = previewId; clearBlockMatCacheSafe(); afterSkinChange(); }
-};
+  if(ok){ unlockBlockSkin(previewId); skinId = previewId; clearBlockMatCacheSafe(); afterSkinChange(); toast("✅ Blok görünümü açıldı!"); }
+  else toast("📵 Reklam tamamlanamadı");
+});
 function clearBlockMatCacheSafe(){ try{ clearBlockMatCache(); }catch(_){} }
 function afterSkinChange(){
-  hideOverlay("#skinPreviewOverlay");
-  openShop();
+  closeSkinModal();
+  renderShop();
+  updateHUD();
   applyDragonColor();
   rebuildTray();
-  // rebuild placed cells with new skin
   applyBoardSkinMaterials();
   syncBoardBridges();
 }
@@ -2403,54 +2984,102 @@ function applyDragonColor(){
 }
 function openShop(){
   renderShop();
-  hideOverlay("#skinPreviewOverlay");
-  hideOverlay("#menuOverlay");
-  hideOverlay("#gameOverOverlay");
-  showOverlay("#shopOverlay");
+  ScreenMgr.close("skinPreviewOverlay", { noLock: true });
+  ScreenMgr.close("bgPreviewOverlay", { noLock: true });
+  ScreenMgr.close("menuOverlay", { noLock: true });
+  ScreenMgr.close("gameOverOverlay", { noLock: true });
+  ScreenMgr.open("shopOverlay");
   updateHUD();
 }
-// Instant 0ms touch-down navigation helper (eliminates 100ms mobile click delay on page switches!)
-function fastTap(el, fn){
-  if(!el) return;
-  el.addEventListener("pointerdown", e => { e.preventDefault(); e.stopPropagation(); fn(); });
-}
-fastTap($("btnShop"), () => { sfx.select(); openShop(); });
-fastTap($("btnGoShop"), () => { sfx.select(); openShop(); });
-fastTap($("btnShopBack"), () => {
+function closeShop(){
   if(preview) preview.stop();
-  hideOverlay("#shopOverlay");
-  if(state === "menu") showMenu(); else if(state === "over"){ showOverlay("#gameOverOverlay"); }
+  ScreenMgr.close("shopOverlay");
+  if(state === "menu") showMenu();
+  else if(state === "over"){ ScreenMgr.open("gameOverOverlay", { force: true }); }
   else { $("hud").style.display = "block"; }
-});
-fastTap($("btnSkinClose"), () => { if(preview) preview.stop(); hideOverlay("#skinPreviewOverlay"); openShop(); });
-fastTap($("btnBgClose"), closeBgModal);
-$("btnRestore").onclick = async () => { const ok = await iap.restore(); toast(ok ? t("restored") : "—"); renderShop(); };
-$("btnSettingsRestore").onclick = async () => { const ok = await iap.restore(); toast(ok ? t("restored") : "—"); };
+}
+// Item 1b: ALL modal & navigation buttons use safeClick (click + preventDefault/stopPropagation + 350ms post-close lock!)
+safeClick($("btnShop"), () => { sfx.select(); openShop(); });
+safeClick($("btnGoShop"), () => { sfx.select(); openShop(); });
+safeClick($("btnShopBack"), closeShop);
+safeClick($("btnSkinClose"), closeSkinModal);
+safeClick($("btnBgClose"), closeBgModal);
+safeClick($("btnRestore"), async () => { const ok = await iap.restore(); toast(ok ? t("restored") : (iap._lastError || "Geri yüklenecek satın alma yok")); renderShop(); updateHUD(); });
+safeClick($("btnSettingsRestore"), async () => { const ok = await iap.restore(); toast(ok ? t("restored") : (iap._lastError || "Geri yüklenecek satın alma yok")); });
 
-// IAP + free gold + booster buy buttons (delegated)
+// Item 6c: Daily Free Chest & Daily Bonus x2
+safeClick($("btnDailyChest"), () => {
+  const today = new Date().toISOString().slice(0, 10);
+  if (save.dailyChestDay === today) { toast("🎁 Bugünkü sandık alındı!"); return; }
+  save.dailyChestDay = today;
+  addGold(150);
+  const picks = ["hammer", "rotate", "refresh", "undo"];
+  const picked = picks[(Math.random() * picks.length) | 0];
+  addBooster(picked, 1);
+  persist();
+  sfx.coin();
+  toast("🎁 +150 🪙 ve +1 Özellik!");
+  updateHUD();
+  refreshBoosterStates();
+  renderShop();
+});
+safeClick($("btnDailyBonus"), async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  if (save.dailyBonusDay === today) { toast("✨ Bugünkü bonus alındı!"); return; }
+  if (!ads.isRewardedReady()) { toast("📵 Reklam hazır değil"); return; }
+  const ok = await ads.showRewarded("daily_bonus_x2");
+  if (ok) {
+    save.dailyBonusDay = today;
+    addGold(300);
+    persist();
+    sfx.coin();
+    toast("✨ +300 🪙 Günlük Bonus!");
+    updateHUD();
+    renderShop();
+  } else {
+    toast("📵 Reklam tamamlanamadı");
+  }
+});
+
+// Item 1a: Delegated IAP + free gold + booster buy buttons with full logging & clear error feedback!
 document.addEventListener("click", async e => {
+  if (ScreenMgr.isLocked()) return;
   const iapBtn = e.target.closest("[data-iap]");
   if(iapBtn){
+    e.preventDefault(); e.stopPropagation();
     const key = iapBtn.dataset.iap;
     if(key === "freegold" || iapBtn.dataset.freegold !== undefined){
+      if (!ads.isRewardedReady()) { toast("📵 Reklam hazır değil"); return; }
       const ok = await ads.showRewarded("freegold");
       if(ok){ addGold(500); toast("+500 🪙"); updateHUD(); renderShop(); }
+      else toast("📵 Reklam tamamlanamadı");
       return;
     }
+    console.log(`[SHOP] delegated IAP click key=${key}`);
     const ok = await iap.buy(key);
-    if(ok){ toast(t("adReward")); updateHUD(); renderShop(); }
+    if(ok){
+      sfx.coin();
+      toast("✅ Satın alındı!");
+      updateHUD();
+      refreshBoosterStates();
+      renderShop();
+    } else {
+      toast(iap._lastError || "Satın alma tamamlanamadı");
+    }
     return;
   }
   const bb = e.target.closest("[data-buyboost]");
   if(bb){
+    e.preventDefault(); e.stopPropagation();
     const name = bb.dataset.buyboost;
-    // Undo, Rotate & Dragon Fire are Rewarded Ad / IAP ONLY (never Gold!)
     if(name === "dragonFire" || name === "undo" || name === "rotate"){
+      if (!ads.isRewardedReady()) { toast("📵 Reklam hazır değil"); return; }
       const ok = await ads.showRewarded("shop_" + name);
       if(ok){ addBooster(name); toast(t("adReward")); refreshBoosterStates(); renderShop(); }
+      else toast("📵 Reklam tamamlanamadı");
       return;
     }
-    if(buyBooster(name)){ toast("+1 " + name); refreshBoosterStates(); renderShop(); }
+    if(buyBooster(name)){ toast("+1 " + name); refreshBoosterStates(); renderShop(); updateHUD(); }
     else toast(t("cantAfford"));
   }
 });
@@ -2465,42 +3094,48 @@ function syncModeUI(){
     ? (getLang() === "tr" ? "🐉 Patlattığın her satır ejderhanı büyütür!" : "🐉 Every cleared line grows your dragon!")
     : (getLang() === "tr" ? "♾️ Blokları yerleştir, sonsuz rekor kır!" : "♾️ Endless Block Blast score chase!");
 }
-fastTap($("btnModeEndless"), () => {
+safeClick($("btnModeEndless"), () => {
   save.gameMode = "endless"; persist(); sfx.select(); syncModeUI(); applyEvoDragonVisual();
 });
-fastTap($("btnModeEvo"), () => {
+safeClick($("btnModeEvo"), () => {
   save.gameMode = "evo"; persist(); sfx.select(); syncModeUI(); applyEvoDragonVisual();
 });
-if ($("btnTestNotify")) $("btnTestNotify").onclick = () => {
+safeClick($("btnTestNotify"), () => {
   if (window.AndroidNotify && window.AndroidNotify.sendTestNow) {
     window.AndroidNotify.sendTestNow();
     toast("🔔 Renkli ejderha bildirimi gönderildi!");
   } else {
     toast("📱 Bildirim önizleme telefonda çalışır!");
   }
-};
+});
 
-// ---------------- menu / game buttons (instant 0ms pointerdown page transitions!) ----------------
-fastTap($("btnPlay"), () => { sfx.select(); startGame(); });
-fastTap($("btnRetry"), () => { sfx.select(); startGame(); });
-fastTap($("btnGoMenu"), () => { sfx.select(); showMenu(); });
-fastTap($("btnPause"), () => {
+// ---------------- menu / game buttons (safeClick -> ZERO ghost clicks, clean ScreenMgr stack!) ----------------
+safeClick($("btnPlay"), () => { sfx.select(); startGame(); });
+safeClick($("btnRetry"), async () => {
+  sfx.select();
+  // Item 6d: Ethical interstitial ONLY after Game Over, respecting all session/time/record/purchase guards!
+  await ads.showInterstitial(lastRunWasBest);
+  startGame();
+});
+safeClick($("btnGoMenu"), () => { sfx.select(); showMenu(); });
+safeClick($("btnPause"), () => {
   if(state !== "playing") return;
   paused = !paused;
-  if(paused) showOverlay("#pauseOverlay"); else hideOverlay("#pauseOverlay");
+  if(paused) ScreenMgr.open("pauseOverlay", { force: true });
+  else ScreenMgr.close("pauseOverlay");
 });
-fastTap($("btnResume"), () => { paused = false; hideOverlay("#pauseOverlay"); });
-fastTap($("btnQuitAsk"), () => $("quitConfirmBox").classList.add("show"));
-fastTap($("btnQuitStay"), () => $("quitConfirmBox").classList.remove("show"));
-fastTap($("btnQuit"), () => { paused = false; hideOverlay("#pauseOverlay"); gameOver(); });
-fastTap($("hudGoldChip"), () => { sfx.select(); openShop(); });
-fastTap($("menuGoldChip"), () => { sfx.select(); openShop(); });
-fastTap($("btnSound"), () => { const on = !save.sound; setMuted(!on); save.sound = on; persist(); syncToggles(); });
+safeClick($("btnResume"), () => { paused = false; ScreenMgr.close("pauseOverlay"); });
+safeClick($("btnQuitAsk"), () => $("quitConfirmBox").classList.add("show"));
+safeClick($("btnQuitStay"), () => $("quitConfirmBox").classList.remove("show"));
+safeClick($("btnQuit"), () => { paused = false; ScreenMgr.close("pauseOverlay"); gameOver(); });
+safeClick($("hudGoldChip"), () => { sfx.select(); openShop(); });
+safeClick($("menuGoldChip"), () => { sfx.select(); openShop(); });
+safeClick($("btnSound"), () => { const on = !save.sound; setMuted(!on); save.sound = on; persist(); syncToggles(); });
 
 // settings
-fastTap($("btnSettings"), () => { sfx.select(); showOverlay("#settingsOverlay"); });
-fastTap($("btnSettingsBack"), () => hideOverlay("#settingsOverlay"));
-$("btnReset").onclick = () => { resetSave(); location.reload(); };
+safeClick($("btnSettings"), () => { sfx.select(); syncHintsToggleUI(); ScreenMgr.open("settingsOverlay"); });
+safeClick($("btnSettingsBack"), () => ScreenMgr.close("settingsOverlay"));
+safeClick($("btnReset"), () => { resetSave(); location.reload(); });
 
 // pause toggles
 function syncToggles(){
@@ -2590,7 +3225,7 @@ cv.addEventListener("pointermove", onDragMove);
 window.addEventListener("pointerup", onPointerUp);
 const _abortDrag = (e) => {
   if (e && e.pointerId !== undefined && activePointerId !== null && e.pointerId !== activePointerId) return;
-  activePointerId = null; pendingDrag = null; rotateTap = null;
+  activePointerId = null; pendingDrag = null; rotateTouch = null;
   try { if (e && e.pointerId !== undefined) cv.releasePointerCapture(e.pointerId); } catch (_) {}
   if (drag) cancelDrag();
 };
@@ -2648,10 +3283,17 @@ let fpsFrames = 0, fpsAcc = 0, worstDt = 0, perfHudAcc = 0, perfLogged = false;
 let lowFpsStreak = 0, highFpsStreak = 0;
 let idleSkipDone = false;
 
+// Item 8b: Automatic First-5-Seconds Gameplay Frame-Time Spike Monitor (target worst < 40ms!)
+const first5s = { active: false, elapsed: 0, frames: 0, totalMs: 0, maxMs: 0, spikes40: 0, done: false };
+function resetFirst5sMonitor(){
+  first5s.active = true; first5s.elapsed = 0; first5s.frames = 0;
+  first5s.totalMs = 0; first5s.maxMs = 0; first5s.spikes40 = 0; first5s.done = false;
+}
+
 function applyQualityProfile(p, persistProfile = true){
   qualityProfile = p;
   document.body.classList.toggle("low-profile", p === "low");
-  const maxD = Math.min(window.devicePixelRatio || 1, 2.0);
+  const maxD = profileMaxDpr(p);
   if (!DPR_LOCK) dynDpr = maxD;
   renderer.setPixelRatio(effDpr());
   const wantShadow = !IS_MOBILE_GPU && p !== "low" && !new URLSearchParams(location.search).has("noshadow");
@@ -2669,6 +3311,7 @@ function isSceneOccluded(){
   return !!window.__adOpen || document.hidden || paused ||
     $("shopOverlay").classList.contains("show") ||
     $("skinPreviewOverlay").classList.contains("show") ||
+    $("bgPreviewOverlay").classList.contains("show") ||
     $("settingsOverlay").classList.contains("show");
 }
 
@@ -2709,6 +3352,22 @@ function loop(){
     console.log(`[SPIKE] ${(rawDt * 1000).toFixed(1)}ms phase=${tag}`);
   }
 
+  // Item 8b: Sample first 5 seconds of gameplay for frame-time spikes (>40ms)
+  if (first5s.active && state === "playing" && !paused && rawDt < 0.5) {
+    const ms = rawDt * 1000;
+    first5s.elapsed += rawDt;
+    first5s.frames++;
+    first5s.totalMs += ms;
+    if (ms > first5s.maxMs) first5s.maxMs = ms;
+    if (ms > 40) first5s.spikes40++;
+    if (first5s.elapsed >= 5.0) {
+      first5s.active = false;
+      first5s.done = true;
+      const avg = first5s.totalMs / Math.max(1, first5s.frames);
+      console.log(`[PERF-5S] frames=${first5s.frames} avg=${avg.toFixed(1)}ms max=${first5s.maxMs.toFixed(1)}ms spikes>40ms=${first5s.spikes40}`);
+    }
+  }
+
   // Track frame-time for first 3 moves (0.6s window per move)
   if (movePerfActive) {
     movePerfFrames++; movePerfAcc += rawDt;
@@ -2740,20 +3399,15 @@ function loop(){
   }
 
   // Sustained 2s Dynamic Resolution: 1) Composer off, 2) Shadows off, 3) DPR 2.0 -> 1.75 (NEVER < 1.75 on phones!)
+  let logPerfAfterRender = false;
+  let perfFpsSample = 60;
   if (fpsAcc >= 1.0) {
     const fps = fpsFrames / fpsAcc;
     fpsFrames = 0; fpsAcc = 0; worstDt = 0;
     if (!perfLogged && state === "playing") {
       perfLogged = true;
-      renderer.info.reset();
-      renderer.render(scene, camera);
-      const rinfo = renderer.info.render;
-      const { w, h } = getViewportSize();
-      const line = `[PERF] ${w}x${h} drawCalls=${rinfo.calls} triangles=${rinfo.triangles} dpr=${dynDpr.toFixed(2)} msaa=${renderer.userData?.msaaSamples ?? 0} profile=${qualityProfile} fps=${fps.toFixed(0)}`;
-      console.log(line);
-      if (typeof location !== "undefined" && (location.search.includes("demo=") || location.search.includes("debug") || SIM_W)) {
-        document.title = line;
-      }
+      logPerfAfterRender = true;
+      perfFpsSample = fps;
     }
     const minPhoneDpr = Math.min(window.devicePixelRatio || 1, 1.75);
     if (fps < 40) {
@@ -2821,18 +3475,55 @@ function loop(){
     dragJSAcc += _dragT1 - _dragT0; dragJSN++;
     if (_dragT1 - _dragT0 > dragJSMax) dragJSMax = _dragT1 - _dragT0;
   }
-  // Rotate mode pulse on tray pieces (skip idle wobble when static so idle render skip works!)
-  if (rotateState && !rotateAnimating) {
-    for(let i = 0; i < 3; i++){
-      const o = trayObjs[i];
-      if(o && o.group.visible && !o.rising){
-        const pulse = Math.abs(Math.sin(t * 6.5 + i * 0.9));
-        o.group.position.y = o.baseY + 0.03 + pulse * 0.07;
-        o.group.scale.setScalar(1.0 + pulse * 0.09);
-        o.group.rotation.y = Math.sin(t * 2.4 + i) * 0.12;
+  // Item 4: Smoothly dim unplaceable tray pieces (ZERO allocations, ZERO extra draw calls) + subtle rotate-hint pulse!
+  let trayVisualAnimating = false;
+  for (let i = 0; i < 3; i++) {
+    const st = traySlotState[i];
+    const mat = traySlotMats[i];
+    if (!tray[i]) continue;
+    const targetDim = st.canFit ? 0 : 1;
+    if (Math.abs(st.dimLerp - targetDim) > 0.005) {
+      st.dimLerp += (targetDim - st.dimLerp) * Math.min(1, dt * 10);
+      if (Math.abs(st.dimLerp - targetDim) <= 0.005) st.dimLerp = targetDim;
+      _tmpLerpCol.copy(st.baseCol).lerp(_dimGrayCol, st.dimLerp * 0.72);
+      mat.color.copy(_tmpLerpCol);
+      mat.opacity = 1.0 - st.dimLerp * 0.44;
+      trayVisualAnimating = true;
+    }
+    if (st.canFitRot) {
+      mat.emissiveIntensity = st.baseEmissiveInt + (0.08 + 0.14 * Math.abs(Math.sin(t * 3.8 + i)));
+      trayVisualAnimating = true;
+    } else if (!rotateState && Math.abs(mat.emissiveIntensity - st.baseEmissiveInt) > 0.01) {
+      mat.emissiveIntensity = st.baseEmissiveInt;
+    }
+  }
+
+  // Item 2: Rotate mode 10s inactivity countdown, corner tag projection & gentle piece glow!
+  if (rotateState) {
+    if (!drag && !rotateAnimating) {
+      const prevSec = Math.ceil(rotateState.timer);
+      rotateState.timer -= dt;
+      const curSec = Math.max(0, Math.ceil(rotateState.timer));
+      if (curSec !== prevSec && curSec > 0) {
+        showBoosterRibbon("rotate", 0, ` (${curSec}s)`);
+      }
+      if (rotateState.timer <= 0) {
+        endRotateMode("timeout_10s");
       }
     }
-    markDirty();
+    if (rotateState && !rotateAnimating) {
+      for(let i = 0; i < 3; i++){
+        const o = trayObjs[i];
+        if(o && o.group.visible && !o.rising){
+          const pulse = Math.abs(Math.sin(t * 6.5 + i * 0.9));
+          o.group.position.y = o.baseY + 0.03 + pulse * 0.06;
+          o.group.scale.setScalar(1.0 + pulse * 0.08);
+          traySlotMats[i].emissiveIntensity = traySlotState[i].baseEmissiveInt + 0.14 + pulse * 0.14;
+        }
+      }
+      updateRotTags(true);
+      markDirty();
+    }
   }
 
   const camMoving = camRig.pos.distanceToSquared(camGoal.pos) > 1e-4 || camRig.tgt.distanceToSquared(camGoal.tgt) > 1e-4;
@@ -2858,7 +3549,7 @@ function loop(){
     }
   }
 
-  const hasActivity = renderDirty || !!drag || dragGroup.visible ||
+  const hasActivity = renderDirty || !!drag || dragGroup.visible || trayVisualAnimating ||
     activeRockets.length > 0 || lineBurst.isActive() || hammerSmash.isActive() ||
     dragonMelt.isActive() || rocketParticles.isActive() || voxelDragon.isActive() ||
     !!rotateState || rotateAnimating || trayBusy || shakeT > 0 || animCellCount > 0 || camMoving;
@@ -2879,8 +3570,18 @@ function loop(){
   camera.lookAt(camRig.tgt);
   if (!drag) layoutBoosters(); // keep buttons glued to 3D sockets while the camera eases (no DOM writes mid-drag)
   const _renT0 = drag ? performance.now() : 0;
+  if (logPerfAfterRender) renderer.info.reset();
   if (composer) composer.render(dt);
   else renderer.render(scene, camera);
+  if (logPerfAfterRender) {
+    const rinfo = renderer.info.render;
+    const { w, h } = getViewportSize();
+    const line = `[PERF] ${w}x${h} drawCalls=${rinfo.calls} triangles=${rinfo.triangles} dpr=${dynDpr.toFixed(2)} msaa=${renderer.userData?.msaaSamples ?? 0} profile=${qualityProfile} fps=${perfFpsSample.toFixed(0)}`;
+    console.log(line);
+    if (typeof location !== "undefined" && (location.search.includes("demo=") || location.search.includes("debug") || SIM_W)) {
+      document.title = line;
+    }
+  }
   if (drag) {
     const _renT1 = performance.now();
     dragRenAcc += _renT1 - _renT0; dragRenN++;
@@ -2945,6 +3646,8 @@ window.__rb = {
     return CLEAR_FX_LIST[used].name;
   },
   clearFxStats: () => clearFxStats.map(s => ({ id: s.id, name: s.name, frames: s.frames, avgMs: s.frames ? +(s.totalMs / s.frames).toFixed(2) : 0, maxMs: +s.maxMs.toFixed(2) })),
+  first5s: () => ({ ...first5s, avgMs: first5s.frames ? +(first5s.totalMs / first5s.frames).toFixed(2) : 0 }),
+  screenStack: () => [...ScreenMgr.stack],
   debugRefill: () => refillTray(),
   debugHammer: (c, r) => { if (grid[r] && grid[r][c] >= 0) doHammerAt(c, r); return grid[r] ? grid[r][c] : null; },
   debugPick: (cx, cy) => {
@@ -2959,29 +3662,36 @@ window.__rb = {
   }
 };
 
-// ---------------- boot init ----------------
+// ---------------- boot init (Item 8b: Time-Sliced Warm-Up during splash -> ZERO first-5s frame spikes!) ----------------
+const nextFrame = () => new Promise(r => requestAnimationFrame(r));
 (async function init(){
   try{ ads.init().catch(()=>{}); }catch(_){}
   try{ Promise.resolve(analytics.init && analytics.init()).catch(()=>{}); }catch(_){}
   if(save.lang) setLang(save.lang);
   applyLang();
   syncToggles();
+  syncHintsToggleUI();
   applyDragonColor();
   refreshBoosterStates();
   updateHUD();
   // Pre-bake ALL WebAudio SFX buffers during loading screen (NEVER on first finger tap during gameplay!)
   prebakeAudio();
-  // 1) Pre-generate & cache ALL 12 shapes x 4 rotations merged geometries during loading screen (ZERO runtime hitch!)
   const bootStart = performance.now();
   try {
-    for (const k of Object.keys(SHAPES)) {
-      let c = SHAPES[k];
+    // 1) Time-sliced pre-generation & caching of ALL piece shapes x 4 rotations (yield every 6 shapes so splash never hitches!)
+    const shapeKeys = Object.keys(SHAPES);
+    for (let si = 0; si < shapeKeys.length; si++) {
+      let c = SHAPES[shapeKeys[si]];
       for (let r = 0; r < 4; r++) {
         getMergedPieceGeo(c);
         c = rotateCells(c);
       }
+      if ((si + 1) % 6 === 0) {
+        bootP = Math.max(bootP, Math.min(55, Math.round(((si + 1) / shapeKeys.length) * 55)));
+        if (bootFill) bootFill.style.transform = `scaleX(${(bootP / 100).toFixed(2)})`;
+        await nextFrame();
+      }
     }
-    bootP = 55; bootFill.style.transform = "scaleX(0.55)";
 
     // 2) Pre-upload textures to GPU via renderer.initTexture
     if (renderer.initTexture) {
@@ -2990,24 +3700,24 @@ window.__rb = {
       if (ghostEdgeTex) renderer.initTexture(ghostEdgeTex);
       if (scene.environment) renderer.initTexture(scene.environment);
     }
+    await nextFrame();
 
-    // 3) Pre-compile all block skin materials & color variants
+    // 3) Pre-compile all block skin materials, per-slot tray materials & color variants
     const warm = new THREE.Scene();
     for (const sk of ["classic","neon","diamond","gold","lava","sugar"]) {
       for (let ci = 0; ci < BLOCK_COLORS.length; ci++) {
         blockMat(sk, ci);
         blockTopMat(sk, ci);
       }
-      const m = new THREE.Mesh(BLOCK_GEO, blockMat(sk, 0));
-      warm.add(m);
+      warm.add(new THREE.Mesh(BLOCK_GEO, blockMat(sk, 0)));
     }
+    for (let i = 0; i < 3; i++) warm.add(new THREE.Mesh(BLOCK_GEO, traySlotMats[i]));
     renderer.compile(warm, camera);
     renderer.compile(scene, camera);
-    bootP = 78; bootFill.style.transform = "scaleX(0.78)";
+    bootP = 78; if (bootFill) bootFill.style.transform = "scaleX(0.78)";
+    await nextFrame();
 
-    // 4) REAL Mali-G51 GPU Warm-Up: draw EVERY InstancedMesh, dragMesh, ghost, rocket & particle pool
-    // with 1 tiny hidden instance during loading screen so Mali compiles 100% of machine-code shaders
-    // BEFORE gameplay begins -> ZERO first-drag and ZERO first-line-clear stutter!
+    // 4) REAL Mali-G51 GPU Warm-Up (spread across 3 rAF ticks so zero single-frame stall!)
     const warmInsts = [
       boardBodiesInst, boardStudsInst, boardBridgeXInst, boardBridgeZInst, boardBridgeDInst, boardShadowInst,
       ghostInst, ghostEdgeInst,
@@ -3029,13 +3739,20 @@ window.__rb = {
     if (voxelDragon.feverAura) voxelDragon.feverAura.visible = true;
     if (dragonMelt.spPts) dragonMelt.spPts.visible = true;
     if (hammerSmash.hammer) { hammerSmash.hammer.visible = true; hammerSmash.hammer.position.set(0, BOARD_Y, 0); hammerSmash.hammer.scale.setScalar(0.0001); }
+    // Pre-warm transparent traySlotMats INSIDE the real lit scene so Mali-G51 compiles exact shader during splash (0ms on Play!)
+    const warmTrayMesh = new THREE.Mesh(BLOCK_GEO, traySlotMats[0]);
+    warmTrayMesh.position.set(0, BOARD_Y, 0);
+    warmTrayMesh.scale.setScalar(0.0001);
+    scene.add(warmTrayMesh);
 
     const t0 = performance.now();
     for (let f = 0; f < 3; f++) {
       if (composer) composer.render(0.016);
       else renderer.render(scene, camera);
+      await nextFrame();
     }
     const warmMs = performance.now() - t0;
+    scene.remove(warmTrayMesh);
 
     // Reset all warmed pools back to 0 / invisible cleanly
     for (const im of warmInsts) im.count = 0;

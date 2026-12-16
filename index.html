@@ -54,24 +54,23 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   .overlay .panel { transform:scale(.97) translate3d(0,4px,0); transition:transform .08s ease-out; }
   .overlay.show .panel { transform:scale(1) translate3d(0,0,0); }
 
-  /* ---------- 2-Stage Boot: Big Glowing Icon (~1.3s) -> Crossfade to Loading Screen ---------- */
-  #bootIconSplash { position:fixed; inset:0; z-index:210; display:flex; align-items:center; justify-content:center;
-    background:radial-gradient(100% 80% at 50% 42%,#5b3ec4 0%,#32216e 58%,#1b1145 100%);
+  /* ---------- 2-Stage Full-Screen Icon Splash (~1.2s, edge-to-edge covering notch/safe-area) -> Loading Screen ---------- */
+  #bootIconSplash { position:fixed; inset:0; width:100vw; height:100dvh; z-index:210; overflow:hidden;
+    background:#2e1f68;
     transition:opacity .32s ease; }
   #bootIconSplash.done { opacity:0; pointer-events:none; }
-  .boot-big-icon { width:min(54vw,216px); height:min(54vw,216px); border-radius:48px; object-fit:cover;
-    border:4px solid rgba(255,224,110,.92);
-    box-shadow:0 0 48px rgba(255,180,60,.45), 0 18px 42px rgba(10,5,35,.55);
-    animation:iconPopIn 1.3s cubic-bezier(.22,1,.36,1) forwards; }
+  .boot-big-icon { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:center;
+    display:block; border:none; border-radius:0;
+    animation:iconPopIn 1.2s cubic-bezier(.22,1,.36,1) forwards; }
   @keyframes iconPopIn {
-    0%{ transform:scale(.76); opacity:.25; filter:brightness(.92); }
-    45%{ transform:scale(1.04); opacity:1; filter:brightness(1.12); }
-    100%{ transform:scale(1.0); opacity:1; filter:brightness(1.02); }
+    0%{ transform:scale(1.06); opacity:.85; }
+    60%{ transform:scale(1.01); opacity:1; }
+    100%{ transform:scale(1.0); opacity:1; }
   }
-  #bootLoader { position:fixed; inset:0; z-index:200; display:flex; flex-direction:column;
+  #bootLoader { position:fixed; inset:0; width:100vw; height:100dvh; z-index:200; display:flex; flex-direction:column;
     align-items:center; justify-content:center; gap:20px;
-    background:radial-gradient(100% 80% at 50% 38%,#5a3dc2 0%,#32216e 56%,#1c1248 100%);
-    transition:opacity .38s ease; }
+    background:radial-gradient(100% 80% at 50% 38%,#5a3dc2 0%,#2e1f68 56%,#1b1145 100%);
+    transition:opacity .35s ease; }
   #bootLoader.done { opacity:0; pointer-events:none; }
   .boot-art { width:min(58vw,240px); height:min(58vw,240px); border-radius:26px; object-fit:cover;
     border:4px solid rgba(255,255,255,.85); box-shadow:0 14px 34px rgba(0,30,90,.5);
@@ -309,8 +308,99 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     color:#dce8ff; background:transparent; cursor:pointer; transition:transform .08s ease; }
   .mode-pill.active { background:linear-gradient(180deg,#ffde59,#f59e0b); color:#361900;
     box-shadow:0 3px 0 #9a5200; }
-  .mode-tagline { font-size:12.5px; font-weight:800; color:#fff; background:rgba(22,32,74,.74);
-    padding:4px 12px; border-radius:999px; border:1.5px solid rgba(255,220,100,.55); margin-bottom:6px; }
+  /* ---------- Item 5: Toy-Brick UI System (Pure CSS radial-gradient studs + 3D plastic bevel + tactile press!) ---------- */
+  /* Zero trademarked logos/text; strictly transform/opacity animations for locked 60 FPS! */
+  :root {
+    --brick-studs: radial-gradient(circle at 18% 9px, rgba(255,255,255,.34) 0 4.5px, rgba(0,0,0,.16) 5.5px 6.5px, transparent 7px),
+                   radial-gradient(circle at 50% 9px, rgba(255,255,255,.34) 0 4.5px, rgba(0,0,0,.16) 5.5px 6.5px, transparent 7px),
+                   radial-gradient(circle at 82% 9px, rgba(255,255,255,.34) 0 4.5px, rgba(0,0,0,.16) 5.5px 6.5px, transparent 7px);
+    --brick-studs-2: radial-gradient(circle at 30% 8px, rgba(255,255,255,.34) 0 4px, rgba(0,0,0,.15) 5px 6px, transparent 6.5px),
+                     radial-gradient(circle at 70% 8px, rgba(255,255,255,.34) 0 4px, rgba(0,0,0,.15) 5px 6px, transparent 6.5px);
+  }
+  .btn, .brick-btn, .btn-play-giant, .btn-shop-giant, .mode-pill, .boost-btn {
+    background-image: var(--brick-studs-2), linear-gradient(180deg,#ff9a1f,#e06500);
+    border: 2px solid rgba(255,255,255,.32);
+    border-bottom: 5px solid rgba(0,0,0,.38);
+    border-radius: 14px;
+    box-shadow: inset 0 2px 1px rgba(255,255,255,.42), inset 0 -3px 0 rgba(0,0,0,.22), 0 4px 10px rgba(0,0,0,.32);
+    transition: transform .07s ease, opacity .08s ease;
+    font-family: 'Trebuchet MS','Arial Rounded MT Bold','Segoe UI',system-ui,sans-serif;
+    letter-spacing: .3px;
+  }
+  .btn:active, .brick-btn:active, .btn-play-giant:active, .btn-shop-giant:active, .mode-pill:active {
+    transform: translateY(3px);
+    border-bottom-width: 2px;
+  }
+  .btn:disabled, .brick-btn:disabled { opacity: .48; pointer-events: none; }
+  .btn.secondary, .brick-blue { background-image: var(--brick-studs-2), linear-gradient(180deg,#3b8bff,#1256d8); border-bottom-color: #0b348c; color:#fff; }
+  .btn.btn-green, .brick-green, .btn-play-giant { background-image: var(--brick-studs), linear-gradient(180deg,#29d976,#0f994d); border-bottom-color: #095e2f; color:#fff; }
+  .btn.danger, .brick-red { background-image: var(--brick-studs-2), linear-gradient(180deg,#ff4349,#cc1419); border-bottom-color: #7d0a0e; color:#fff; }
+  .brick-yellow, .btn-shop-giant { background-image: var(--brick-studs), linear-gradient(180deg,#ffd836,#f09c00); border-bottom-color: #9e6000; color:#3a1900; }
+  .brick-purple { background-image: var(--brick-studs-2), linear-gradient(180deg,#c54bff,#8419c4); border-bottom-color: #4f0c7a; color:#fff; }
+  .brick-orange { background-image: var(--brick-studs-2), linear-gradient(180deg,#ff9a1f,#e05800); border-bottom-color: #8f3400; color:#fff; }
+
+  .panel.royal, .brick-panel {
+    background-image: var(--brick-studs), linear-gradient(180deg,#342478 0%,#1f154f 100%);
+    border: 3px solid #ffd84a;
+    border-bottom: 7px solid #a86c08;
+    border-radius: 22px;
+    box-shadow: inset 0 3px 2px rgba(255,255,255,.28), 0 18px 42px rgba(0,0,0,.55);
+    padding-top: 26px;
+  }
+  .shop-card {
+    background-image: var(--brick-studs-2), linear-gradient(180deg,#4c3399 0%,#2d1d66 100%);
+    border: 2.5px solid rgba(255,255,255,.30);
+    border-bottom: 5px solid #160c3b;
+    border-radius: 16px;
+    padding-top: 18px;
+  }
+  .shop-card.gold { background-image: var(--brick-studs-2), linear-gradient(180deg,#e09214 0%,#9e5900 100%); border-color:#ffe478; border-bottom-color:#5c3100; }
+  .shop-card.purple { background-image: var(--brick-studs-2), linear-gradient(180deg,#a433e8 0%,#5c1499 100%); border-color:#f0abfc; border-bottom-color:#34095c; }
+  .shop-card.emerald { background-image: var(--brick-studs-2), linear-gradient(180deg,#18b86a 0%,#0b7340 100%); border-color:#7ef7b8; border-bottom-color:#054223; }
+  .shop-badge, .brick-badge {
+    border: 2px solid rgba(255,255,255,.75);
+    border-bottom: 3px solid rgba(0,0,0,.35);
+    border-radius: 10px;
+  }
+  .skin-tile {
+    background-image: var(--brick-studs-2), linear-gradient(180deg,#332470,#1d1447);
+    border: 2px solid rgba(255,220,100,.65);
+    border-bottom: 4px solid #10092e;
+    border-radius: 14px;
+    padding-top: 14px;
+  }
+  .pill-stat, .chip, .home-logo {
+    background-image: var(--brick-studs-2), linear-gradient(180deg,#2d458a,#182859);
+    border-bottom: 4px solid #0d1636;
+  }
+  .home-logo {
+    background-image: var(--brick-studs), linear-gradient(180deg,#6c32c7,#351673);
+    border-bottom: 6px solid #8a560c;
+  }
+  /* Anti-ghost-click modal shield (350ms lock after closing any modal) */
+  #modalShield { position:fixed; inset:0; z-index:190; display:none; pointer-events:auto; background:transparent; }
+  #modalShield.active { display:block; }
+  /* Top brick guidance ribbon (Item 3) & Space-tight offer ribbon (Item 6a) */
+  #boosterRibbon { position:fixed; top:calc(52px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%);
+    z-index:35; display:none; align-items:center; gap:8px; max-width:94vw; padding:8px 14px;
+    border-radius:14px; border:2px solid #ffe478; border-bottom:4px solid #9e5c00;
+    background-image:var(--brick-studs-2), linear-gradient(180deg,#2d6dff,#1444b8);
+    color:#fff; font-weight:900; font-size:13px; text-shadow:0 1px 0 rgba(0,0,0,.5);
+    box-shadow:0 6px 16px rgba(0,0,0,.38); pointer-events:auto; }
+  #boosterRibbon.show { display:flex; }
+  #spaceOfferRibbon { position:fixed; top:calc(52px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%);
+    z-index:38; display:none; flex-direction:column; gap:6px; width:min(94vw,380px); padding:10px 12px;
+    border-radius:16px; border:2.5px solid #ffd84a; border-bottom:5px solid #7d1414;
+    background-image:var(--brick-studs), linear-gradient(180deg,#c92434,#7d1120);
+    color:#fff; font-weight:900; font-size:12.5px; box-shadow:0 8px 22px rgba(0,0,0,.48); pointer-events:auto; }
+  #spaceOfferRibbon.show { display:flex; }
+  /* Corner rotate icons shown over tray pieces when Rotate mode is active (Item 2) */
+  .rot-tag { position:fixed; z-index:26; width:28px; height:28px; border-radius:9px;
+    display:none; align-items:center; justify-content:center; pointer-events:none;
+    background:linear-gradient(180deg,#c54bff,#7e22ce); color:#fff; font-size:15px; font-weight:900;
+    border:2px solid #fff; border-bottom:3px solid #480e7a;
+    transform:translate(-50%,-50%); box-shadow:0 3px 8px rgba(0,0,0,.4); }
+  .rot-tag.show { display:flex; }
 </style>
 </head>
 <body>
@@ -329,10 +419,28 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   <div class="bg-stack" id="bgStackA"></div>
   <div class="bg-stack" id="bgStackB"></div>
 </div>
+<div id="modalShield"></div>
 <div id="dangerVignette"></div>
 <div id="app"></div>
 <div id="tutHand">👆</div>
 <div id="dragonBubble"></div>
+<div class="rot-tag" id="rotTag0">🔄</div>
+<div class="rot-tag" id="rotTag1">🔄</div>
+<div class="rot-tag" id="rotTag2">🔄</div>
+<div id="boosterRibbon">
+  <span id="boosterRibbonTxt">🔨 Çekiç: Yok etmek istediğin bloğa dokun</span>
+  <button class="btn danger small" id="btnRibbonCancel" style="padding:4px 9px;font-size:12px">✕</button>
+</div>
+<div id="spaceOfferRibbon">
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+    <span id="spaceOfferTitle">⚠️ Alan daralıyor!</span>
+    <button class="btn secondary small" id="btnSpaceDismiss" style="padding:3px 9px;font-size:11px">Hayır, teşekkürler</button>
+  </div>
+  <div style="display:flex;gap:6px">
+    <button class="btn btn-green small" id="btnSpaceAd" style="flex:1;font-size:11.5px;padding:7px 6px">▶ Reklam: 2 satır aç</button>
+    <button class="btn brick-yellow small" id="btnSpaceBuy" style="flex:1;font-size:11.5px;padding:7px 6px">💎 4 satır + bomba</button>
+  </div>
+</div>
 <div id="hud" style="display:none">
   <div id="perfHud"></div>
   <div id="comboBanner"></div>
@@ -393,19 +501,39 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
 </div>
 
 <div class="overlay" id="gameOverOverlay">
-  <div class="panel royal" style="max-width:min(90vw,360px)">
+  <div class="panel royal" style="max-width:min(92vw,370px)">
     <h1 id="go_title">Oyun Bitti</h1>
     <div class="go-score" id="go_score">0</div>
     <div class="go-best" id="go_best"></div>
     <div class="go-new" id="go_new">★ YENİ REKOR ★</div>
     <div id="go_evoSummary" style="display:none;margin:8px 0;padding:8px 12px;border-radius:14px;background:rgba(255,210,74,.14);border:1.5px solid #ffd24a;font-size:13px;font-weight:800;color:#ffe98a"></div>
     <div id="go_firstGift" style="display:none;margin:8px 0;padding:8px 12px;border-radius:14px;background:linear-gradient(180deg,#ff9f1c,#e05300);color:#fff;font-size:13px;font-weight:900">🐉 Ejderhanın İlk Hediyesi: +100 🪙</div>
-    <div class="row" style="margin-top:12px">
-      <button class="btn btn-green" id="btnRetry" style="flex:1;font-size:18px;padding:14px 12px">▶ TEKRAR OYNA</button>
+    <!-- Item 6b: Single ethical Continue offer + Big always-visible New Game button -->
+    <div id="go_continueBox" style="display:flex;flex-direction:column;gap:7px;margin:10px 0 8px">
+      <button class="btn secondary" id="btnGoContinueAd" style="width:100%;font-size:13.5px;padding:10px 10px">▶ Reklam İzle: 3 Satır Aç & Devam Et</button>
+      <button class="btn brick-yellow" id="btnGoContinueBuy" style="width:100%;font-size:13.5px;padding:10px 10px">💎 Devam Paketi (4 Satır + Güç)</button>
+      <button class="btn brick-purple small" id="btnGoDoubleCoins" style="width:100%;font-size:12.5px;padding:8px 8px">▶ Reklam: Altın Ödülünü x2 Yap</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn btn-green" id="btnRetry" style="flex:1;font-size:18px;padding:14px 12px">▶ YENİ OYUN</button>
       <button class="btn secondary" id="btnGoMenu" style="padding:14px 14px">🏠</button>
     </div>
     <div class="row" style="margin-top:8px">
-      <button class="btn" id="btnGoShop" style="flex:1;background:linear-gradient(180deg,#d946ef,#6b21a8);border:2px solid #f0abfc">🛒 MAĞAZA</button>
+      <button class="btn brick-purple" id="btnGoShop" style="flex:1">🛒 MAĞAZA</button>
+    </div>
+  </div>
+</div>
+
+<!-- Item 3 / 6c: Ethical Booster Refill Offer Modal (shown when a booster hits 0) -->
+<div class="overlay" id="refillOfferOverlay">
+  <div class="panel royal" style="max-width:min(92vw,360px)">
+    <h2 id="refillTitle" style="margin:0 0 6px;font-size:20px">🔨 Özellik Hakkı Al</h2>
+    <p id="refillDesc" style="margin:0 0 12px;font-size:13px;color:#e5e1ff">İsteğe bağlı olarak reklamla +1 hak alabilir veya paket seçebilirsin.</p>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <button class="btn btn-green" id="btnRefillAd" style="width:100%;padding:12px 10px;font-size:14px">▶ Reklam İzle: +1 Hak</button>
+      <button class="btn brick-yellow" id="btnRefillGold" style="display:none;width:100%;padding:12px 10px;font-size:14px">🪙 Altın ile +1 Hak</button>
+      <button class="btn brick-purple" id="btnRefillPack" style="width:100%;padding:12px 10px;font-size:14px">💎 Özellik Paketi Al</button>
+      <button class="btn secondary small" id="btnRefillNo" style="width:100%;padding:10px">Hayır, teşekkürler</button>
     </div>
   </div>
 </div>
@@ -414,11 +542,53 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   <div class="panel royal">
     <h1 id="s_title">🧱 Block Shop</h1>
     <div class="chip" style="margin:6px auto 4px;display:inline-flex">🪙 <b id="s_gold">0</b></div>
-    <div class="shop-hero">
-      <span class="shop-badge" id="b_starter">%80 İNDİRİM</span>
+    <div class="shop-hero" id="starterShopCard">
+      <span class="shop-badge" id="b_starter">TEK SEFERLİK · %80 İNDİRİM</span>
       <div class="name" id="n_starter" style="font-size:17px;margin:3px 0">🚨 SÜPER BAŞLANGIÇ PAKETİ</div>
-      <div class="desc" id="d_starter" style="color:#fff8e6;min-height:auto;margin-bottom:8px">2.500 Altın + Güçlendiriciler!</div>
-      <button class="btn btn-green" data-iap="starter" id="btn_iap_starter" style="width:88%;font-size:16px">Buy · $1.99</button>
+      <div class="desc" id="d_starter" style="color:#fff8e6;min-height:auto;margin-bottom:8px">2.500 Altın + Güçlendiriciler + Zümrüt Tema!</div>
+      <button class="btn btn-green" data-iap="starter" id="btn_iap_starter" style="width:88%;font-size:16px">Satın Al</button>
+    </div>
+    <!-- Item 6c: Ethical optional daily freebies & Remove Ads -->
+    <div class="grid2" style="margin-bottom:10px">
+      <div class="shop-card emerald">
+        <div class="name">🎁 Günlük Sandık</div>
+        <div class="desc">Ücretsiz günlük ödül (isteğe bağlı)</div>
+        <button class="btn btn-green small" id="btnDailyChest">Aç (Ücretsiz)</button>
+      </div>
+      <div class="shop-card gold">
+        <div class="name">✨ Günlük Bonus x2</div>
+        <div class="desc">Reklam izle: +300 🪙</div>
+        <button class="btn secondary small" id="btnDailyBonus">▶ Reklam İzle</button>
+      </div>
+    </div>
+    <div class="shop-card purple" id="removeAdsCard" style="margin-bottom:12px">
+      <div class="name">🚫 Reklamları Kaldır + 500 🪙</div>
+      <div class="desc">Tüm ara reklamları kalıcı kaldırır (ödüllü reklamlar isteğe bağlı kalır)</div>
+      <button class="btn brick-yellow" data-iap="remove_ads" id="btn_iap_remove_ads">Satın Al</button>
+    </div>
+    <!-- Item 6e: Price-anchored Booster Packs (Small / Medium Best Value / Large) -->
+    <div class="shop-section"><span>⚡ ÖZELLİK PAKETLERİ</span></div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:12px">
+      <div class="shop-card">
+        <div class="name" style="font-size:12px">Küçük Paket</div>
+        <div class="price" data-price="boost_small" style="font-size:14px">$0.99</div>
+        <div class="desc" style="font-size:10px">Her güç ×2 + 🔥×1</div>
+        <button class="btn small" data-iap="boost_small">Al</button>
+      </div>
+      <div class="shop-card gold">
+        <span class="shop-badge" style="font-size:9px">⭐ EN İYİ · %40 FAZLA</span>
+        <div class="name" style="font-size:12px">Orta Paket</div>
+        <div class="price" data-price="boost_medium" style="font-size:14px">$2.49</div>
+        <div class="desc" style="font-size:10px">Her güç ×6 + 🔥×3</div>
+        <button class="btn btn-green small" data-iap="boost_medium">Al</button>
+      </div>
+      <div class="shop-card purple">
+        <span class="shop-badge" style="font-size:9px">%60 FAZLA</span>
+        <div class="name" style="font-size:12px">Büyük Paket</div>
+        <div class="price" data-price="boost_large" style="font-size:14px">$4.99</div>
+        <div class="desc" style="font-size:10px">Her güç ×14 + 🔥×8</div>
+        <button class="btn small" data-iap="boost_large">Al</button>
+      </div>
     </div>
     <div class="piggy-banner">
       <div style="font-size:34px">🏺</div>
@@ -567,6 +737,9 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     <div class="row" style="margin-top:14px;gap:8px">
       <button class="btn secondary small" id="btnPrivacyPolicy" style="flex:1">🔒 Gizlilik Politikası</button>
       <button class="btn secondary small" id="btnAdPrefs" style="flex:1">⚙️ Reklam Tercihleri</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn secondary small" id="btnToggleHints" style="width:100%">💡 Özellik İpuçları: AÇIK</button>
     </div>
     <div class="row" style="margin-top:8px">
       <button class="btn small" id="btnTestNotify" style="width:100%;background:linear-gradient(180deg,#ff8a00,#e04800)">🔔 Bildirim Önizle (Renkli Ejderha)</button>

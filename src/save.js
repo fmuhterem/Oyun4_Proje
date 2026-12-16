@@ -63,6 +63,12 @@ export const save = {
   noAds: false,               // mega pack: no forced ads (rewarded still allowed)
   consecLoss: { level: 0, count: 0 }, // consecutive losses on same level (rescue shield trigger)
   gamesPlayed: 0,
+  sessionsCount: 0,
+  hasPurchased: false,
+  dailyBonusDay: "",
+  dailyChestDay: "",
+  showHints: true,
+  guideCounts: { hammer: 0, undo: 0, rotate: 0, refresh: 0, dragonFire: 0 },
   tutDone: false,
   gameMode: "endless",        // "endless" (main) | "evo" (Dragon Evolution Mode)
   evo: { stage: 0, xp: 0, totalLines: 0 }
@@ -102,7 +108,10 @@ export function load(){
     if(raw){ const d = JSON.parse(raw); Object.assign(save, d); }
   }catch(e){}
   setLang(save.lang && LANGS.includes(save.lang) ? save.lang : "en");
-  save.sessionStartAt = Date.now(); // fresh session — D1 grace window starts now
+  save.sessionStartAt = Date.now(); // fresh session — ethical 10-min grace window starts now
+  save.sessionsCount = (save.sessionsCount || 0) + 1;
+  if (!save.guideCounts) save.guideCounts = { hammer: 0, undo: 0, rotate: 0, refresh: 0, dragonFire: 0 };
+  if (save.showHints === undefined) save.showHints = true;
   // Ensure every player starts with at least 2 Dragon Fire charges!
   if (!save._dfireStartV2) {
     save._dfireStartV2 = true;
@@ -424,20 +433,25 @@ export const ads = {
     }
     return false;
   },
-  // D1-protected smart interstitial gating:
-  // - Never for VIP players
-  // - Never on levels 1..6, never in the first 90s of a session
-  // - Never during 2.5 min rewarded-ad immunity window
-  // - At most once every 2-3 levels AND >= 65s apart
-  shouldShowInterstitial(level){
-    if(save.vip) return false;
-    if(level < (RC.interstitialStartLevel || ADMOB_CONFIG.minLevelForInterstitial)) return false;
+  // Ethical Interstitial Rules (Item 6d):
+  // - NEVER during gameplay (only called after Game Over!)
+  // - NEVER for VIP, noAds, or ANY paying user (hasPurchased)
+  // - NEVER in first 3 sessions OR first 10 minutes of current session (600,000ms)
+  // - NEVER if player just broke their personal record
+  // - At most once every 3 games AND >= 3 minutes (180,000ms) between interstitials!
+  shouldShowInterstitial(brokeRecord = false){
+    if(save.vip || save.noAds || save.hasPurchased || brokeRecord) return false;
+    if((save.sessionsCount || 1) <= 3) return false;
     const now = Date.now();
-    if(save.vip || save.noAds) return false;
-    if(save.sessionStartAt && now - save.sessionStartAt < (ADMOB_CONFIG.firstSessionGraceMs || 0)) return false;
+    if(save.sessionStartAt && (now - save.sessionStartAt) < 600_000) return false; // 10 min grace
     if(now < save.adImmunityUntil) return false;
-    if(now - save.lastInterstitialAt < Math.max(90000, (RC.interstitialCooldownSec || ADMOB_CONFIG.interstitialCooldownMs/1000) * 1000)) return false;
-    return save.levelsSinceAd >= Math.max(3, ADMOB_CONFIG.interstitialLevelGap || 3);
+    if(now - (save.lastInterstitialAt || 0) < 180_000) return false; // >= 3 min cooldown
+    return (save.levelsSinceAd || 0) >= 3;
+  },
+  isRewardedReady(){
+    const c = this._cap();
+    if(!c) return true; // web/debug simulation always ready
+    return !!this._rewardedReady;
   },
   _interstitialReady: false,
   async preloadInterstitial(){
@@ -527,107 +541,214 @@ export const ads = {
   }
 };
 
-// ---------- Google Play Billing IAP Bridge (cordova-plugin-purchase, no middleman) ----------
+// ---------- Google Play Billing 7+ IAP Bridge (cordova-plugin-purchase, direct Play Billing) ----------
+// NOTE FOR STORE RELEASE:
+// - Play Billing SKUs live in src/iap_config.js (matched to Play Console products).
+// - In Debug / sideloaded builds where Play Console has not published SKUs yet (offer === null),
+//   DEBUG_SANDBOX_FALLBACK enables local test purchases with full ownership persistence & UI refresh.
+//   Set DEBUG_SANDBOX_FALLBACK = false for final signed Play Store production release!
+const DEBUG_SANDBOX_FALLBACK = true;
+
 export const iap = {
-  _store(){ return typeof window!=="undefined" && window.CdvPurchase && window.CdvPurchase.store; },
+  _store(){ return typeof window !== "undefined" && window.CdvPurchase && window.CdvPurchase.store; },
   _storeReady: false,
+  _lastError: "",
   _isNonConsumable(p){ return !!IAP_PRODUCTS[p]?.nonConsumable; },
   async _ensureStore(){
-    const C = window.CdvPurchase;
-    if(!C || !C.store || this._storeReady) return !!this._store();
+    const C = typeof window !== "undefined" && window.CdvPurchase;
+    if(!C || !C.store){
+      console.log("[IAP] CdvPurchase.store not found (web/browser mode)");
+      return false;
+    }
+    if(this._storeReady) return true;
     try{
-      C.store.register(Object.keys(IAP_PRODUCTS).map(k => ({
+      const items = Object.keys(IAP_PRODUCTS).map(k => ({
         id: IAP_PRODUCTS[k].sku,
         platform: C.Platform.GOOGLE_PLAY,
         type: this._isNonConsumable(k) ? C.ProductType.NON_CONSUMABLE : C.ProductType.CONSUMABLE
-      })));
+      }));
+      console.log(`[IAP] Registering ${items.length} Google Play Billing SKUs...`);
+      C.store.register(items);
+      // Global listener to acknowledge/finish approved non-consumables on boot/restore
+      C.store.when().approved(tx => {
+        console.log("[IAP] tx approved:", tx.transactionId, tx.products?.map(x => x.id));
+        if(tx.verify) tx.verify();
+      }).verified(tx => {
+        console.log("[IAP] tx verified -> finishing/acknowledging:", tx.transactionId);
+        if(tx.finish) tx.finish();
+      });
       const errs = await C.store.initialize([C.Platform.GOOGLE_PLAY]);
-      if(errs && errs.length) return false;
+      if(errs && errs.length){
+        console.warn("[IAP] store.initialize returned errors:", errs);
+        return false;
+      }
       await C.store.update();
       this._storeReady = true;
+      console.log("[IAP] Google Play Billing initialized & products updated!");
       return true;
-    }catch(e){ return false; }
+    }catch(e){
+      console.warn("[IAP] _ensureStore exception:", e);
+      return false;
+    }
   },
   productId(p){ return IAP_PRODUCTS[p]?.sku || `com.rocketblock.${p}`; },
+  // Always read live localized Play Billing price first; fall back to catalog default
+  getLocalPrice(p){
+    try{
+      const C = typeof window !== "undefined" && window.CdvPurchase;
+      const sku = this.productId(p);
+      if(C && C.store){
+        const prod = C.store.get(sku, C.Platform.GOOGLE_PLAY);
+        const offer = prod && prod.getOffer && prod.getOffer();
+        const phase = offer && offer.pricingPhase;
+        if(phase && phase.price) return phase.price;
+      }
+    }catch(_){}
+    return IAP_PRODUCTS[p]?.price || "$1.99";
+  },
   _recordReceipt(p, token){
     const sku = this.productId(p), ts = Date.now();
     const sig = signReceipt(sku, ts, token);
     save.receipts.push({ sku, p, ts, sig });
     if(save.receipts.length > 50) save.receipts.shift();
-    persist();
+    persist(true);
   },
-  grant(p, token="local"){
-    const def = IAP_PRODUCTS[p]; if(!def) return false;
-    if(def.oneTime && p==="starter" && save.starterBought) return false;
+  grant(p, token = "local"){
+    const def = IAP_PRODUCTS[p];
+    if(!def){ console.warn("[IAP] grant unknown product:", p); return false; }
+    if(def.oneTime && p === "starter" && save.starterBought){
+      console.log("[IAP] starter already owned");
+      return false;
+    }
+    console.log(`[IAP] granting product=${p} sku=${def.sku} token=${token}`);
+    save.hasPurchased = true;
     if(def.gold) addGold(def.gold);
     if(def.boosters) for(const k in def.boosters) addBooster(k, def.boosters[k]);
-    if(def.vip){ save.vip = true; }
-    if(p==="starter"){ save.starterBought = true; }
-    if(p==="dragon_pass"){ save.dragonPass = true; }
+    if(def.vip){ save.vip = true; save.noAds = true; }
+    if(p === "starter"){ save.starterBought = true; }
+    if(p === "dragon_pass"){ save.dragonPass = true; }
     if(def.unlimitedEnergyHrs){
       const base = Math.max(Date.now(), save.unlimitedUntil || 0);
       save.unlimitedUntil = base + def.unlimitedEnergyHrs * 3600_000;
     }
-    if(p==="piggy"){ save.piggyFilled = false; save.piggyGold = 0; }
+    if(p === "piggy"){ save.piggyFilled = false; save.piggyGold = 0; }
     if(def.noAds){ save.noAds = true; }
     if(def.bgTheme){ ownBgTheme(def.bgTheme); }
-    if(def.bgBundle){ if(save.bgTheme) save.bgTheme.bgAll = true; persist(); }
+    if(def.bgBundle){ if(save.bgTheme) save.bgTheme.bgAll = true; }
     this._recordReceipt(p, token);
-    persist();
-    ev.iapSuccess(IAP_PRODUCTS[p]?.sku, IAP_PRODUCTS[p]?.price);
+    ev.iapSuccess(def.sku, this.getLocalPrice(p));
     return true;
   },
   async buy(p){
-    const def = IAP_PRODUCTS[p]; if(!def) return false;
-    ev.iapAttempt(def.sku, def.price);
-    // 1) Native Google Play Billing via cordova-plugin-purchase (no third-party service)
-    if(await this._ensureStore()){
+    this._lastError = "";
+    const def = IAP_PRODUCTS[p];
+    if(!def){
+      this._lastError = "Ürün bulunamadı (" + p + ")";
+      console.error("[IAP] buy failed: unknown key", p);
+      return false;
+    }
+    const priceLbl = this.getLocalPrice(p);
+    console.log(`[IAP] buy() start key=${p} sku=${def.sku} price=${priceLbl}`);
+    ev.iapAttempt(def.sku, priceLbl);
+
+    // 1) Try native Google Play Billing via cordova-plugin-purchase
+    const storeOk = await this._ensureStore();
+    if(storeOk){
       const C = window.CdvPurchase;
       try{
         const product = C.store.get(def.sku, C.Platform.GOOGLE_PLAY);
-        const offer = product && product.getOffer();
-        if(!offer) return false;
-        return await new Promise(res => {
-          let settled = false;
-          const finish = ok => { if(settled) return; settled = true; clearTimeout(timer); try{ C.store.off(onTx); }catch(_){} res(ok); };
-          const timer = setTimeout(() => finish(false), 180000);
-          const onTx = tx => {
-            const ids = (tx.products || []).map(x => x.id || x);
-            if(!ids.includes(def.sku)) return;
-            if(tx.state === C.TransactionState.APPROVED){
-              this.grant(p, tx.transactionId || tx.id || tx.purchaseToken || "play");
-              if(tx.finish) tx.finish().catch(()=>{});
-              finish(true);
-            } else if(tx.state === C.TransactionState.CANCELLED){
-              finish(false);
-            }
-          };
-          C.store.when().approved(onTx);
-          C.store.when().finished(onTx);
-          C.store.order(offer).then(err => { if(err) finish(false); });
-        });
-      }catch(e){ return false; }
+        const offer = product && product.getOffer && product.getOffer();
+        console.log(`[IAP] Play product lookup sku=${def.sku} found=${!!product} hasOffer=${!!offer}`);
+        if(offer){
+          return await new Promise(res => {
+            let settled = false;
+            const finish = (ok, errMsg = "") => {
+              if(settled) return;
+              settled = true; clearTimeout(timer);
+              this._lastError = errMsg;
+              try{ C.store.off(onTx); }catch(_){}
+              if(!ok) ev.iapCancel(def.sku, errMsg || "cancelled");
+              res(ok);
+            };
+            const timer = setTimeout(() => finish(false, "Satın alma zaman aşımına uğradı"), 180000);
+            const onTx = tx => {
+              const ids = (tx.products || []).map(x => x.id || x);
+              if(!ids.includes(def.sku)) return;
+              console.log(`[IAP] tx event sku=${def.sku} state=${tx.state}`);
+              if(tx.state === C.TransactionState.APPROVED || tx.state === C.TransactionState.FINISHED){
+                this.grant(p, tx.transactionId || tx.id || tx.purchaseToken || "play");
+                if(tx.finish) tx.finish().catch(() => {});
+                finish(true);
+              } else if(tx.state === C.TransactionState.CANCELLED){
+                finish(false, "Satın alma iptal edildi");
+              }
+            };
+            C.store.when().approved(onTx);
+            C.store.when().finished(onTx);
+            C.store.order(offer).then(err => {
+              if(err){
+                console.warn("[IAP] store.order error:", err);
+                finish(false, err.message || "Google Play satın alma hatası");
+              }
+            });
+          });
+        } else {
+          console.warn(`[IAP] SKU ${def.sku} has no active Play Console offer (debug/unpublished APK)`);
+          if(!DEBUG_SANDBOX_FALLBACK){
+            this._lastError = "Ürün Google Play'de henüz yayınlanmadı";
+            ev.iapCancel(def.sku, "no_offer");
+            return false;
+          }
+        }
+      }catch(e){
+        console.error("[IAP] Play Billing exception:", e);
+        if(!DEBUG_SANDBOX_FALLBACK){
+          this._lastError = "Ödeme hatası: " + (e.message || e);
+          ev.iapCancel(def.sku, "exception");
+          return false;
+        }
+      }
     }
-    // 2) Web sandbox fallback (signs local receipt so shop flow is fully testable)
-    return this.grant(p, "web_sandbox");
+
+    // 2) Debug / Sandbox test purchase fallback (persists ownership cleanly so shop can be tested on device!)
+    if(DEBUG_SANDBOX_FALLBACK){
+      console.log(`[IAP] Debug sandbox test purchase SUCCESS for ${p} (${def.sku})`);
+      return this.grant(p, "debug_test_purchase");
+    }
+    this._lastError = "Google Play mağazasına bağlanılamadı";
+    ev.iapCancel(def.sku, "store_unavailable");
+    return false;
   },
   async restore(){
+    console.log("[IAP] restore() start");
     if(await this._ensureStore()){
       try{
         const C = window.CdvPurchase;
         await C.store.restorePurchases();
         await C.store.update();
+        let restoredCount = 0;
         for(const p of Object.keys(IAP_PRODUCTS)){
-          if(this._isNonConsumable(p) && C.store.owned(IAP_PRODUCTS[p].sku)) this.grant(p, "restore");
+          if(this._isNonConsumable(p) && C.store.owned(IAP_PRODUCTS[p].sku)){
+            this.grant(p, "restore");
+            restoredCount++;
+          }
         }
-        persist();
+        console.log(`[IAP] restore() complete, Play restored=${restoredCount}`);
+        persist(true);
         return true;
-      }catch(e){ return false; }
+      }catch(e){ console.warn("[IAP] restore error:", e); }
     }
-    // Local receipt check
-    if(save.receipts.some(r => r.p === "vip")){ save.vip = true; persist(); }
-    for(const r of save.receipts||[]){ const d = IAP_PRODUCTS[r.p]; if(d && d.bgTheme) ownBgTheme(d.bgTheme); if(d && d.bgBundle && save.bgTheme) save.bgTheme.bgAll = true; }
-    persist();
+    // Local signed receipt restore fallback
+    for(const r of save.receipts || []){
+      const d = IAP_PRODUCTS[r.p];
+      if(!d) continue;
+      if(d.vip) save.vip = true;
+      if(d.noAds) save.noAds = true;
+      if(d.bgTheme) ownBgTheme(d.bgTheme);
+      if(d.bgBundle && save.bgTheme) save.bgTheme.bgAll = true;
+      if(r.p === "starter") save.starterBought = true;
+    }
+    persist(true);
     return true;
   }
 };

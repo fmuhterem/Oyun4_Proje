@@ -45,14 +45,19 @@ export const analytics = {
     await safe(()=>FirebaseCrashlytics.log({ message: "boot: analytics ready" }));
   },
 
-  // ---------- custom events (publisher-required funnel) ----------
+  // ---------- custom events (publisher-required funnel + local debug ring buffer) ----------
+  _localLog: [],
   log(name, params = {}){
-    if(!native) return;
     const clean = {};
     for(const k in params){
       const v = params[k];
       if(typeof v === "number" || typeof v === "string" || typeof v === "boolean") clean[k] = v;
     }
+    this._localLog.push({ ts: Date.now(), name, params: clean });
+    if(this._localLog.length > 100) this._localLog.shift();
+    if(typeof window !== "undefined") window.__analyticsLog = this._localLog;
+    console.log(`[ANALYTICS] ${name}`, clean);
+    if(!native) return;
     safe(()=>FirebaseAnalytics.logEvent({ name, params: clean }));
   },
   screen(name){ if(native) safe(()=>FirebaseAnalytics.setCurrentScreen({ screenName: name })); },
@@ -82,10 +87,25 @@ export const ev = {
     analytics.log("ad_interstitial_shown", { level });
   },
   iapAttempt(sku, price){
-    analytics.log("iap_purchase_attempt", { sku, price: price || "" });
+    analytics.log("iap_started", { sku, price: price || "" });
   },
   iapSuccess(sku, price){
-    analytics.log("iap_purchase_success", { sku, price: price || "" });
+    analytics.log("iap_completed", { sku, price: price || "" });
+  },
+  iapCancel(sku, reason = "cancelled"){
+    analytics.log("iap_cancelled", { sku, reason });
+  },
+  offerShown(offerId, context = ""){
+    analytics.log("offer_shown", { offer_id: offerId, context });
+  },
+  offerAccepted(offerId, method = "ad"){
+    analytics.log("offer_accepted", { offer_id: offerId, method });
+  },
+  offerDeclined(offerId, reason = "user"){
+    analytics.log("offer_declined", { offer_id: offerId, reason });
+  },
+  sessionQuitDifficulty(score, fillRatio, linesCleared){
+    analytics.log("session_quit_difficulty", { score, fill_pct: Math.round((fillRatio || 0) * 100), lines: linesCleared || 0 });
   },
   memoryStart(level){
     analytics.log("memory_mode_start", { level });
