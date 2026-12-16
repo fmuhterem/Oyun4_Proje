@@ -2067,18 +2067,9 @@ window.addEventListener("resize", () => { cachedCanvasRect = renderer.domElement
 let dragFpsN = 0, dragFpsAcc = 0, dragFpsMax = 0; // ?debug drag frame-time stats
 let dragJSAcc = 0, dragJSMax = 0, dragJSN = 0, dragRenAcc = 0, dragRenMax = 0, dragRenN = 0;
 
-const DRAG_DPR_CAP = (() => { const v = parseFloat(new URLSearchParams(location.search).get("dragdpr") || ""); return v > 0 ? v : 1.25; })(); // ?dragdpr=N overrides for device A/B measurement
-let dragDprActive = false;
-function effDpr(){ return dragDprActive ? Math.min(dynDpr, DRAG_DPR_CAP) : dynDpr; }
-function setDragDpr(on){
-  if(on === dragDprActive) return;
-  dragDprActive = on;
-  const target = effDpr();
-  if(Math.abs(renderer.getPixelRatio() - target) > 0.01){
-    renderer.setPixelRatio(target);
-    if (composer) composer.setSize(window.innerWidth, window.innerHeight);
-  }
-}
+// Disabled mid-drag WebGL backbuffer reallocation — resizing canvas on every touch caused 150-300ms Mali-G51 stalls!
+function effDpr(){ return dynDpr; }
+function setDragDpr(){ /* no-op: keep stable constant DPR for 0ms drag start/drop! */ }
 
 let returningPad = -1;
 function flushReturningPad(){
@@ -4797,8 +4788,9 @@ function loop(){
       logPerfAfterRender = true;
       perfFpsSample = fps;
     }
-    const minPhoneDpr = Math.min(window.devicePixelRatio || 1, 1.75);
-    if (fps < 40) {
+    const minPhoneDpr = Math.min(window.devicePixelRatio || 1, IS_MOBILE_GPU ? 1.4 : 1.5);
+    const maxPhoneDpr = profileMaxDpr(qualityProfile);
+    if (fps < 42) {
       lowFpsStreak++;
       highFpsStreak = 0;
       if (lowFpsStreak >= 2) {
@@ -4817,15 +4809,14 @@ function loop(){
           applyQualityProfile("low", true);
         }
       }
-    } else if (fps >= 55 && !DPR_LOCK) {
+    } else if (fps >= 56 && !DPR_LOCK) {
       highFpsStreak++;
       lowFpsStreak = 0;
-      const devCeil = Math.min(window.devicePixelRatio || 1, 2.0);
-      if (highFpsStreak >= 3 && dynDpr < devCeil) {
+      const devCeil = Math.min(window.devicePixelRatio || 1, maxPhoneDpr);
+      if (highFpsStreak >= 4 && dynDpr < devCeil) {
         highFpsStreak = 0;
-        dynDpr = Math.min(devCeil, Math.round((dynDpr + 0.25) * 100) / 100);
+        dynDpr = Math.min(devCeil, Math.round((dynDpr + 0.15) * 100) / 100);
         renderer.setPixelRatio(effDpr());
-        if (dynDpr > 1.75 && qualityProfile === "low") applyQualityProfile("mid", true);
         markDirty();
       }
     } else {
@@ -4967,11 +4958,14 @@ function loop(){
 
   // Dragon ALWAYS stays visibly ALIVE (even while dragging blocks!), zero freeze!
   voxelDragon.update(dt, t);
-  // Item 8: FPS cap — 60 while actively playing, 30 in menus/idle scenes; battery saver forces 30.
+  // CRITICAL FIX: NEVER throttle 60 FPS against (1/60) — a 16.5ms vsync frame is < 16.67ms and caused permanent 30fps judder!
+  // Only apply frame-skipping when explicitly capped at 30 FPS (battery saver or menu idle).
   const capFps = (powerSaver || state !== "playing") ? 30 : 60;
-  _frameAccum += rawDt;
-  if (_frameAccum < 1 / capFps) return;
-  _frameAccum = 0;
+  if (capFps < 60) {
+    _frameAccum += rawDt;
+    if (_frameAccum < (1 / capFps) - 0.002) return;
+    _frameAccum = 0;
+  }
   if (!hasActivity && (Math.floor(t * 30) === Math.floor((t - dt) * 30))) return;
   renderDirty = false;
 
