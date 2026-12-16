@@ -315,18 +315,6 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
   eggGrp.visible = false;
   root.add(eggGrp);
 
-  // Separate additive Fever Aura Halo Ring (NEVER changes dragon's own skin color during Fever!)
-  const auraGeo = new THREE.RingGeometry(0.68, 1.04, 20);
-  auraGeo.rotateX(-Math.PI / 2);
-  const auraMat = new THREE.MeshBasicMaterial({
-    color: 0xffd24a, transparent: true, opacity: 0.72, side: THREE.DoubleSide,
-    depthWrite: false, blending: THREE.AdditiveBlending
-  });
-  const feverAura = new THREE.Mesh(auraGeo, auraMat);
-  feverAura.position.y = 0.08;
-  feverAura.visible = false;
-  root.add(feverAura);
-
   // Single THREE.Points mouth spark/ember vortex (max 48, used for inhale + billowing fire sparks — NO rigid straight cone!)
   const F_MAX = 48;
   const fPos = new Float32Array(F_MAX * 3);
@@ -362,10 +350,8 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
   let evoMode = false;
   let blinkT = 3.2;
   let baseY = 0;
-  let feverBoost = false;
   let sadMode = false;
   let breathTheme = null;
-  let feverSparkAcc = 0;
   const _mouthW = new THREE.Vector3();
   const _mouthDir = new THREE.Vector3();
   const _targetV = new THREE.Vector3();
@@ -441,7 +427,6 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
     getMouthPose,
     firePts,
     eggGrp,
-    feverAura,
     grabMesh,
     removeFromScene(){
       scene.remove(root);
@@ -497,11 +482,8 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
         }
       }
     },
-    // Fever NEVER alters the dragon's skin color — uses the separate golden Fever Aura halo + sparks!
-    setFever(on){
-      feverBoost = !!on;
-      feverAura.visible = feverBoost;
-    },
+    // Fever FX lives on the BOARD now — the dragon itself stays completely clean (no aura, no color change)
+    setFever(){ /* no-op: fever visuals are board-side */ },
     setSad(on){
       sadMode = !!on;
       if (sadMode) { flight = null; hopT = 0; }
@@ -593,7 +575,7 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
         if (fireAnim) { fireAnim.phase = 1; fireAnim.age = 0; }
       }, false);
     },
-    isActive(){ return hopT > 0 || angryT > 0 || fireCount > 0 || !!flight || !!fireAnim || !!clawAnim || feverBoost; },
+    isActive(){ return hopT > 0 || angryT > 0 || fireCount > 0 || !!flight || !!fireAnim || !!clawAnim; },
     maybeRoam(dt, allowRoam){
       if (!allowRoam || flight || fireAnim || clawAnim || perches.length < 2 || (evoMode && evoStage === 0)) return false;
       roamTimer -= dt;
@@ -900,13 +882,7 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
         }
       }
 
-      // 3) Lively living-dragon motion + Separate Fever Aura Ring pulse (dragon body color NEVER mutated by Fever!)
-      if (feverBoost) {
-        const ps = 0.92 + Math.sin(t * 7.5) * 0.14;
-        feverAura.scale.set(ps, ps, 1);
-        feverAura.rotation.z = t * 2.4;
-        auraMat.opacity = 0.52 + Math.sin(t * 9.0) * 0.22;
-      }
+      // 3) Lively living-dragon motion (Fever visuals live on the board — dragon stays clean)
       if (angryT > 0) {
         angryT = Math.max(0, angryT - dt);
         root.rotation.z = Math.sin(t * 38) * 0.12 * Math.min(1, angryT);
@@ -917,13 +893,13 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
       }
       const isAngry = angryT > 0;
       const isClaw = !!clawAnim;
-      const breath = Math.sin(t * (isAngry ? 9.0 : (feverBoost ? 4.5 : 2.6)));
+      const breath = Math.sin(t * (isAngry ? 9.0 : 2.6));
       body.scale.set(1 + breath * 0.025, 1 + breath * (isAngry ? 0.07 : 0.042), 1 + breath * 0.025);
       if (!isClaw) {
         armL.rotation.x = Math.sin(t * 2.6) * 0.08;
         armR.rotation.x = Math.sin(t * 2.6 + 0.6) * 0.08;
       }
-      tail.rotation.y = Math.sin(t * (isFlying || isAngry || isClaw ? 10.5 : (feverBoost ? 5.2 : 3.2))) * (isFlying || isAngry || isClaw ? 0.46 : 0.30);
+      tail.rotation.y = Math.sin(t * (isFlying || isAngry || isClaw ? 10.5 : 3.2)) * (isFlying || isAngry || isClaw ? 0.46 : 0.30);
       tail.rotation.x = isFlying ? -0.15 : Math.sin(t * 1.8) * 0.06;
 
       // Clear visible wing flapping at rest AND strong deep wingstrokes while flying, clawing or angry!
@@ -931,7 +907,7 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
         ? (-0.28 + Math.sin(t * 1.4) * 0.05)
         : (isFlying || isAngry || isClaw)
           ? Math.sin(t * 24) * 0.65
-          : (Math.sin(t * (feverBoost ? 8.5 : 3.6)) * (feverBoost ? 0.36 : 0.26) + (hopT > 0 ? Math.sin(t * 22) * 0.42 : 0));
+          : (Math.sin(t * 3.6) * 0.26 + (hopT > 0 ? Math.sin(t * 22) * 0.42 : 0));
       wingL.rotation.z =  0.18 + flap;
       wingR.rotation.z = -0.18 - flap;
       wingL.rotation.y = isFlying ? Math.cos(t * 22) * 0.16 : Math.cos(t * 3.6) * 0.06;

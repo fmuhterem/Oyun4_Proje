@@ -1,4 +1,6 @@
 // Persistent save state + Economy Engine (economy.json) + Google Play Billing (IAP) & AdMob.
+import { Capacitor } from "@capacitor/core";
+import { Preferences } from "@capacitor/preferences";
 import { LANGS, setLang, getLang } from "./i18n.js";
 import { IAP_PRODUCTS, signReceipt } from "./iap_config.js";
 import { ADMOB_CONFIG, getAdUnitId } from "./admob_config.js";
@@ -7,8 +9,6 @@ import { GAME_CONFIG } from "./game_config.js";
 import ECONOMY from "./economy.json";
 export { IAP_PRODUCTS, ECONOMY };
 
-const KEY = "rocketblock_save_v1";
-const LEGACY_KEY = "gumballfarm_save_legacy";
 export const BOOSTER_IDS = ["hammer", "undo", "rotate", "refresh", "dragonFire", "dragonClaw"];
 
 export const DRAGON_SKINS = [
@@ -117,11 +117,114 @@ export function feedDragonEvo(linesCleared, isCombo = false){
   return { leveledUp, prevStage, newStage: e.stage, xpGained, info: EVO_STAGES[e.stage] };
 }
 
-export function load(){
+// ---------------- Item 1: Crash-Safe Persistent SaveManager ----------------
+// Envelope: { v:schema, c:FNV1a(payload), p:"<json>" } stored under KEY (+ KEY_BAK previous-good copy).
+// Native: Capacitor Preferences (survives localStorage wipes). Web/dev: localStorage fallback.
+// First launch migrates legacy localStorage data into Preferences automatically.
+const KEY = "rocketblock_save_v2";
+const KEY_BAK = KEY + "_bak";
+const LEGACY_KEY = "gumballfarm_save_legacy";
+const LS_KEY = "rocketblock_save_v1";
+const SCHEMA_VERSION = 2;
+const _isNative = typeof window !== "undefined" && !!(Capacitor.isNativePlatform && Capacitor.isNativePlatform());
+
+function _cksum(s){
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return ("0000000" + h.toString(16)).slice(-8);
+}
+function _pack(d){
+  const p = JSON.stringify(d);
+  return JSON.stringify({ v: SCHEMA_VERSION, c: _cksum(p), p });
+}
+function _unpack(raw){
   try{
-    const raw = localStorage.getItem(KEY) || localStorage.getItem(LEGACY_KEY);
-    if(raw){ const d = JSON.parse(raw); Object.assign(save, d); }
-  }catch(e){}
+    const e = JSON.parse(raw);
+    if (!e || e.v !== SCHEMA_VERSION || typeof e.p !== "string") return null;
+    if (_cksum(e.p) !== e.c) return null;
+    const d = JSON.parse(e.p);
+    return (d && typeof d === "object") ? d : null;
+  }catch(_){ return null; }
+}
+async function _prefGet(k){
+  if (_isNative){
+    try{ const r = await Preferences.get({ key: k }); if (r && r.value != null) return r.value; }catch(_){}
+  }
+  try{ return localStorage.getItem(k); }catch(_){ return null; }
+}
+async function _prefSet(k, v){
+  if (_isNative){
+    try{ await Preferences.set({ key: k, value: v }); return; }catch(_){}
+  }
+  try{ localStorage.setItem(k, v); }catch(_){}
+}
+async function _prefRemove(k){
+  if (_isNative){
+    try{ await Preferences.remove({ key: k }); }catch(_){}
+  }
+  try{ localStorage.removeItem(k); }catch(_){}
+}
+
+let _persistTimer = null;
+let _writeChain = Promise.resolve();
+let _lastGoodRaw = null;
+// Serialize once, checksum, then write PRIMARY + rotate BACKUP (previous good) —
+// a kill mid-write can never lose the last good snapshot.
+function flushPersist(){
+  if (_persistTimer){ clearTimeout(_persistTimer); _persistTimer = null; }
+  save.lang = getLang();
+  let raw = null;
+  try{ raw = _pack(save); }catch(_){ return; }
+  const prev = _lastGoodRaw, next = raw;
+  _lastGoodRaw = next;
+  _writeChain = _writeChain.then(async () => {
+    try{
+      if (prev != null) await _prefSet(KEY_BAK, prev);
+      await _prefSet(KEY, next);
+    }catch(_){}
+  });
+}
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", flushPersist);
+  window.addEventListener("beforeunload", flushPersist);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushPersist(); });
+}
+export function persist(immediate = false){
+  save.lang = getLang();
+  if (immediate){ flushPersist(); return; }
+  if (_persistTimer) clearTimeout(_persistTimer);
+  _persistTimer = setTimeout(flushPersist, 400); // 400ms debounce — no big sync writes on the main thread
+}
+
+export async function load(){
+  let data = null;
+  const raw = await _prefGet(KEY);
+  if (raw) data = _unpack(raw);
+  if (!data){
+    const bak = await _prefGet(KEY_BAK);
+    if (bak) data = _unpack(bak);
+  }
+  if (!data){
+    // First-run migration: legacy localStorage -> Preferences (native) or same keys (web)
+    try{
+      const lr = localStorage.getItem(LS_KEY) || localStorage.getItem(LEGACY_KEY);
+      if (lr){
+        const d = JSON.parse(lr);
+        if (d && typeof d === "object"){
+          data = d;
+          const packed = _pack(d);
+          await _prefSet(KEY, packed);
+          await _prefSet(KEY_BAK, packed);
+          _lastGoodRaw = packed;
+        }
+      }
+    }catch(_){}
+  }
+  if (data) Object.assign(save, data);
+  // Defensive: a torn/corrupt mid-run snapshot must never brick the boot
+  if (save.run && (!save.run.snap || !Array.isArray(save.run.snap.grid) || !Array.isArray(save.run.snap.tray))) save.run = null;
+  if (!save.run) delete save.run;
+  _lastGoodRaw = (await _prefGet(KEY)) || _lastGoodRaw;
   // Auto-detect device language if user has not explicitly chosen one yet (Item 4)
   setLang(save.lang && LANGS.includes(save.lang) ? save.lang : "");
   save.sessionStartAt = Date.now();
@@ -140,27 +243,11 @@ export function load(){
     save.boosters.dragonFire = Math.max(save.boosters.dragonFire || 0, 2);
   }
   syncEconomyDay();
-  persist();
-}
-// Debounced async persistence: prevents synchronous localStorage disk I/O from stalling UI thread during active match/explosions!
-let _persistTimer = null;
-function flushPersist(){
-  if (_persistTimer) { clearTimeout(_persistTimer); _persistTimer = null; }
-  save.lang = getLang();
-  try{ localStorage.setItem(KEY, JSON.stringify(save)); }catch(e){}
-}
-if (typeof window !== "undefined") {
-  window.addEventListener("pagehide", flushPersist);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushPersist(); });
-}
-export function persist(immediate = false){
-  save.lang = getLang();
-  if (immediate) { flushPersist(); return; }
-  if (_persistTimer) clearTimeout(_persistTimer);
-  _persistTimer = setTimeout(flushPersist, 900);
+  persist(true);
 }
 export function resetSave(){
-  localStorage.removeItem(KEY); localStorage.removeItem(LEGACY_KEY);
+  _prefRemove(KEY); _prefRemove(KEY_BAK); _prefRemove(LS_KEY); _prefRemove(LEGACY_KEY);
+  _lastGoodRaw = null;
   Object.assign(save, {
     unlockedLevel:1, stars:{}, claimedChests:{}, gold:200,
     boosters:{ ...ECONOMY.boosterStartCharges }, village:[], piggyFilled:false,
@@ -173,7 +260,7 @@ export function resetSave(){
     dragonPass:false, dragonPassClaims:[], wheelDay:"", noAds:false, consecLoss:{level:0,count:0},
     _clockFloor:0, _econDay:"", dailyLoginDay:"", streakDay:0, streakLastClaimDay:"", streakDoubleDay:"",
     wheelFreeDay:"", wheelAdSpinsToday:0, lastGrandPrizeAt:0, adFreeUntil:0, freeBoostersToday:{},
-    adBoosterCountsToday:{}, dailyBonusDay:"", dailyChestDay:"", hasPurchased:false, gamesPlayed:0, sessionsCount:1
+    adBoosterCountsToday:{}, dailyBonusDay:"", dailyChestDay:"", hasPurchased:false, gamesPlayed:0, sessionsCount:1, run:null
   });
   setLang(GAME_CONFIG.defaultLang || "tr"); persist(true);
 }

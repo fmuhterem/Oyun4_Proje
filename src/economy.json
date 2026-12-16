@@ -8,7 +8,7 @@
   },
   "boosterAdDailyLimitPerType": 5,
   "freeDailyBoosterCapPerType": 2,
-  "undoMaxPerGame": 3,
+  "undoPerGame": 3,
   "dailyLoginBoosters": {
     "hammer": 1,
     "undo": 1,
