@@ -28,7 +28,7 @@ import {
   BOARD_DEFS, boardThemeOwned, boardThemeRentInfo, rentBoardTheme, ownBoardTheme,
   selectBoardTheme, activeBoardThemeId, rentInfo, rentUsedToday,
   canClaimDailyLogin, claimDailyLoginReward, hasAnyDailyNotification,
-  getBoosterAdState, recordBoosterAdUse, calcRunGold, buyDragonFeedWithGold, openMysteryChestWithGold,
+  getBoosterAdState, addFeatureViaAd, calcRunGold, buyDragonFeedWithGold, openMysteryChestWithGold,
   EVO_STAGES, ensureEvo, feedDragonEvo
 } from "./save.js";
 import { createDailyController } from "./daily_ui.js";
@@ -695,7 +695,7 @@ function spawnRocket(c, r, colorIdx, delay = 0, isCombo = false, popPts = 0, sty
 
 function updateActiveRockets(dt){
   if (!activeRockets.length) return;
-  const isLow = qualityProfile === "low";
+  const isLow = qualityProfile === "low" || powerSaver; // Item 8: battery saver halves particle emission too
   for(let i = activeRockets.length - 1; i >= 0; i--){
     const rk = activeRockets[i];
     rk.age += dt;
@@ -1003,11 +1003,20 @@ function tickFeverBoardFx(t, dt){
     env = Math.min(1, feverFxAge / 0.45);
     if (feverTimer < 0.9) env *= Math.max(0, feverTimer / 0.9);
   }
-  feverRing.visible = env > 0.01;
-  if (feverRing.visible) {
-    const pulse = 0.5 + 0.5 * Math.sin(t * 5.2);
-    feverRingMat.opacity = env * (0.32 + pulse * 0.30);
-    feverRing.scale.setScalar(1 + pulse * 0.022);
+  // Frame comet: bright light gliding along the frame edge between the 4 corner gems
+  feverComet.visible = env > 0.01;
+  boardAPI.setFeverEnv(env);
+  if (feverComet.visible) {
+    const u = (feverFxAge / 2.6) * 4; // one full lap ~2.6s
+    feverCometPose(u);
+    feverComet.position.set(_fvCometPos.x, BOARD_Y + 0.34 + Math.sin(u * Math.PI) * 0.02, BOARD_Z + _fvCometPos.z);
+    const pulse = 0.75 + 0.25 * Math.sin(t * 9.0);
+    feverComet.material.opacity = env * 0.9 * pulse;
+    feverComet.scale.setScalar(env * (0.9 + 0.35 * pulse));
+    feverComet.rotation.y = u * Math.PI * 0.5;
+  } else {
+    boardAPI.setFeverEnv(0);
+    if (ghostEdgeInst.count === 64 && lastGhostKey === "") ghostEdgeInst.count = 0;
   }
   // Dragon breathes skin-colored fire upward from the mouth (~1.2s, reuses rocketParticles pool)
   if (feverBreathT > 0) {
@@ -1023,29 +1032,6 @@ function tickFeverBoardFx(t, dt){
         0.55 + Math.random() * 0.25, 0.55 + Math.random() * 0.25, col
       );
     }
-  }
-  // Gentle cell-edge pulse on all 64 cells (reuses ghostEdgeInst — zero extra draw calls).
-  // Skips while dragging / ghost highlight / perfect-clear wave own the buffer.
-  if (on && env > 0.05 && !drag && lastGhostKey === "" && ghostEdgeInst.count === 0) {
-    const pulse = env * (0.30 + 0.30 * (0.5 + 0.5 * Math.sin(t * 4.6)));
-    _bCol.setHex(0xffc23d).multiplyScalar(pulse);
-    let e = 0;
-    for (let r = 0; r < SIZE; r++) {
-      for (let c = 0; c < SIZE; c++) {
-        _bDummy.position.set((c - (SIZE - 1) / 2) * CELL, BOARD_Y - 0.08, (r - (SIZE - 1) / 2) * CELL + BOARD_Z);
-        _bDummy.rotation.set(0, 0, 0);
-        _bDummy.scale.setScalar(1.02);
-        _bDummy.updateMatrix();
-        ghostEdgeInst.setMatrixAt(e, _bDummy.matrix);
-        ghostEdgeInst.setColorAt(e, _bCol);
-        e++;
-      }
-    }
-    ghostEdgeInst.count = e;
-    ghostEdgeInst.instanceMatrix.needsUpdate = true;
-    if (ghostEdgeInst.instanceColor) ghostEdgeInst.instanceColor.needsUpdate = true;
-  } else if (!on && ghostEdgeInst.count === 64 && lastGhostKey === "") {
-    ghostEdgeInst.count = 0;
   }
   if (on) feverFxAge += dt;
 }
@@ -1164,7 +1150,7 @@ function triggerPerfectClear(){
   perfectFX.x2Claimed = false;
 
   // Immediate dual-side firework / star / confetti burst from left & right!
-  const isLow = qualityProfile === "low";
+  const isLow = qualityProfile === "low" || powerSaver; // Item 8: battery saver halves particle emission too
   const confettiCols = [0xE5252A, 0x1E6FFF, 0x17B26A, 0xFFC800, 0xFF8A00, 0xB02BE0, 0x00B8D9];
   const burstN = isLow ? 10 : 20;
   for (const side of [-1, 1]) {
@@ -1206,7 +1192,7 @@ function updatePerfectFX(dt){
   if (!perfectFX.active) return;
   perfectFX.age += dt;
   const tP = perfectFX.age;
-  const isLow = qualityProfile === "low";
+  const isLow = qualityProfile === "low" || powerSaver; // Item 8: battery saver halves particle emission too
   // Animate +score & +gold counter smoothly over first 0.75s
   if (tP <= 0.82 && $("pfBonus")) {
     const p = Math.min(1, tP / 0.75);
@@ -1626,19 +1612,29 @@ for (let i = 0; i < 64; i++) ghostEdgeInst.setColorAt(i, _bCol);
 if (ghostEdgeInst.instanceColor) ghostEdgeInst.instanceColor.setUsage(THREE.DynamicDrawUsage);
 scene.add(ghostEdgeInst);
 
-// Fever board aura: ONE additive ring flowing around the gold frame (+1 draw call max).
-// Cell-edge pulse reuses ghostEdgeInst (already-budgeted InstancedMesh, 0 extra calls).
-const feverRingGeo = new THREE.RingGeometry(boardAPI.outerW / 2 + 0.05, boardAPI.outerW / 2 + 0.42, 72);
-feverRingGeo.rotateX(-Math.PI / 2);
-const feverRingMat = new THREE.MeshBasicMaterial({
-  color: 0xffb02e, transparent: true, opacity: 0, side: THREE.DoubleSide,
-  depthWrite: false, blending: THREE.AdditiveBlending
-});
-const feverRing = new THREE.Mesh(feverRingGeo, feverRingMat);
-feverRing.position.set(0, BOARD_Y - 0.36, BOARD_Z);
-feverRing.renderOrder = 4;
-feverRing.visible = false;
-scene.add(feverRing);
+// Fever board FX: ONE additive "comet" gliding along the frame perimeter (+1 draw call max).
+// Corner gems glow via boardAPI.setFeverEnv (uniform/transform only, +0 draw calls).
+const FEVER_COMET_H = boardAPI.outerW / 2 + 0.42;
+const feverComet = new THREE.Mesh(
+  new THREE.OctahedronGeometry(0.10, 0),
+  new THREE.MeshBasicMaterial({
+    color: 0xffc23d, transparent: true, opacity: 0, depthWrite: false,
+    blending: THREE.AdditiveBlending
+  })
+);
+feverComet.visible = false;
+feverComet.renderOrder = 4;
+scene.add(feverComet);
+const _fvCometPos = new THREE.Vector3();
+function feverCometPose(u){ // u in [0,4): perimeter of square frame, CCW from front-left corner
+  const h = FEVER_COMET_H;
+  const k = u % 4;
+  if (k < 1)      _fvCometPos.set(-h + k * 2 * h, 0, -h);
+  else if (k < 2) _fvCometPos.set( h, 0, -h + (k - 1) * 2 * h);
+  else if (k < 3) _fvCometPos.set( h - (k - 2) * 2 * h, 0,  h);
+  else            _fvCometPos.set(-h, 0,  h - (k - 3) * 2 * h);
+  return _fvCometPos;
+}
 
 // Pre-allocated scratch arrays for line-clear preview (ZERO GC!)
 const _rowFill = new Uint8Array(SIZE);
@@ -2358,7 +2354,10 @@ function openRefillOffer(name){
       adBtn.textContent = `${t("watchAd")}: +1 ${t(name)} (${adSt.used}/${adSt.limit})`;
     } else if (!adReady) {
       adBtn.disabled = true;
-      adBtn.textContent = `${t("watchAd")}: +1 ${t(name)} · ${t("notReady")}`;
+      const _st = ads.rewardedStatus();
+      adBtn.textContent = _st === "loading" || _st === "showing"
+        ? `⏳ ${t("loading")}: +1 ${t(name)}`
+        : `${t("watchAd")}: +1 ${t(name)} · ${t("notReady")}`;
     } else {
       const left = Math.max(0, (adSt.limit || 0) - (adSt.used || 0));
       adBtn.disabled = false;
@@ -2681,7 +2680,7 @@ function checkSpaceOffer(){
   const adReady = ads.isRewardedReady();
   if (adBtn) {
     adBtn.disabled = !adReady;
-    adBtn.textContent = adReady ? `▶ ${t("spaceAd")}` : `▶ ${t("notReady")}`;
+    adBtn.textContent = adBtnLabel("spaceAd");
   }
   const pSt = iap.getPriceState("space_clear_pack");
   const buyBtn = $("btnSpaceBuy");
@@ -2713,6 +2712,7 @@ let _appliedDragonSkin = null;
 syncBoardTheme(); // Item 2: apply persisted board theme at boot (state==menu -> immediate)
 let pendingBgRevert = false;
 setInterval(() => {
+  if (document.hidden) return; // Item 8: no DOM/badge work while backgrounded
   // Rental expiry: swap immediately outside gameplay; mid-game defer to next placement
   if(drag) return;
   if(state === "playing"){ if(!bgThemeStillValid()) pendingBgRevert = true; }
@@ -3018,15 +3018,18 @@ safeClick($("btnRefillAd"), async () => {
   if (!target) return;
   const adSt = getBoosterAdState(target);
   if (!adSt.allowed) { toast(adSt.reason === "clock" ? t("clockError") : t("dailyLimitReached")); return; }
-  if (!ads.isRewardedReady()) { toast(t("notReady")); return; }
+  if (ads.rewardedStatus()==="showing") { toast(t("loading")); return; }
   const ok = await ads.showRewarded("booster_refill_" + target);
   if (ok) {
-    recordBoosterAdUse(target);
+    const g = addFeatureViaAd(target);
     ev.offerAccepted("booster_refill_" + target, "ad");
-    addBooster(target, 1);
-    closeRefillOffer(false);
-    refreshBoosterStates();
-    toast(`✅ +1 ${t(target)}`);
+    if (g.ok) {
+      closeRefillOffer(false);
+      refreshBoosterStates();
+      toast(`✅ +1 ${t(target)}`);
+    } else {
+      toast(g.reason === "feature_cap" ? t("dailyLimitReached") : t("notReady"));
+    }
   } else {
     toast(t("notReady"));
   }
@@ -3044,7 +3047,7 @@ safeClick($("btnRefillX"), () => closeRefillOffer(true));
 safeClick($("btnPerfectClose"), () => hidePerfectBanner());
 safeClick($("btnPerfectX2"), async () => {
   if (perfectFX.x2Claimed) return;
-  if (!ads.isRewardedReady()) { toast(t("notReady")); return; }
+  if (ads.rewardedStatus()==="showing") { toast(t("loading")); return; }
   const ok = await ads.showRewarded("perfect_clear_x2");
   if (ok) {
     perfectFX.x2Claimed = true;
@@ -3065,7 +3068,7 @@ safeClick($("btnSpaceDismiss"), () => {
   ev.offerDeclined("space_tight");
 });
 safeClick($("btnSpaceAd"), async () => {
-  if (!ads.isRewardedReady()) { toast(t("notReady")); return; }
+  if (ads.rewardedStatus()==="showing") { toast(t("loading")); return; }
   const ok = await ads.showRewarded("space_tight_2rows");
   if (ok) {
     hideSpaceOffer();
@@ -3095,7 +3098,7 @@ safeClick($("btnSpaceBuy"), async () => {
 // Single Game-Over Continue & x2 Coin buttons
 safeClick($("btnGoContinueAd"), async () => {
   if (continueAdUsed) return;
-  if (!ads.isRewardedReady()) { toast(t("notReady")); return; }
+  if (ads.rewardedStatus()==="showing") { toast(t("loading")); return; }
   const ok = await ads.showRewarded("gameover_continue");
   if (ok) {
     continueAdUsed = true;
@@ -3114,7 +3117,7 @@ safeClick($("goPackStrip"), () => {
 });
 safeClick($("btnGoDoubleCoins"), async () => {
   if (doubleCoinUsed) return;
-  if (!ads.isRewardedReady()) { toast(t("notReady")); return; }
+  if (ads.rewardedStatus()==="showing") { toast(t("loading")); return; }
   const bonus = Math.max(25, runCoinsEarned);
   const ok = await ads.showRewarded("gameover_double_coins");
   if (ok) {
@@ -3223,7 +3226,7 @@ function gameOver(){
   if (adCard) adCard.style.display = continueAdUsed ? "none" : "";
   if (cAd) {
     cAd.disabled = !adReady;
-    cAd.textContent = adReady ? `▶ ${t("watchAd")}` : `▶ ${t("notReady")}`;
+    cAd.textContent = adBtnLabel();
   }
   // İkincil teklif şeridi: sadece başlangıç paketi alınmamışsa VE son 3 oyunda gösterilmediyse
   const strip = $("goPackStrip");
@@ -3245,7 +3248,7 @@ function gameOver(){
     dBtn.disabled = doubleCoinUsed || !adReady;
     dBtn.textContent = doubleCoinUsed
       ? `✔ +${runCoinsEarned} 🪙`
-      : (adReady ? `▶ ${t("doubleCoinsAd")} (+${fmtNum(runCoinsEarned)} 🪙)` : `▶ ${t("notReady")}`);
+      : adBtnLabel("doubleCoinsAd", ` (+${fmtNum(runCoinsEarned)} 🪙)`);
   }
   persist(true); // Item 1: game-over is a critical event — flush immediately
   ev.gameOver && setTimeout(() => ev.gameOver(score, best), 0);
@@ -3311,7 +3314,7 @@ function animateGoScore(target, isRecord){
   step();
   if (isRecord) {
     // Reuse the pooled confetti burst (zero new draw calls)
-    const isLow = qualityProfile === "low";
+    const isLow = qualityProfile === "low" || powerSaver; // Item 8: battery saver halves particle emission too
     const cols = [0xFFC800, 0xFF8A00, 0x1E6FFF, 0x17B26A, 0xE5252A, 0xB02BE0];
     const n = isLow ? 8 : 16;
     for (let k = 0; k < n; k++) {
@@ -3333,6 +3336,29 @@ let previewKind = "dragon";
 let previewId = null;
 let shopTab = "boosters";
 let shopDirty = true;
+
+// Item 3: rewarded-ad button label reflects the REAL load state (ready / loading / failed)
+function adBtnLabel(baseKey = "watchAd", suffix = ""){
+  const st = ads.rewardedStatus();
+  if (st === "ready") return `▶ ${t(baseKey)}${suffix}`;
+  if (st === "loading" || st === "showing") return `⏳ ${t("loading")}`;
+  if (ads.rewardedFailCount() >= 3) return `⚠ ${t("adLoadFail")}`;
+  return `▶ ${t("notReady")}`;
+}
+// Re-render open shop/daily UI when the rewarded ad state flips (loaded / failed / showing)
+window.addEventListener("rb:adstate", () => {
+  if ($("shopOverlay") && $("shopOverlay").classList.contains("show")) renderShop();
+  if (typeof dailyUI !== "undefined" && dailyUI && dailyUI.render && $("dailyOverlay") && $("dailyOverlay").classList.contains("show")) dailyUI.render();
+});
+
+// Item 2: brick-style info strip on cosmetic tabs — highlighted for the first 3 shop opens, plain after
+function previewHintEl(){
+  const hi = ((save.shopHintSeen || 0) <= 3);
+  const el = document.createElement("div");
+  el.className = "shop-hint-strip" + (hi ? " hi" : "");
+  el.textContent = hi ? t("shopPreviewHintHi") : t("shopPreviewHint");
+  return el;
+}
 
 function renderShop(){
   shopDirty = false;
@@ -3431,12 +3457,17 @@ function renderShop(){
       const actWrap = row.lastElementChild;
       const aBtn = document.createElement("button");
       aBtn.className = "brick-btn brick-blue small studs-2";
-      aBtn.textContent = !adSt.allowed ? `${adSt.used}/${adSt.limit}` : (adReady ? "▶ +1" : t("notReady"));
-      aBtn.disabled = !adSt.allowed || !adReady;
+      const _ast = ads.rewardedStatus();
+      aBtn.textContent = !adSt.allowed ? `${adSt.used}/${adSt.limit}` : (_ast === "ready" ? "▶ +1" : adBtnLabel());
+      aBtn.disabled = !adSt.allowed || _ast !== "ready";
       safeClick(aBtn, async () => {
-        if (!ads.isRewardedReady()) { toast(t("notReady")); return; }
+        if (ads.rewardedStatus()==="showing") { toast(t("loading")); return; }
         const ok = await ads.showRewarded("shop_" + id);
-        if (ok) { recordBoosterAdUse(id); addBooster(id, 1); sfx.coin(); toast(`+1 ${t(id)}`); refreshBoosterStates(); renderShop(); }
+        if (ok) {
+          const g = addFeatureViaAd(id);
+          if (g.ok) { sfx.coin(); toast(`+1 ${t(id)}`); refreshBoosterStates(); renderShop(); }
+          else toast(g.reason === "feature_cap" ? t("dailyLimitReached") : t("notReady"));
+        }
         else toast(t("notReady"));
       });
       const pBtn = document.createElement("button");
@@ -3453,16 +3484,17 @@ function renderShop(){
   if (shopTab === "dragon") {
     const dg = document.createElement("div");
     dg.className = "shop-grid3";
+    body.appendChild(previewHintEl());
     const active = getActiveSkin();
-    const skinPrice = iap.getPriceState("skin_unlock");
     for (const s of DRAGON_SKINS) {
       const owned = isSkinOwned(s.id);
       const sel = active === s.id;
       const ri = rentInfo("dragon", s.id);
       const tile = document.createElement("div");
       tile.className = "skin-tile" + (sel ? " active" : "");
-      const stTxt = sel ? "✔ " + t("active") : owned ? "✔ " + t("owned") : ri.active ? "⏳ " + fmtRentLeft(ri.hoursLeft) : skinPrice.text;
-      tile.innerHTML = `<div class="skin-orb" style="background:radial-gradient(circle at 35% 30%,#fff8,#fff0 30%,${s.swatch} 75%)"></div>
+      // Item 2: card = visual + name + status badge ONLY (no price); price/actions live in the preview
+      const stTxt = sel ? "✔ " + t("active") : ri.active ? "⏳ " + fmtRentLeft(ri.hoursLeft) : owned ? "✔ " + t("foreverBadge") : t("locked");
+      tile.innerHTML = `<span class="tile-eye">👁</span><div class="skin-orb" style="background:radial-gradient(circle at 35% 30%,#fff8,#fff0 30%,${s.swatch} 75%)"></div>
         <div class="skin-lbl">${getLang() === "tr" ? s.nameTr : s.nameEn}</div>
         <div class="skin-st">${stTxt}</div>`;
       safeClick(tile, () => openPreview("dragon", s.id));
@@ -3482,16 +3514,17 @@ function renderShop(){
 
     const bg = document.createElement("div");
     bg.className = "shop-grid3";
+    body.appendChild(previewHintEl());
     const bActive = getBlockSkin();
-    const premPrice = iap.getPriceState("block_skin_unlock");
     for (const s of SKIN_LIST) {
       const owned = isBlockSkinOwned(s.id);
       const sel = bActive === s.id;
       const ri = rentInfo("block", s.id);
       const tile = document.createElement("div");
       tile.className = "skin-tile" + (sel ? " active" : "");
-      let stTxt = sel ? ("✔ " + t("active")) : (owned ? ("✔ " + t("owned")) : (ri.active ? ("⏳ " + fmtRentLeft(ri.hoursLeft)) : (s.access === "gold" ? `🪙 ${fmtNum(s.price)}` : premPrice.text)));
-      tile.innerHTML = `<div class="skin-orb" style="background:radial-gradient(circle at 32% 28%,#fff9,#fff0 32%,${s.swatch} 74%)"></div>
+      // Item 2: status badge only — gold/IAP prices moved into the preview panel
+      let stTxt = sel ? ("✔ " + t("active")) : (ri.active ? ("⏳ " + fmtRentLeft(ri.hoursLeft)) : (owned ? ("✔ " + t("owned")) : t("locked")));
+      tile.innerHTML = `<span class="tile-eye">👁</span><div class="skin-orb" style="background:radial-gradient(circle at 32% 28%,#fff9,#fff0 32%,${s.swatch} 74%)"></div>
         <div class="skin-lbl">${t("bs_" + s.id)}</div>
         <div class="skin-st">${stTxt}</div>`;
       safeClick(tile, () => openPreview("block", s.id));
@@ -3504,6 +3537,7 @@ function renderShop(){
   if (shopTab === "bg") {
     const gridEl = document.createElement("div");
     gridEl.className = "shop-grid3";
+    body.appendChild(previewHintEl());
     const sel = save.bgTheme ? save.bgTheme.selected : "ejderha_dagi_magarasi";
     for (const th of listBgThemes()) {
       const owned = bgThemeOwned(th.id, th.erisim);
@@ -3513,7 +3547,7 @@ function renderShop(){
       tile.className = "skin-tile" + (isSel ? " active" : "");
       const ownedLbl = th.erisim === "free" ? t("owned") : t("foreverBadge");
       const status = isSel ? "✔ " + t("active") : (th.erisim === "free" ? t("free") : (owned ? "✔ " + ownedLbl : (ri.active ? "⏳ " + fmtRentLeft(ri.hoursLeft) : t("locked"))));
-      tile.innerHTML = `<div class="skin-orb" style="background:${th.onizleme || "#99c6ff"}"></div>
+      tile.innerHTML = `<span class="tile-eye">👁</span><div class="skin-orb" style="background:${th.onizleme || "#99c6ff"}"></div>
         <div class="skin-lbl">${getLang() === "tr" ? (th.ad || th.id) : (th.adEn || th.ad || th.id)}</div>
         <div class="skin-st">${status}</div>`;
       safeClick(tile, () => openBgPreview(th.id));
@@ -3535,6 +3569,7 @@ function renderShop(){
     // Item 2: Board Themes tab — 8 designs, 1 free + rent(+1h/ad) or permanent IAP. ZERO gold.
     const gridEl = document.createElement("div");
     gridEl.className = "shop-grid3";
+    body.appendChild(previewHintEl());
     const sel = activeBoardThemeId();
     const adReady = ads.isRewardedReady();
     for (const b of BOARD_DEFS) {
@@ -3547,7 +3582,7 @@ function renderShop(){
         : (b.erisim === "free" ? t("free")
         : (owned ? "✔ " + t("foreverBadge")
         : (ri.active ? "⏳ " + fmtRentLeft(ri.hoursLeft) : t("locked"))));
-      tile.innerHTML = `<div class="skin-orb" style="background:radial-gradient(circle at 35% 30%,#fff8,#fff0 30%,${b.swatch} 75%)"></div>
+      tile.innerHTML = `<span class="tile-eye">👁</span><div class="skin-orb" style="background:radial-gradient(circle at 35% 30%,#fff8,#fff0 30%,${b.swatch} 75%)"></div>
         <div class="skin-lbl">${getLang() === "tr" ? b.ad : (b.adEn || b.ad)}</div>
         <div class="skin-st">${status}</div>`;
       safeClick(tile, () => openPreview("board", b.id));
@@ -3670,12 +3705,12 @@ function openBgPreview(id){
   const adReady = ads.isRewardedReady();
   btnRent.style.display = (th.erisim === "rent" && !owned && !rentable) ? "" : "none";
   btnRent.disabled = !adReady || isClockTampered();
-  btnRent.textContent = adReady ? `▶ ${t("watchAd")} · +1h` : `▶ ${t("notReady")}`;
+  btnRent.textContent = adBtnLabel("watchAd"," · +1h");
   const iapKey = th.iapProductId ? Object.keys(IAP_PRODUCTS).find(k => IAP_PRODUCTS[k].sku === th.iapProductId) : null;
   const ps = iapKey ? iap.getPriceState(iapKey) : { text: "...", ready: false };
   btnBuy.style.display = (th.erisim !== "free" && !owned) ? "" : "none";
   btnBuy.disabled = !ps.ready;
-  btnBuy.textContent = ps.ready ? `💎 ${t("buy")} (${ps.text})` : "...";
+  btnBuy.textContent = ps.ready ? `💎 ${t("buy")} (${ps.text}) · ${t("foreverBadge")}` : "...";
   $("bp_status").textContent = isSel ? "✔ " + t("active") : owned ? "✔ " + (th.erisim === "free" ? t("owned") : t("foreverBadge")) : rentable ? "⏳ " + fmtRentLeft(ri.hoursLeft) : "";
   ScreenMgr.open("bgPreviewOverlay");
 }
@@ -3696,7 +3731,7 @@ safeClick($("btnBgSelect"), () => {
 safeClick($("btnBgRent"), async () => {
   if(!bgPreviewId) return;
   if(isClockTampered()){ toast(t("clockError")); return; }
-  if(!ads.isRewardedReady()){ toast(t("notReady")); return; }
+  if(ads.rewardedStatus()==="showing"){ toast(t("loading")); return; }
   const id = bgPreviewId;
   const ok = await ads.showRewarded("bg_theme_rent_" + id);
   if(!ok){ toast(t("notReady")); return; }
@@ -3762,11 +3797,11 @@ function openPreview(kind, id){
     btnEq.textContent = "✔ " + t("equip");
     btnRent.style.display = (!owned && !sel) ? "" : "none";
     btnRent.disabled = !adReady || dri.adsLeft <= 0;
-    btnRent.textContent = adReady ? `▶ ${t("watchAd")} · +1h` : `▶ ${t("notReady")}`;
+    btnRent.textContent = adBtnLabel("watchAd"," · +1h");
     const ps = iap.getPriceState("skin_unlock");
     btnBuy.style.display = (!owned && !sel) ? "" : "none";
     btnBuy.disabled = !ps.ready;
-    btnBuy.textContent = ps.ready ? `💎 ${t("buy")} (${ps.text})` : "...";
+    btnBuy.textContent = ps.ready ? `💎 ${t("buy")} (${ps.text}) · ${t("foreverBadge")}` : "...";
     const hex = parseInt(s.swatch.slice(1), 16);
     preview.showDragon(hex, id);
   } else if (kind === "board") {
@@ -3784,12 +3819,12 @@ function openPreview(kind, id){
     btnEq.textContent = "✔ " + t("equip");
     btnRent.style.display = (!owned && !sel) ? "" : "none";
     btnRent.disabled = !adReady || bri.adsLeft <= 0;
-    btnRent.textContent = adReady ? `▶ ${t("watchAd")} · +1h` : `▶ ${t("notReady")}`;
+    btnRent.textContent = adBtnLabel("watchAd"," · +1h");
     const iapKey = boardThemeIapKey(b);
     const ps = iapKey ? iap.getPriceState(iapKey) : { text: "...", ready: false };
     btnBuy.style.display = (b.erisim !== "free" && !owned) ? "" : "none";
     btnBuy.disabled = !ps.ready;
-    btnBuy.textContent = ps.ready ? `💎 ${t("buy")} (${ps.text})` : "...";
+    btnBuy.textContent = ps.ready ? `💎 ${t("buy")} (${ps.text}) · ${t("foreverBadge")}` : "...";
     preview.showBoardTheme(b);
   } else {
     const s = SKIN_LIST.find(x => x.id === id) || SKIN_LIST[0];
@@ -3818,12 +3853,12 @@ function openPreview(kind, id){
 
     btnAd.style.display = (!owned && !sel) ? "" : "none";
     btnAd.disabled = !adReady || bri.adsLeft <= 0;
-    btnAd.textContent = adReady ? `▶ ${t("watchAd")} · +1h` : `▶ ${t("notReady")}`;
+    btnAd.textContent = adBtnLabel("watchAd"," · +1h");
 
     const ps = iap.getPriceState("block_skin_unlock");
     btnBuy.style.display = (!owned && s.access === "premium") ? "" : "none";
     btnBuy.disabled = !ps.ready;
-    btnBuy.textContent = ps.ready ? `💎 ${t("buy")} (${ps.text})` : "...";
+    btnBuy.textContent = ps.ready ? `💎 ${t("buy")} (${ps.text}) · ${t("foreverBadge")}` : "...";
 
     preview.showBlockSkin(id);
   }
@@ -3850,7 +3885,7 @@ safeClick($("btnSkinEquip"), () => {
 });
 safeClick($("btnSkinRent"), async () => {
   if(!previewId) return;
-  if(!ads.isRewardedReady()){ toast(t("notReady")); return; }
+  if(ads.rewardedStatus()==="showing"){ toast(t("loading")); return; }
   if(previewKind === "dragon"){
     const ok = await ads.showRewarded("dragon_skin_rent");
     if(ok){
@@ -3909,7 +3944,7 @@ safeClick($("btnBsVoucher"), () => {
 });
 safeClick($("btnBsAd"), async () => {
   if(previewKind !== "block" || !previewId) return;
-  if(!ads.isRewardedReady()){ toast(t("notReady")); return; }
+  if(ads.rewardedStatus()==="showing"){ toast(t("loading")); return; }
   const ok = await ads.showRewarded("block_skin_rent_" + previewId);
   if(ok){
     const r = rentBlockSkin(previewId);
@@ -3952,6 +3987,7 @@ function applyDragonColor(){
 }
 function openShop(tab = null){
   const t0 = performance.now();
+  save.shopHintSeen = (save.shopHintSeen || 0) + 1; // Item 2: hint strip highlight counter (first 3 opens)
   const fromMenu = state === "menu";
   const needRebuild = shopDirty || (tab && tab !== shopTab);
   if (tab) shopTab = tab;
@@ -4230,6 +4266,20 @@ let benchFrames = 0, benchTime = 0;
 let fpsFrames = 0, fpsAcc = 0, worstDt = 0, perfHudAcc = 0, perfLogged = false;
 let lowFpsStreak = 0, highFpsStreak = 0;
 let idleSkipDone = false;
+let _frameAccum = 0;
+
+// Item 8: Battery-saver detection — Battery Status API when available; <20% & unplugged => 30 FPS cap + halved particles
+let powerSaver = false;
+try {
+  if (navigator.getBattery) {
+    navigator.getBattery().then(b => {
+      const upd = () => { powerSaver = (b.level < 0.2 && !b.charging); console.log(`[PERF] powerSaver=${powerSaver} (battery ${(b.level*100)|0}% charging=${b.charging})`); };
+      upd();
+      b.addEventListener("levelchange", upd);
+      b.addEventListener("chargingchange", upd);
+    }).catch(() => {});
+  }
+} catch(_) {}
 
 // Item 8b: Automatic First-5-Seconds Gameplay Frame-Time Spike Monitor (target worst < 40ms!)
 const first5s = { active: false, elapsed: 0, frames: 0, totalMs: 0, maxMs: 0, spikes40: 0, done: false };
@@ -4271,8 +4321,13 @@ function applyQualityProfile(p, persistProfile = true){
 document.body.classList.toggle("low-profile", qualityProfile === "low");
 
 function isSceneOccluded(){
+  // Item 1 fix: while the 3D shop preview overlay is up the render loop must stay alive —
+  // previewLive renders ONLY the scissored stage (main scene stays paused). Without this
+  // the shopOverlay entry froze the loop and previews showed a stale/black stage.
+  const skinPrev = $("skinPreviewOverlay");
+  const previewUp = !!(skinPrev && skinPrev.classList.contains("show"));
   return !!window.__adOpen || document.hidden || paused ||
-    $("shopOverlay").classList.contains("show") ||
+    (!previewUp && $("shopOverlay").classList.contains("show")) ||
     $("bgPreviewOverlay").classList.contains("show") ||
     $("dailyOverlay").classList.contains("show") ||
     $("privacyOverlay").classList.contains("show") ||
@@ -4531,6 +4586,11 @@ function loop(){
 
   // Dragon ALWAYS stays visibly ALIVE (even while dragging blocks!), zero freeze!
   voxelDragon.update(dt, t);
+  // Item 8: FPS cap — 60 while actively playing, 30 in menus/idle scenes; battery saver forces 30.
+  const capFps = (powerSaver || state !== "playing") ? 30 : 60;
+  _frameAccum += rawDt;
+  if (_frameAccum < 1 / capFps) return;
+  _frameAccum = 0;
   if (!hasActivity && (Math.floor(t * 30) === Math.floor((t - dt) * 30))) return;
   renderDirty = false;
 

@@ -125,6 +125,7 @@
   "claimed": "Alındı",
   "lockedDay": "Kilitli",
   "streakDoubleAd": "x2 Ödül (Reklam)",
+  "x2Offer": "Reklam izle: 2 katı al",
   "grandPrize": "BÜYÜK ÖDÜL",
   "spinFree": "Ücretsiz Çevir",
   "spinAd": "Ek Çevirme (Reklam)",
@@ -162,5 +163,8 @@
   "goContinueTitle": "Devam Et",
   "doubleCoinsAd": "Altını 2x yap (reklam)",
   "goPackCta": "Mağazada Aç",
-  "goAdSubShort": "Reklam izle → 3 satır temizlenir"
+  "goAdSubShort": "Reklam izle → 3 satır temizlenir",
+  "shopPreviewHint": "👁 Önizlemek için bir karta dokun — fiyat ve eylemler içeride",
+  "shopPreviewHintHi": "👁 Canlı önizleme için bir karta dokun!",
+  "adLoadFail": "Reklam yüklenemedi — daha sonra dene"
 }

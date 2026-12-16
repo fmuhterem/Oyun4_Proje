@@ -39,6 +39,10 @@ export const analytics = {
     RC.interstitialCooldownSec = await num("interstitial_cooldown_sec", RC.interstitialCooldownSec);
     RC.extraMovesCount         = await num("extra_moves_count",         RC.extraMovesCount);
     this.ready = true;
+    if (typeof window !== "undefined") {
+      window.addEventListener("pagehide", () => this.flush());
+      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") this.flush(); });
+    }
 
     // 2) Crashlytics: custom keys + a boot breadcrumb
     await safe(()=>FirebaseCrashlytics.setUserId({ userId: "player" }));
@@ -46,7 +50,28 @@ export const analytics = {
   },
 
   // ---------- custom events (publisher-required funnel + local debug ring buffer) ----------
+  // Item 8: batched native sends — queue up to 60s / 20 events, exponential backoff on failure, skip when offline
   _localLog: [],
+  _queue: [],
+  _queueTimer: null,
+  _flushFails: 0,
+  _scheduleFlush(ms){
+    if (this._queueTimer) return;
+    this._queueTimer = setTimeout(() => { this._queueTimer = null; this._flushQueue(); }, ms);
+  },
+  async _flushQueue(){
+    if (this._queueTimer) { clearTimeout(this._queueTimer); this._queueTimer = null; }
+    if (!native || !this._queue.length) { this._queue = []; return; }
+    if (typeof navigator !== "undefined" && navigator.onLine === false) { this._scheduleFlush(30000); return; }
+    const batch = this._queue.splice(0);
+    let fail = 0;
+    for (const e of batch) {
+      const r = await safe(() => FirebaseAnalytics.logEvent({ name: e.name, params: e.params }));
+      if (r === null) fail++;
+    }
+    this._flushFails = fail ? this._flushFails + 1 : 0;
+    if (fail) this._scheduleFlush(Math.min(300000, 30000 * Math.pow(2, this._flushFails - 1)));
+  },
   log(name, params = {}){
     const clean = {};
     for(const k in params){
@@ -58,8 +83,11 @@ export const analytics = {
     if(typeof window !== "undefined") window.__analyticsLog = this._localLog;
     console.log(`[ANALYTICS] ${name}`, clean);
     if(!native) return;
-    safe(()=>FirebaseAnalytics.logEvent({ name, params: clean }));
+    this._queue.push({ name, params: clean });
+    if (this._queue.length >= 20) this._flushQueue();
+    else this._scheduleFlush(60000);
   },
+  flush(){ this._flushQueue(); },
   screen(name){ if(native) safe(()=>FirebaseAnalytics.setCurrentScreen({ screenName: name })); },
   crash(msg){ if(native) safe(()=>FirebaseCrashlytics.recordException({ message: String(msg) })); },
   breadcrumb(msg){ if(native) safe(()=>FirebaseCrashlytics.log({ message: String(msg) })); },

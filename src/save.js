@@ -264,7 +264,9 @@ export function resetSave(){
     dragonPass:false, dragonPassClaims:[], wheelDay:"", noAds:false, consecLoss:{level:0,count:0},
     _clockFloor:0, _econDay:"", dailyLoginDay:"", streakDay:0, streakLastClaimDay:"", streakDoubleDay:"",
     wheelFreeDay:"", wheelAdSpinsToday:0, lastGrandPrizeAt:0, adFreeUntil:0, freeBoostersToday:{},
-    adBoosterCountsToday:{}, dailyBonusDay:"", dailyChestDay:"", hasPurchased:false, gamesPlayed:0, sessionsCount:1, run:null,
+    adBoosterCountsToday:{},
+    dailyBonusDay:"", dailyChestDay:"", hasPurchased:false, gamesPlayed:0, sessionsCount:1, run:null,
+    featureEarnedToday: {},
     boardTheme:{selected:"gold_classic",owned:["gold_classic"],all:false}, rent:{day:"",counts:{},items:{}}
   });
   setLang(GAME_CONFIG.defaultLang || "tr"); persist(true);
@@ -339,22 +341,44 @@ export function syncEconomyDay(){
     save._econDay = today;
     save.adBoosterCountsToday = {};
     save.freeBoostersToday = {};
+    save.featureEarnedToday = {};
     save.wheelAdSpinsToday = 0;
     persist();
   }
   return true;
 }
 
+// Item 4: idempotent grant — same key within dedupe window is rejected (double-callback / double-tap guard)
+export function grantOnce(key){
+  const w = (ECONOMY.rewardedAds && ECONOMY.rewardedAds.grantDedupeMs) || 10000;
+  const now = Date.now();
+  if (!Array.isArray(save._grantLog)) save._grantLog = [];
+  save._grantLog = save._grantLog.filter(g => now - g.t < w);
+  if (save._grantLog.some(g => g.k === key)) return false;
+  save._grantLog.push({ k: key, t: now });
+  return true;
+}
+// Shared per-feature daily counter across ALL sources (streak, wheel, ads)
+function featureCapLeft(id){
+  const cap = (ECONOMY.rewardedAds && ECONOMY.rewardedAds.dailyFeatureCapAllSources) || 12;
+  if (!save.featureEarnedToday) save.featureEarnedToday = {};
+  return Math.max(0, cap - (save.featureEarnedToday[id] || 0));
+}
+function noteFeatureEarned(id, n){
+  if (!save.featureEarnedToday) save.featureEarnedToday = {};
+  save.featureEarnedToday[id] = (save.featureEarnedToday[id] || 0) + n;
+}
 // Per-booster daily free cap (daily streak + wheel + combo drops <= 2/day per booster; overflow -> gold!)
 export function addFreeBoosterCapped(boosterId, count = 1){
   syncEconomyDay();
   const cap = ECONOMY.freeDailyBoosterCapPerType || 2;
   if (!save.freeBoostersToday) save.freeBoostersToday = {};
   const used = save.freeBoostersToday[boosterId] || 0;
-  const grant = Math.max(0, Math.min(count, cap - used));
+  const grant = Math.max(0, Math.min(count, cap - used, featureCapLeft(boosterId)));
   const overflow = count - grant;
   if (grant > 0) {
     save.freeBoostersToday[boosterId] = used + grant;
+    noteFeatureEarned(boosterId, grant);
     addBooster(boosterId, grant);
   }
   let fallbackGold = 0;
@@ -424,6 +448,7 @@ function applyStreakRewardPayload(rew){
 }
 
 export function claimDailyStreak(){
+  if (!grantOnce("streak-claim-" + secureLocalDay())) return { ok: false, reason: "dup" };
   const st = getDailyStreakState();
   if (st.clockError) return { ok: false, reason: "clock" };
   if (!st.ready) return { ok: false, reason: "already" };
@@ -438,6 +463,7 @@ export function claimDailyStreak(){
 }
 
 export function doubleDailyStreakWithAd(){
+  if (!grantOnce("streak-x2-" + secureLocalDay())) return { ok: false, reason: "dup" };
   const st = getDailyStreakState();
   if (st.clockError) return { ok: false, reason: "clock" };
   if (!st.canDoubleToday) return { ok: false, reason: "already" };
@@ -511,6 +537,7 @@ export function getWheelState(){
   };
 }
 export function spinWheel(isAdSpin = false){
+  if (!grantOnce("wheel-" + (isAdSpin ? "ad" : "free") + "-" + Date.now())) return { ok: false, reason: "dup" };
   const st = getWheelState();
   if (st.clockError) return { ok: false, reason: "clock" };
   if (!isAdSpin && !st.freeAvailable) return { ok: false, reason: "no_free" };
@@ -571,6 +598,17 @@ export function recordBoosterAdUse(name){
   save.adBoosterCountsToday[name] = (save.adBoosterCountsToday[name] || 0) + 1;
   persist();
   return true;
+}
+// Item 4: single rewarded ad = exactly +1 of that feature; shared daily cap across all sources
+export function addFeatureViaAd(name){
+  const st = getBoosterAdState(name);
+  if (!st.allowed) return { ok: false, reason: st.reason === "clock" ? "clock" : "limit" };
+  const n = (ECONOMY.rewardedAds && ECONOMY.rewardedAds.featureGrantCount) || 1;
+  if (featureCapLeft(name) < n) return { ok: false, reason: "feature_cap" };
+  if (!recordBoosterAdUse(name)) return { ok: false, reason: "clock" };
+  noteFeatureEarned(name, n);
+  addBooster(name, n);
+  return { ok: true, granted: n };
 }
 // Slow, balanced Run Gold calculation (~20..60 gold/run)
 export function calcRunGold(scoreNow, linesNow, maxComboNow = 0){
@@ -961,11 +999,6 @@ export const ads = {
     if(now - (save.lastInterstitialAt || 0) < ic.cooldownMs) return false;
     return (save.levelsSinceAd || 0) >= ic.gamesBetween;
   },
-  isRewardedReady(){
-    const c = this._cap();
-    if(!c) return true; // web/debug simulation always ready
-    return !!this._rewardedReady;
-  },
   _interstitialReady: false,
   async preloadInterstitial(){
     const c = this._cap(); if(!c || this._interstitialReady) return;
@@ -993,17 +1026,73 @@ export const ads = {
     ev.interstitialShown(level);
     return true;
   },
-  _rewardedReady: false,
-  _rewardedLoading: false,
+  // ---- Item 3: Robust rewarded-ad state machine ----
+  // States: idle | loading | ready | showing | error. Single in-flight load, event-driven
+  // reload on dismiss/fail, exponential backoff (2/4/8/16/32/60s) on load failures.
+  _rewardedState: "idle",
+  _rewardedFailCount: 0,
+  _rewardedLoadTimer: null,
+  _rewardedLoadingPromise: null,
+  _rewardedListenersBound: false,
+  _emitAdState(){ try{ window.dispatchEvent(new CustomEvent("rb:adstate")); }catch(_){} },
+  rewardedStatus(){ return this._cap() ? this._rewardedState : "ready"; }, // web fallback: always ready
+  rewardedFailCount(){ return this._rewardedFailCount || 0; },
+  isRewardedReady(){ return this.rewardedStatus() === "ready"; },
+  _nextRewardedBackoff(){ const b=[2000,4000,8000,16000,32000,60000]; return b[Math.min(Math.max(0,this._rewardedFailCount-1),b.length-1)]; },
+  _scheduleRewardedReload(ms){
+    if(!this._cap()) return;
+    clearTimeout(this._rewardedLoadTimer);
+    this._rewardedLoadTimer = setTimeout(() => { this._rewardedLoadTimer = null; this.preloadRewarded(); }, ms);
+  },
+  _onRewardedLoadFail(){
+    if(this._rewardedState === "showing") return;
+    this._rewardedState = "error";
+    this._rewardedFailCount++;
+    this._emitAdState();
+    this._scheduleRewardedReload(this._nextRewardedBackoff());
+  },
+  async _bindRewardedListeners(){
+    if(this._rewardedListenersBound) return;
+    this._rewardedListenersBound = true;
+    const c = this._cap(); if(!c || !c.addListener) return;
+    try{
+      c.addListener("onRewardedVideoAdLoaded", () => {
+        if(this._rewardedState !== "showing"){ this._rewardedState = "ready"; this._rewardedFailCount = 0; this._emitAdState(); }
+      });
+      c.addListener("onRewardedVideoAdFailedToLoad", () => this._onRewardedLoadFail());
+      c.addListener("onRewardedVideoAdDismissed", () => {
+        if(this._rewardedState === "showing"){ this._rewardedState = "idle"; this._scheduleRewardedReload(300); this._emitAdState(); }
+      });
+      c.addListener("onRewardedVideoAdFailedToShow", () => {
+        if(this._rewardedState === "showing"){ this._rewardedState = "idle"; this._scheduleRewardedReload(300); this._emitAdState(); }
+      });
+    }catch(_){}
+  },
   async preloadRewarded(){
     const c = this._cap();
-    if(!c || this._rewardedReady || this._rewardedLoading) return;
-    this._rewardedLoading = true;
-    try{
-      await c.prepareRewardVideoAd({ adId: getAdUnitId("rewarded") });
-      this._rewardedReady = true;
-    }catch(e){ this._rewardedReady = false; }
-    this._rewardedLoading = false;
+    if(!c) return;
+    // Item 8: no pointless ad requests while offline — retry quietly in 30s
+    if(typeof navigator !== "undefined" && navigator.onLine === false){
+      this._scheduleRewardedReload(30000);
+      return;
+    }
+    if(this._rewardedLoadingPromise) return this._rewardedLoadingPromise; // single in-flight
+    if(this._rewardedState === "ready" || this._rewardedState === "showing") return;
+    this._bindRewardedListeners();
+    this._rewardedState = "loading";
+    this._emitAdState();
+    this._rewardedLoadingPromise = (async () => {
+      try{
+        await c.prepareRewardVideoAd({ adId: getAdUnitId("rewarded") });
+        if(this._rewardedState === "loading"){ this._rewardedState = "ready"; this._rewardedFailCount = 0; }
+      }catch(e){
+        if(this._rewardedState !== "showing") this._onRewardedLoadFail();
+      }finally{
+        this._rewardedLoadingPromise = null;
+        this._emitAdState();
+      }
+    })();
+    return this._rewardedLoadingPromise;
   },
   async showRewarded(placement = "unknown"){
     const c = this._cap();
@@ -1013,18 +1102,24 @@ export const ads = {
       // Completely pause WebGL rendering while AdMob video plays so the ad NEVER freezes!
       window.__adOpen = true;
       try{
-        if(!this._rewardedReady){
-          await c.prepareRewardVideoAd({ adId });
+        this._bindRewardedListeners();
+        // Wait for any in-flight load, then ensure an ad is ready (inline prepare as last resort)
+        if(this._rewardedLoadingPromise) await this._rewardedLoadingPromise.catch(()=>{});
+        if(this._rewardedState !== "ready"){
+          this._rewardedState = "loading";
+          try{ await c.prepareRewardVideoAd({ adId }); this._rewardedState = "ready"; this._rewardedFailCount = 0; }
+          catch(e){ this._onRewardedLoadFail(); throw e; }
         }
-        this._rewardedReady = false;
-        // Wait until the rewarded ad is BOTH rewarded AND completely DISMISSED so animations (e.g. Dragon Fire) start at the EXACT moment the game resumes!
+        this._rewardedState = "showing";
+        this._emitAdState();
+        // Wait until the rewarded ad is BOTH rewarded AND completely DISMISSED so animations start the moment the game resumes!
         let earned = false, resolved = false;
         const listeners = [];
         const cleanup = () => { listeners.forEach(h => { try{ h && h.remove && h.remove(); }catch(_){} }); };
         const waitDismiss = new Promise(resolve => {
           const done = () => { if(!resolved){ resolved = true; cleanup(); resolve(); } };
           try{
-            const l1 = c.addListener && c.addListener("onRewardedVideoAdRewarded", () => { earned = true; });
+            const l1 = c.addListener && c.addListener("onRewardedVideoAdReward", () => { earned = true; });
             const l2 = c.addListener && c.addListener("onRewardedVideoAdDismissed", () => { done(); });
             const l3 = c.addListener && c.addListener("onRewardedVideoAdFailedToShow", () => { done(); });
             Promise.resolve(l1).then(h => listeners.push(h));
@@ -1036,10 +1131,10 @@ export const ads = {
         });
         await waitDismiss;
         ok = earned;
-        // Immediately preload the next rewarded ad in the background for instant future taps!
-        setTimeout(() => this.preloadRewarded(), 300);
-      }catch(e){ ok = false; this._rewardedReady = false; setTimeout(() => this.preloadRewarded(), 1500); }
-      finally { window.__adOpen = false; }
+        // Immediately queue the next rewarded ad (dismiss listener also schedules one — deduped by state)
+        this._scheduleRewardedReload(300);
+      }catch(e){ ok = false; if(this._rewardedState !== "showing"){ this._onRewardedLoadFail(); } this._rewardedState = "idle"; }
+      finally { window.__adOpen = false; this._emitAdState(); }
     } else {
       await new Promise(r=>setTimeout(r,650)); // web demo simulation
       ok = true;

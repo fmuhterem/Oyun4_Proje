@@ -3,7 +3,7 @@ import {
   save, ads,
   getDailyStreakState, claimDailyStreak, doubleDailyStreakWithAd,
   getWheelState, getEffectiveWheelSlices, spinWheel,
-  getAdFreeRemaining, hasAnyDailyNotification
+  getAdFreeRemaining, hasAnyDailyNotification, addGold, grantOnce
 } from "./save.js";
 import { t, fmtNum } from "./i18n.js";
 import { sfx, haptic } from "./audio.js";
@@ -17,6 +17,51 @@ export function createDailyController({ ScreenMgr, safeClick, toast, updateHUD, 
   let spinning = false;
   let oddsOpen = false;
   let timerInterval = null;
+  let x2Offer = null;       // {gold, src, used} — Item 5: post-reward "2x via ad" offer
+
+  function setX2Offer(gold, src){
+    if (gold > 0) x2Offer = { gold, src, used: false };
+  }
+  function clearX2Offer(){ x2Offer = null; }
+
+  function mountX2Offer(parent){
+    const old = parent.querySelector(".x2-offer");
+    if (old) old.remove();
+    if (!x2Offer || x2Offer.used) return;
+    const box = document.createElement("div");
+    box.className = "x2-offer";
+    box.style.cssText = "display:flex;flex-direction:column;gap:6px;margin-top:8px";
+    const st = ads.rewardedStatus();
+    const btn = document.createElement("button");
+    btn.className = "brick-btn brick-blue studs-3";
+    btn.style.width = "100%";
+    btn.disabled = st !== "ready";
+    btn.textContent = st === "ready"
+      ? `▶ ${t("x2Offer")} (+${fmtNum(x2Offer.gold)} 🪙)`
+      : (st === "loading" || st === "showing" ? `⏳ ${t("loading")}` : `▶ ${t("notReady")}`);
+    safeClick(btn, async () => {
+      if (x2Offer.used) return;
+      if (ads.rewardedStatus() === "showing") { toast(t("loading")); return; }
+      const ok = await ads.showRewarded("reward_x2_" + x2Offer.src);
+      if (!ok) { toast(t("notReady")); return; }
+      if (!grantOnce("x2-" + x2Offer.src)) { toast(t("dailyClaimed")); return; }
+      x2Offer.used = true;
+      addGold(x2Offer.gold);
+      sfx.coin();
+      spawnFlyBurst(btn, "🪙");
+      toast(`✨ +${fmtNum(x2Offer.gold)} 🪙`);
+      updateHUD();
+      clearX2Offer();
+      render();
+    });
+    const no = document.createElement("button");
+    no.className = "brick-btn brick-slate small studs-2";
+    no.style.cssText = "width:100%;opacity:.75";
+    no.textContent = t("noThanks");
+    safeClick(no, () => { clearX2Offer(); render(); });
+    box.append(btn, no);
+    parent.appendChild(box);
+  }
 
   function formatCountdown(ms){
     const s = Math.max(0, Math.floor(ms / 1000));
@@ -130,9 +175,11 @@ export function createDailyController({ ScreenMgr, safeClick, toast, updateHUD, 
       updateHUD();
       refreshAdFreeBadges();
       if (onRewardFX) onRewardFX();
+      setX2Offer(res.summary.gold, "streak");
       render();
     });
     actions.appendChild(btnClaim);
+    mountX2Offer(actions);
 
     if (st.canDoubleToday) {
       const adReady = ads.isRewardedReady();
@@ -141,9 +188,10 @@ export function createDailyController({ ScreenMgr, safeClick, toast, updateHUD, 
       btnX2.className = "brick-btn brick-blue small studs-3";
       btnX2.style.width = "100%";
       btnX2.disabled = !adReady;
-      btnX2.textContent = adReady ? `▶ ${t("streakDoubleAd")}` : `▶ ${t("notReady")}`;
+      const _x2st = ads.rewardedStatus();
+      btnX2.textContent = adReady ? `▶ ${t("streakDoubleAd")}` : (_x2st === "loading" || _x2st === "showing" ? `⏳ ${t("loading")}` : `▶ ${t("notReady")}`);
       safeClick(btnX2, async () => {
-        if (!ads.isRewardedReady()) { toast(t("notReady")); return; }
+        if (ads.rewardedStatus() === "showing") { toast(t("loading")); return; }
         const ok = await ads.showRewarded("daily_streak_x2");
         if (!ok) { toast(t("notReady")); return; }
         const res = doubleDailyStreakWithAd();
@@ -345,7 +393,8 @@ export function createDailyController({ ScreenMgr, safeClick, toast, updateHUD, 
         const adOk = ads.isRewardedReady();
         btnSpin.disabled = spinning || !adOk;
         btnSpin.className = "brick-btn brick-blue studs-3";
-        btnSpin.textContent = adOk ? `▶ ${t("spinAd")} (${st.adSpinsLeft}/${st.adMax})` : `▶ ${t("notReady")}`;
+        const _spst = ads.rewardedStatus();
+        btnSpin.textContent = adOk ? `▶ ${t("spinAd")} (${st.adSpinsLeft}/${st.adMax})` : (_spst === "loading" || _spst === "showing" ? `⏳ ${t("loading")}` : `▶ ${t("notReady")}`);
       } else {
         btnSpin.disabled = true;
         btnSpin.className = "brick-btn brick-slate studs-3";
@@ -361,6 +410,7 @@ export function createDailyController({ ScreenMgr, safeClick, toast, updateHUD, 
           slices.map(s => `<div class="odds-row"><span>${s.icon} ${t(s.labelKey)}</span><b>${s.probPct}%</b></div>`).join("");
       }
     }
+    mountX2Offer(wrap);
     drawWheel();
   }
 
@@ -375,7 +425,7 @@ export function createDailyController({ ScreenMgr, safeClick, toast, updateHUD, 
       return;
     }
     if (st.adSpinsLeft > 0) {
-      if (!ads.isRewardedReady()) { toast(t("notReady")); return; }
+      if (ads.rewardedStatus() === "showing") { toast(t("loading")); return; }
       ads.showRewarded("daily_wheel_extra").then(ok => {
         if (!ok) { toast(t("notReady")); return; }
         const res = spinWheel(true);
@@ -408,6 +458,7 @@ export function createDailyController({ ScreenMgr, safeClick, toast, updateHUD, 
       updateHUD();
       refreshAdFreeBadges();
       if (onRewardFX) onRewardFX();
+      setX2Offer(r.gold, "wheel");
       render();
     });
   }

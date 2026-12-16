@@ -8,6 +8,11 @@
   },
   "boosterAdDailyLimitPerType": 5,
   "freeDailyBoosterCapPerType": 2,
+  "rewardedAds": {
+    "featureGrantCount": 1,
+    "dailyFeatureCapAllSources": 12,
+    "grantDedupeMs": 10000
+  },
   "undoPerGame": 3,
   "rent": {
     "hoursPerAd": 1,

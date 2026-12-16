@@ -110,6 +110,12 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   .brick-btn:active, .btn:active, .brick-btn.pressed, .btn.pressed { transform:translateY(3px) scale(.98); }
   .brick-btn:disabled, .btn:disabled { opacity:.46; pointer-events:none; }
 
+  /* Item 6: slightly brighter, more saturated UI chrome (CSS-only; 3D block palette untouched) */
+  .brick-btn, .btn, .brick-tab, .brick-badge, .boost-btn, .boost-badge,
+  .adfree-badge, .rp-badge, .mode-switch button, .lvl-tile {
+    filter:brightness(1.08) saturate(1.08);
+  }
+
   /* Exact Saturated Block Color Roles:
      Play/Buy = Green #17B26A | Watch Ad = Blue #1E6FFF | Shop = Orange #FF8A00
      Rewards = Yellow #FFC800 | Danger/Cancel = Red #E5252A | Premium = Purple #B02BE0 | Utility = Cyan #00B8D9 */
@@ -495,6 +501,14 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     border:2px solid rgba(255,255,255,.78); }
   .skin-lbl { font-size:11.5px; font-weight:900; color:#fff; line-height:1.15; }
   .skin-st  { font-size:10.5px; font-weight:800; color:#FFC800; margin-top:2px; }
+  .tile-eye { position:absolute; top:4px; right:5px; font-size:11px; opacity:.75; pointer-events:none; }
+  .skin-tile { position:relative; }
+  /* Item 2: per-tab preview hint strip (brick ribbon; highlighted first 3 shop opens) */
+  .shop-hint-strip { display:flex; align-items:center; gap:7px; margin:2px 0 10px; padding:7px 12px;
+    border-radius:10px; font-size:11.5px; font-weight:900; color:#E8E4FF;
+    background:#2A2160; border:1.5px solid #4A4085; }
+  .shop-hint-strip.hi { background:linear-gradient(180deg,#3D2FA0,#2A1F6E); border-color:#FFC800;
+    color:#FFE9A8; box-shadow:0 0 0 1px rgba(255,200,0,.25), 0 2px 0 #100C26; }
 
   /* ---------- HUD FX (Fever, Evo, Combo, Score Pop, Toast, Danger) ---------- */
   #feverWrap { position:fixed; top:calc(52px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%);

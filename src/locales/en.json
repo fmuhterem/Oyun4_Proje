@@ -125,6 +125,7 @@
   "claimed": "Claimed",
   "lockedDay": "Tomorrow",
   "streakDoubleAd": "x2 Reward (Ad)",
+  "x2Offer": "Watch ad: get 2x",
   "grandPrize": "GRAND PRIZE",
   "spinFree": "Free Spin",
   "spinAd": "Extra Spin (Ad)",
@@ -162,5 +163,8 @@
   "goContinueTitle": "Continue",
   "doubleCoinsAd": "Double Gold (ad)",
   "goPackCta": "Open in Shop",
-  "goAdSubShort": "Watch ad → 3 rows cleared"
+  "goAdSubShort": "Watch ad → 3 rows cleared",
+  "shopPreviewHint": "👁 Tap a card to preview — price & actions are inside",
+  "shopPreviewHintHi": "👁 Tap any card to preview it live!",
+  "adLoadFail": "Ad failed to load — try again later"
 }

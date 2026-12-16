@@ -1331,6 +1331,9 @@ export function buildBoard(scene, boardTheme){
   // Boosters are rendered as razor-sharp HTML/CSS buttons in #boosterDock (zero blurry 3D sprites!)
   const boosters = [];
 
+  // Fever corner-gem glow driver (uniform/transform only, ZERO extra draw calls)
+  let feverEnvV = 0;
+
   return {
     group: g, cellPos, cellToLocal, pads, boosters, surf, gridTex, sockets,
     padZ, padSpacing, outerW, consoleZ, consoleD,
@@ -1341,11 +1344,18 @@ export function buildBoard(scene, boardTheme){
       maxZ: consoleZ + consoleD / 2 + 0.12
     },
     update(t){
+      const fe = feverEnvV;
+      const gemBoost = 0.45 + fe * (0.85 + 0.45 * Math.sin(t * 6.3));
+      crystalMat.emissiveIntensity = gemBoost;
       for (let i = 0; i < crystals.length; i++) {
+        const pulse = 0.5 + 0.5 * Math.sin(t * 2.4 + i * 1.5);
         crystals[i].rotation.y = t * 1.1 + i * 0.8;
-        crystals[i].position.y = 0.35 + Math.sin(t * 2.4 + i * 1.5) * 0.025;
+        crystals[i].position.y = 0.35 + pulse * 0.025 + fe * 0.05 * Math.sin(t * 6.3 + i * 1.7);
+        const gs = 1 + fe * 0.20 * (0.5 + 0.5 * Math.sin(t * 6.3 + i * 1.7));
+        crystals[i].scale.set(gs, 1.15 * gs, gs);
       }
     },
+    setFeverEnv(v){ feverEnvV = v; },
     setBoardHighlight(){},
     setPadGlow(){},
     // Board theme swap: shared materials + cached grid texture, ZERO new draw calls
