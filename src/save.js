@@ -811,10 +811,12 @@ export function getUnlockedFxIds(){ return ALL_FX_IDS; }
 export function toggleFavoriteFx(){ return false; }
 export function getActiveFxPool(){ return ALL_FX_IDS; }
 
-// Item 10: Map-Free Levels Mode (target score per level + interstitial every 4 completed levels)
-export function getLevelTargetScore(level = save.levelModeLevel || 1){
+// Item 10: Map-Free Levels Mode — win condition is CLEARED LINES, not score.
+// (Score targets were trivially beaten: a single row rocket ≈ 2.6k pts > early level targets!)
+export function getLevelTargetLines(level = save.levelModeLevel || 1){
   const lv = Math.max(1, Math.floor(level));
-  return Math.round(350 + lv * 220 + Math.pow(lv, 1.32) * 45);
+  // L1 ≈ 7 lines (~1-2 min of play), smooth ramp ~+45% early then steady linear growth.
+  return Math.round(5 + lv * 1.4 + Math.pow(lv, 1.35) * 0.7);
 }
 
 export function completeLevelModeStage(){
@@ -1165,9 +1167,13 @@ export const ads = {
         try{ const fi = await c.showConsentForm(); if(fi){ this._consent = fi; info = fi; } }catch(_){}
         try{ info = await c.requestConsentInfo(opts); this._consent = info; }catch(_){}
       }
-      this._canRequestAds = !!(info && info.canRequestAds !== false);
-      this._canPersonalize = !!(info && (info.status === "OBTAINED" || info.status === "NOT_REQUIRED"));
-      analytics.applyUmpConsent && analytics.applyUmpConsent(info); // Google Consent Mode sync
+      // Fail-OPEN on UMP errors/missing config: a thrown requestConsentInfo (e.g. AdMob has no
+      // GDPR message configured yet) must NOT block ads — only an explicit canRequestAds=false gates them.
+      if (info) {
+        this._canRequestAds = info.canRequestAds !== false;
+        this._canPersonalize = !!(info.status === "OBTAINED" || info.status === "NOT_REQUIRED");
+        analytics.applyUmpConsent && analytics.applyUmpConsent(info); // Google Consent Mode sync
+      }
       console.log(`[UMP] status=${info && info.status} canRequestAds=${this._canRequestAds} personalize=${this._canPersonalize} privacyOpts=${info && info.privacyOptionsRequirementStatus}`);
       return info;
     }catch(e){ console.log("[UMP] consent error (fail-open):", e && e.message); return null; }

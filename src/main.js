@@ -33,7 +33,7 @@ import {
   canClaimDailyLogin, claimDailyLoginReward, hasAnyDailyNotification,
   getBoosterAdState, addFeatureViaAd, calcRunGold, buyDragonFeedWithGold, openMysteryChestWithGold,
   getMysteryChestOdds, buyGoldCosmetic, toggleEquipGoldCosmetic, getUnlockedFxIds, toggleFavoriteFx, getActiveFxPool,
-  getLevelTargetScore, completeLevelModeStage, resetRunEvo, claimShareReward,
+  getLevelTargetLines, completeLevelModeStage, resetRunEvo, claimShareReward,
   EVO_STAGES, ensureEvo, feedDragonEvo
 } from "./save.js";
 import { createDailyController } from "./daily_ui.js";
@@ -3567,17 +3567,17 @@ function updateLevelHUD(){
   bar.classList.toggle("show", state === "playing" && isLv);
   if (!isLv) return;
   const lv = save.levelModeLevel || 1;
-  const tgt = getLevelTargetScore(lv);
-  const frac = Math.max(0, Math.min(1, score / Math.max(1, tgt)));
+  const tgt = getLevelTargetLines(lv);
+  const frac = Math.max(0, Math.min(1, runLinesCleared / Math.max(1, tgt)));
   if ($("lvlHudLbl")) $("lvlHudLbl").textContent = `🎯 ${t("levelLabel", { n: lv })}`;
   if ($("levelFill")) $("levelFill").style.transform = `scaleX(${frac.toFixed(3)})`;
-  if ($("lvlHudTxt")) $("lvlHudTxt").textContent = `${fmtNum(score)}/${fmtNum(tgt)}`;
+  if ($("lvlHudTxt")) $("lvlHudTxt").textContent = `🚀${runLinesCleared}/${tgt}`;
 }
 function checkLevelModeWin(){
   if (state !== "playing" || (save.gameMode || "endless") !== "levels" || levelClearShown) return false;
   const lv = save.levelModeLevel || 1;
-  const tgt = getLevelTargetScore(lv);
-  if (score < tgt) return false;
+  const tgt = getLevelTargetLines(lv);
+  if (runLinesCleared < tgt) return false;
   levelClearShown = true;
   state = "over";
   cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
@@ -5033,8 +5033,12 @@ function loop(){
       const bFps = benchFrames / benchTime;
       const cores = navigator.hardwareConcurrency || 4;
       const mem = navigator.deviceMemory || 4;
-      const picked = (bFps < 28 || (cores <= 4 && mem <= 2)) ? "low" : (bFps < 50 || IS_MOBILE_GPU ? "mid" : "high");
-      applyQualityProfile(picked, true);
+      // Mobile: warmup jank must never demote to blurry "low" — only truly weak hardware gets low;
+      // everything else stays "mid" (native DPR) and the live FPS governor handles real slowdowns.
+      const picked = IS_MOBILE_GPU
+        ? ((cores <= 4 && mem <= 2) ? "low" : "mid")
+        : ((bFps < 28 || (cores <= 4 && mem <= 2)) ? "low" : (bFps < 50 ? "mid" : "high"));
+      applyQualityProfile(picked, false); // auto-bench must NEVER persist — one cold boot can't lock the device to blurry "low" forever
     }
   }
 
@@ -5103,7 +5107,17 @@ function loop(){
     }
     const minPhoneDpr = Math.min(window.devicePixelRatio || 1, IS_MOBILE_GPU ? 2.0 : 1.5);
     const maxPhoneDpr = profileMaxDpr(qualityProfile);
-    if (fps < 42) {
+    // CRITICAL: only judge FPS while the 60fps gameplay cap is active — menu/power-saver runs at a
+    // deliberate 30fps cap, which would falsely read as "slow" and degrade DPR into permanent blur!
+    if (state !== "playing" || powerSaver) {
+      lowFpsStreak = 0; highFpsStreak = 0;
+      // Menus run at a deliberate 30fps cap — plenty of headroom, so restore full sharpness there.
+      if (!DPR_LOCK && dynDpr < maxPhoneDpr) {
+        dynDpr = maxPhoneDpr;
+        renderer.setPixelRatio(effDpr());
+        markDirty();
+      }
+    } else if (fps < 42) {
       lowFpsStreak++;
       highFpsStreak = 0;
       if (lowFpsStreak >= 2) {
@@ -5119,7 +5133,8 @@ function loop(){
         } else if (dynDpr > minPhoneDpr) {
           dynDpr = minPhoneDpr;
           renderer.setPixelRatio(effDpr());
-          applyQualityProfile("low", true);
+          // Session-only downstep: do NOT demote qualityProfile — profile cap stays native,
+          // dynDpr alone governs sharpness so menus can restore full res.
         }
       }
     } else if (fps >= 56 && !DPR_LOCK) {
@@ -5409,7 +5424,7 @@ if (import.meta.env.DEV) window.__rb = {
   openGoldShop: () => { openShop("goldshop"); },
   openChestTest: () => openMysteryChestWithGold(),
   testShareImage: () => shareScoreCard({ score: Math.max(score, best, 1280), best: Math.max(best, 1280), grid, beatText: t("beatMyRecord"), bestLabel: t("best"), isRtl: isRTL() }),
-  testLevelWin: () => { save.gameMode = "levels"; score = getLevelTargetScore(save.levelModeLevel || 1) + 20; updateLevelHUD(); return checkLevelModeWin(); },
+  testLevelWin: () => { save.gameMode = "levels"; runLinesCleared = getLevelTargetLines(save.levelModeLevel || 1); updateLevelHUD(); return checkLevelModeWin(); },
   debugPick: (cx, cy) => {
     const r = renderer.domElement.getBoundingClientRect();
     pointer.x = ((cx - r.left) / r.width) * 2 - 1;
@@ -5572,7 +5587,7 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
       const mem = navigator.deviceMemory || 4;
       // Never lock mid-tier phones to blurry "low" from cold shader-compile warmup! Start crisp "mid" (dpr=1.65) and let live FPS govern downstep.
       const picked = (cores <= 4 && mem <= 2) ? "low" : (IS_MOBILE_GPU || mem <= 4 ? "mid" : "high");
-      applyQualityProfile(picked, true);
+      applyQualityProfile(picked, false); // boot guess is a hint only — live FPS governs, never persist
     }
     console.log(`[PERF] boot=${(performance.now() - bootStart).toFixed(0)}ms warmup3=${warmMs.toFixed(1)}ms profile=${qualityProfile} dpr=${dynDpr.toFixed(2)}`);
   } catch (_) {}

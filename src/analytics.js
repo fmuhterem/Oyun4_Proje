@@ -11,6 +11,13 @@ const native = typeof window !== "undefined" && Capacitor.isNativePlatform && Ca
 // Debug builds NEVER send telemetry (keeps test data out of production dashboards) — console-only.
 const IS_DEV = typeof import.meta !== "undefined" && import.meta.env && import.meta.env.DEV;
 const COLLECTION_ENABLED = !IS_DEV;
+// Events worth an immediate native send (DebugView-friendly funnel checkpoints)
+const FLUSH_NOW_EVENTS = new Set([
+  "game_start", "game_over", "new_record",
+  "level_start", "level_complete", "level_fail",
+  "rewarded_ad_started", "rewarded_ad_completed", "interstitial_shown",
+  "iap_open", "iap_completed", "daily_reward_claimed", "wheel_spin", "chest_open"
+]);
 
 // ---------- Remote Config ----------
 export const RC = {
@@ -121,6 +128,9 @@ export const analytics = {
     if(!native || !COLLECTION_ENABLED || !this._analyticsAllowed) return;
     this._queue.push({ name, params: clean });
     if (this._queue.length >= 20) this._flushQueue();
+    // Funnel-critical events flush immediately so Firebase DebugView shows them in seconds,
+    // not after the 60s batch window (everything else stays batched for battery).
+    else if (FLUSH_NOW_EVENTS.has(name)) this._flushQueue();
     else this._scheduleFlush(60000);
   },
   flush(){ this._flushQueue(); },

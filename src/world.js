@@ -83,7 +83,7 @@ export const STUDIO_MATCAP = (() => {
 })();
 
 // ---------- Device Quality Profile (persisted in localStorage, never re-benchmarked unnecessarily) ----------
-const PROFILE_KEY = "rb3d_quality_profile_v4";
+const PROFILE_KEY = "rb3d_quality_profile_v5";
 export function getSavedQualityProfile(){
   try {
     const v = localStorage.getItem(PROFILE_KEY);
@@ -98,7 +98,7 @@ export function profileMaxDpr(profile){
   const devDpr = (typeof window !== "undefined" && window.devicePixelRatio) || 1;
   // Crisp mobile DPR tuned for sharpness on 3x displays (2.0 low / 2.5 mid / 3.0 high = native on P30 Lite)
   const cap = IS_MOBILE_GPU
-    ? (profile === "low" ? 2.0 : 3.0)
+    ? (profile === "low" ? 2.25 : 3.0)
     : (profile === "low" ? 1.5 : 2.0);
   return Math.min(devDpr, cap);
 }
@@ -115,9 +115,10 @@ export const INITIAL_PROFILE = guessInitialProfile();
 
 export function makeRenderer(container){
   const qs = import.meta.env.DEV ? new URLSearchParams(location.search) : new URLSearchParams();
-  // On mid-tier mobile GPUs (Mali-G51), disabling 4x MSAA while rendering at crisp 1.65x DPR yields ~3.5x higher FPS with sharp edges!
+  // Hardware MSAA on ALL GPUs (incl. Mali-G51): the scene is only ~17 draw calls, so 4x MSAA is cheap
+  // and gives razor-sharp block edges at native DPR — no FXAA blur. Dynamic DPR degradation protects FPS.
   const renderer = new THREE.WebGLRenderer({
-    antialias: !IS_MOBILE_GPU && !qs.has("nomsaa"),
+    antialias: !qs.has("nomsaa"),
     alpha: true,
     stencil: false,
     powerPreference: "high-performance"
@@ -132,7 +133,7 @@ export function makeRenderer(container){
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.06;
+  renderer.toneMappingExposure = 1.12;
   renderer.domElement.style.touchAction = "none";
   // Verify real hardware MSAA sample count
   const gl = renderer.getContext();
@@ -451,8 +452,9 @@ function bakeBlockVertexColors(geo, isStud = false){
       const localY = py - CELL * 0.71;
       shade = localY < CELL * 0.022 ? 0.54 : (ny > 0.65 ? 1.18 : 0.80);
     } else {
-      // Bright glossy top (1.08), crisp bevel highlight/edge (0.86), cleanly shaded vertical sides (0.70)!
-      shade = ny > 0.78 ? 1.08 : (ny > 0.25 ? 0.86 : 0.70);
+      // Bright glossy top (1.08), crisp bevel highlight/edge (0.88), cleanly shaded sides (0.76 —
+      // was 0.70: too dark, made side faces muddy and hues blend at board viewing angle)
+      shade = ny > 0.78 ? 1.08 : (ny > 0.25 ? 0.88 : 0.76);
       const ao = Math.min(1, Math.max(0, py / (CELL * 0.5)));
       shade *= 0.84 + 0.16 * ao * ao;
     }
@@ -1606,7 +1608,9 @@ function buildSkinPhongMat(skinId, baseColorHex, isStud){
     map: tex || null,
     vertexColors: true,
     shininess: (def.shininess ?? 135) + (isStud ? 20 : 0),
-    specular: new THREE.Color(def.specular || "#8ea2c2"),
+    // Classic skin: neutral WHITE specular — the old blue-grey #8ea2c2 cast every warm block
+    // (orange/yellow/red) toward blue, making adjacent hues look blended together.
+    specular: new THREE.Color(skinId === "classic" ? "#ffffff" : (def.specular || "#8ea2c2")),
     emissive: new THREE.Color(emHex),
     emissiveIntensity: baseEI,
     transparent: (def.opacity ?? 1.0) < 0.99,
