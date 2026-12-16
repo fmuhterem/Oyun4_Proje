@@ -693,7 +693,10 @@ export const sfx = {
       clear_17: ["clear_electric", 1.16],
       clear_18: ["clear_glass", 1.22],
       clear_19: ["clear_lava", 0.88],
-      clear_20: ["clear_bubble", 0.86]
+      clear_20: ["clear_bubble", 0.86],
+      clear_21: ["clear_firework", 1.06],
+      clear_22: ["clear_lava", 1.12],
+      clear_23: ["clear_blackhole", 0.96]
     };
     const m = map20[sfxId];
     if (m) return audioManager.play(m[0], { pitch: m[1], duckMs: 320 });

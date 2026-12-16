@@ -461,7 +461,11 @@ export const EXPLOSION_DEFS = [
   { id: 17, name: "Şimşek Çakması",   mode: "inplace", preDur: 0.16, flyDur: 0.00, delayStep: 0.022, hitStopMs: 50, shake: 0.46, sfxId: "clear_17" },
   { id: 18, name: "Müzik Notaları",   mode: "inplace", preDur: 0.14, flyDur: 0.00, delayStep: 0.032, hitStopMs: 24, shake: 0.22, sfxId: "clear_18" },
   { id: 19, name: "Meteor Yağmuru",   mode: "inplace", preDur: 0.22, flyDur: 0.00, delayStep: 0.028, hitStopMs: 44, shake: 0.42, sfxId: "clear_19" },
-  { id: 20, name: "Sıvı Sıçrama",     mode: "inplace", preDur: 0.16, flyDur: 0.00, delayStep: 0.024, hitStopMs: 26, shake: 0.26, sfxId: "clear_20" }
+  { id: 20, name: "Sıvı Sıçrama",     mode: "inplace", preDur: 0.16, flyDur: 0.00, delayStep: 0.024, hitStopMs: 26, shake: 0.26, sfxId: "clear_20" },
+  // +3 NEW SPECTACLE explosions (fly-up wanderers -> shower bursts!)
+  { id: 21, name: "Gökyüzü Gezgini", mode: "flyup",   preDur: 0.06, flyDur: 0.62, delayStep: 0.024, hitStopMs: 40, shake: 0.40, sfxId: "clear_21" },
+  { id: 22, name: "Süpernova",        mode: "flyup",   preDur: 0.06, flyDur: 0.50, delayStep: 0.020, hitStopMs: 46, shake: 0.48, sfxId: "clear_22" },
+  { id: 23, name: "Parça Sağanağı",   mode: "flyup",   preDur: 0.06, flyDur: 0.55, delayStep: 0.026, hitStopMs: 42, shake: 0.44, sfxId: "clear_23" }
 ];
 
 // ---------------- 4. Unique Burst Choreography Dispatcher (All 20 Variants!) ----------------
@@ -737,6 +741,58 @@ export function triggerExplosionBurst(id, x, y, z, colorHex, isCombo, isLow, max
         const spd = 1.6 + Math.random() * 2.4;
         atlas.emitAdd(x, y + 0.14, z, Math.cos(a) * spd, 2.2 + Math.random() * 2.0, Math.sin(a) * spd,
           TILE.DROPLET, 0xffffff, colorHex, 0.44, 0.08, 0.96, 0, 0.60 + Math.random() * 0.22, -7.8, 1.0, 0, 0, 0, maxY);
+      }
+      break;
+    }
+    case 21: { // Gökyüzü Gezgini (wander apex): block bursts into a swirling galaxy of pixels + stars!
+      atlas.emitAdd(x, y, z, 0, 0, 0, TILE.GLOW, 0xffffff, colorHex, 1.6, 0.2, 1.0, 0, 0.30, 0, 1, 0, 0, 0, maxY);
+      atlas.emitAdd(x, y, z, 0, 0, 0, TILE.RING, 0xffffff, colorHex, 0.45, 2.4, 0.95, 0, 0.32, 0, 0.5, 0, 0, 0, maxY);
+      const cnt = N(16);
+      for (let i = 0; i < cnt; i++) {
+        const a = (i / cnt) * 6.283 + Math.random() * 0.4;
+        const spd = 1.4 + Math.random() * 2.6;
+        // Tangential spiral swirl — pieces orbit outward like a tiny galaxy!
+        const tx = -Math.sin(a) * spd * 0.9 + Math.cos(a) * spd * 0.4;
+        const tz =  Math.cos(a) * spd * 0.9 + Math.sin(a) * spd * 0.4;
+        atlas.emitAdd(x, y, z, tx, 1.0 + Math.random() * 2.2, tz,
+          i % 3 === 0 ? TILE.STAR : TILE.PIXEL, CONFETTI_COLS[i % CONFETTI_COLS.length], colorHex,
+          0.40, 0.07, 0.96, 0, 0.70 + Math.random() * 0.25, -2.6, 1.2, (Math.random() - 0.5) * 6, 0, 0, maxY);
+      }
+      break;
+    }
+    case 22: { // Süpernova (fly-up apex): blinding core flash + double shockwave + ember rain!
+      atlas.emitAdd(x, y, z, 0, 0, 0, TILE.GLOW, 0xffffff, 0xfff3b0, 2.1, 0.12, 1.0, 0, 0.34, 0, 1, 0, 0, 0, maxY);
+      atlas.emitAdd(x, y, z, 0, 0, 0, TILE.RING, 0xffffff, 0xffd54f, 0.5, 3.4, 1.0, 0, 0.36, 0, 0.5, 0, 0, 0, maxY);
+      atlas.emitAdd(x, y, z, 0, 0, 0, TILE.RING, colorHex, 0xff6a00, 0.4, 4.6, 0.9, 0.05, 0.44, 0, 0.5, 0, 0, 0, maxY);
+      const cnt = N(14);
+      for (let i = 0; i < cnt; i++) {
+        const a = (i / cnt) * 6.283;
+        const spd = 2.6 + Math.random() * 2.8;
+        atlas.emitAdd(x, y, z, Math.cos(a) * spd, 0.8 + Math.random() * 2.4, Math.sin(a) * spd,
+          TILE.METEOR, 0xfff59d, CONFETTI_COLS[i % CONFETTI_COLS.length], 0.44, 0.10, 1.0, 0, 0.55 + Math.random() * 0.2, -5.5, 0.9, 0, 0, 0, maxY);
+      }
+      for (let i = 0; i < N(6); i++) {
+        const a = (i / N(6)) * 6.283;
+        atlas.emitNorm(x, y, z, Math.cos(a) * 1.2, 0.5, Math.sin(a) * 1.2,
+          TILE.SMOKE, 0x5a4632, 0x241a10, 0.5, 1.6, 0.6, 0, 0.7, 0.4, 1.2, 1.5, 0, 0, maxY);
+      }
+      break;
+    }
+    case 23: { // Parça Sağanağı (fly-up apex): block explodes into a SHOWER of tumbling diamond shards!
+      atlas.emitAdd(x, y, z, 0, 0.1, 0, TILE.GLOW, 0xffffff, colorHex, 1.4, 0.18, 0.95, 0, 0.26, 0, 1, 0, 0, 0, maxY);
+      const cnt = N(20);
+      for (let i = 0; i < cnt; i++) {
+        const a = (i / cnt) * 6.283 + (Math.random() - 0.5) * 0.5;
+        const spd = 1.8 + Math.random() * 3.0;
+        atlas.emitAdd(x, y, z, Math.cos(a) * spd, 1.6 + Math.random() * 2.6, Math.sin(a) * spd,
+          i % 2 === 0 ? TILE.DIAMOND : TILE.PIXEL, CONFETTI_COLS[i % CONFETTI_COLS.length], 0xffffff,
+          0.36 + Math.random() * 0.14, 0.05, 0.98, 0, 0.75 + Math.random() * 0.3, -6.5, 0.8, (Math.random() - 0.5) * 10, 0, 0, maxY);
+      }
+      // Secondary mini-bursts around the blast so it reads as a multi-piece shatter!
+      for (let k = 0; k < 4; k++) {
+        const a = (k / 4) * 6.283 + 0.4;
+        atlas.emitAdd(x + Math.cos(a) * 0.4, y + 0.15, z + Math.sin(a) * 0.4, Math.cos(a) * 1.4, 1.2, Math.sin(a) * 1.4,
+          TILE.SPARK, 0xffffff, colorHex, 0.4, 0.05, 0.95, 0, 0.4, -3.0, 1.4, 6.0, 0, 0, maxY);
       }
       break;
     }

@@ -716,6 +716,7 @@ function spawnRocket(c, r, colorIdx, delay = 0, isCombo = false, popPts = 0, sty
   });
 }
 
+const CONFETTI_FLARE = [0xff6a00, 0xffd54f, 0x38bdf8, 0xff3d81, 0x4ade80, 0xc084fc];
 function updateActiveRockets(dt){
   if (!activeRockets.length) return;
   const isLow = qualityProfile === "low" || powerSaver; // Item 8: battery saver halves particle emission too
@@ -890,6 +891,48 @@ function updateActiveRockets(dt){
                 TILE.SMOKE, 0xdbe4f5, 0x707b94, 0.36, 1.08, 0.68, 0, 0.44, 0.6, 1.1, 1.4, 0, 0, rk.killY);
             }
           }
+        } else if (cfg.id === 21) {
+          // 21) Gökyüzü Gezgini: corkscrew wander — block loops & drifts through the sky before bursting!
+          const ep = p * p;
+          const wob = Math.sin(p * Math.PI * 3 + rk.seed) * 0.6 * (1 - p * 0.35);
+          const wob2 = Math.cos(p * Math.PI * 2.2 + rk.seed * 1.7) * 0.5 * (1 - p * 0.35);
+          g.position.set(rk.baseX + wob + rk.fwVx * p * 1.1, rk.baseY + ep * (rk.flyY - rk.baseY), rk.baseZ + wob2 + rk.fwVz * p * 0.9);
+          g.rotation.y += rk.spin * 2.4 * dt; g.rotation.z += rk.spin * 0.8 * dt;
+          rk.emitAcc += dt;
+          if (rk.emitAcc >= (isLow ? 0.07 : 0.03)) {
+            rk.emitAcc = 0;
+            atlasParticles.emitAdd(g.position.x, g.position.y, g.position.z,
+              (Math.random() - 0.5) * 0.8, -0.5, (Math.random() - 0.5) * 0.8,
+              TILE.GLOW, 0xffffff, rk.colorHex, 0.4, 0.08, 0.9, 0, 0.3, 0, 1.6, 3.0, 0, 0, rk.killY);
+          }
+        } else if (cfg.id === 22) {
+          // 22) Süpernova: blinding vertical streak with rainbow lens flare trail!
+          const ep = p * p * p;
+          g.position.set(rk.baseX + Math.sin(p * 24 + rk.seed) * 0.06, rk.baseY + ep * (rk.flyY - rk.baseY), rk.baseZ + Math.cos(p * 19 + rk.seed) * 0.06);
+          g.rotation.y += rk.spin * 3.2 * dt;
+          g.scale.setScalar(1.0 + p * 0.22);
+          rk.emitAcc += dt;
+          if (rk.emitAcc >= (isLow ? 0.05 : 0.022)) {
+            rk.emitAcc = 0;
+            const fl = CONFETTI_FLARE[(Math.random() * CONFETTI_FLARE.length) | 0];
+            atlasParticles.emitAdd(g.position.x, g.position.y - 0.15, g.position.z,
+              (Math.random() - 0.5) * 0.5, -2.6, (Math.random() - 0.5) * 0.5,
+              TILE.SPARK, 0xffffff, fl, 0.55, 0.10, 1.0, 0, 0.26, 0, 1.2, 0, 0, 0, rk.killY);
+          }
+        } else if (cfg.id === 23) {
+          // 23) Parça Sağanağı: block tumbles end-over-end on a lazy arc, shedding glitter!
+          const ep = 1 - (1 - p) * (1 - p);
+          g.position.set(rk.baseX + rk.fwVx * p * 0.85 + Math.sin(p * 5 + rk.seed) * 0.3,
+            rk.baseY + ep * (rk.flyY - rk.baseY) + Math.sin(p * Math.PI * 2) * 0.12,
+            rk.baseZ + rk.fwVz * p * 0.7 + Math.cos(p * 4 + rk.seed) * 0.28);
+          g.rotation.x += rk.spin * 2.8 * dt; g.rotation.z += rk.spin * 1.4 * dt;
+          rk.emitAcc += dt;
+          if (rk.emitAcc >= (isLow ? 0.06 : 0.026)) {
+            rk.emitAcc = 0;
+            atlasParticles.emitAdd(g.position.x, g.position.y - 0.1, g.position.z,
+              (Math.random() - 0.5) * 1.2, -0.8, (Math.random() - 0.5) * 1.2,
+              TILE.DIAMOND, 0xffffff, rk.colorHex, 0.34, 0.06, 0.9, 0, 0.34, 0, 2.2, 4.0, 0, 0, rk.killY);
+          }
         } else {
           // 9) Lava / Fire: fiery thruster launch with blazing glow flame + dark rising smoke!
           const ep = p * p;
@@ -930,8 +973,74 @@ function updateActiveRockets(dt){
     }
   }
 }
+// ---------------- GRAND FINALE: "Drakoblock" particle-text skywriting that melts like dragon breath! ----------------
+let _drakoTextPts = null;
+let _drakoTextCooldown = 0;
+function drakoTextPoints(){
+  if (_drakoTextPts) return _drakoTextPts;
+  const cv = document.createElement("canvas");
+  cv.width = 1024; cv.height = 256;
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, 1024, 256);
+  ctx.font = "900 148px 'Arial Black','Fredoka',Arial,sans-serif";
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillStyle = "#fff";
+  ctx.fillText("Drakoblock", 512, 134);
+  const img = ctx.getImageData(0, 0, 1024, 256).data;
+  const pts = [];
+  const step = 20;
+  for (let y = step / 2; y < 256; y += step)
+    for (let x = step / 2; x < 1024; x += step)
+      if (img[(y * 1024 + x) * 4 + 3] > 110) pts.push([(x - 512) / 1024, (y - 128) / 256]);
+  _drakoTextPts = pts;
+  return pts;
+}
+const DRAKO_TEXT_COLS = [0x7dd3fc, 0xa5f3fc, 0xfde68a, 0xffffff, 0x60a5fa, 0xf0abfc];
+function drakoTextShow(wx, wy, wz){
+  const pts = drakoTextPoints();
+  // shuffle so pool overflow drops random letters, never a whole side
+  for (let i = pts.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const t = pts[i]; pts[i] = pts[j]; pts[j] = t; }
+  const W = 5.8, H = 1.55, MAXP = 300;
+  const isLow = qualityProfile === "low" || powerSaver;
+  const cap = isLow ? 170 : MAXP;
+  for (let i = 0; i < pts.length && i < cap; i++) {
+    const [nx, ny] = pts[i];
+    atlasParticles.emitAdd(
+      wx + nx * W + (Math.random() - 0.5) * 0.05,
+      wy + ny * H + (Math.random() - 0.5) * 0.05,
+      wz + (Math.random() - 0.5) * 0.15,
+      (Math.random() - 0.5) * 0.3, -0.25 - Math.random() * 0.4, (Math.random() - 0.5) * 0.3,
+      TILE.GLOW, DRAKO_TEXT_COLS[i % DRAKO_TEXT_COLS.length], 0x4ade80, // melts to dragon-breath green!
+      0.30 + Math.random() * 0.10, 0.17, 0.95, 0,
+      2.4 + Math.random() * 0.5, -1.6, 2.4, 2.5, 0, 0, 10.5
+    );
+  }
+  // Golden shock rings + dragon roar for the grand finale!
+  atlasParticles.emitAdd(wx, wy - 0.7, wz, 0, 0, 0, TILE.RING, 0xffe066, 0x7dd3fc, 0.5, 3.2, 0.95, 0, 0.4, 0, 0.5, 0, 0, 0, 10.5);
+  sfx.dragonRoar();
+  cameraShake(0.5);
+  haptic([20, 30, 45, 30, 60], save.haptics !== false);
+  voxelDragon.celebrate();
+}
 function rocketCells(cells, isCombo = false, totalPts = 0, forcedIdx = -1){
-  const styleIdx = forcedIdx >= 0 ? forcedIdx : pickClearStyle();
+  // EVERY block gets its OWN explosion style dealt from a shuffled bag of all 20!
+  // No two neighbors pop alike -> players always wonder "which animation is next?!"
+  const dealt = [];
+  if (forcedIdx >= 0) {
+    for (let i = 0; i < cells.length; i++) dealt.push(forcedIdx);
+  } else {
+    const bag = CLEAR_FX_LIST.map((_, i) => i);
+    for (let i = bag.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const t = bag[i]; bag[i] = bag[j]; bag[j] = t; }
+    let prev = -1;
+    for (let i = 0; i < cells.length; i++) {
+      let s = bag[i % bag.length];
+      if (s === prev) s = bag[(i + 1) % bag.length]; // never the same style twice in a row
+      dealt.push(s); prev = s;
+    }
+    for (const s of dealt) recentClearStyles.push(s);
+    while (recentClearStyles.length > 5) recentClearStyles.shift();
+  }
+  const styleIdx = dealt[0] ?? pickClearStyle();
   activeClearStyleIdx = styleIdx;
   const cfg = CLEAR_FX_LIST[styleIdx] || CLEAR_FX_LIST[0];
   const midIdx = Math.floor(cells.length / 2);
@@ -946,10 +1055,18 @@ function rocketCells(cells, isCombo = false, totalPts = 0, forcedIdx = -1){
     grid[y][x] = -1;
     removeCellMesh(x, y);
     if(colorIdx >= 0){
-      spawnRocket(x, y, colorIdx, idx * cfg.delayStep, isCombo, idx === midIdx ? totalPts : 0, styleIdx, cx, cz);
+      const sIdx = dealt[idx] ?? styleIdx;
+      const dCfg = CLEAR_FX_LIST[sIdx] || cfg;
+      spawnRocket(x, y, colorIdx, idx * (dCfg.delayStep || 0.024), isCombo, idx === midIdx ? totalPts : 0, sIdx, cx, cz);
     }
   });
   syncBoardBridges();
+  // GRAND FINALE: rare big clears trigger the "Drakoblock" skywriting ~0.8s later (as rockets apex)! Max once per 45s.
+  if (forcedIdx < 0 && cells.length >= 5 && Date.now() - _drakoTextCooldown > 45000 && Math.random() < 0.14) {
+    _drakoTextCooldown = Date.now();
+    const tx = cx, ty = BOARD_Y + 3.35, tz = BOARD_Z - 0.7;
+    setTimeout(() => drakoTextShow(tx, ty, tz), 800);
+  }
   return styleIdx;
 }
 function cameraShake(power = 1){
@@ -1009,6 +1126,7 @@ const _fvMouth = new THREE.Vector3();
 const _fvDir = new THREE.Vector3();
 let feverFxAge = -1;    // seconds since fever start (-1 = inactive)
 let feverBreathT = 0;   // remaining mouth-breath emit time (~1.2s cone)
+let feverShineAge = -1; // golden board-shine sweep timer during fever
 function tickFeverBoardFx(t, dt){
   const on = feverTimer > 0;
   if (on && feverFxAge < 0) {
@@ -1052,6 +1170,41 @@ function tickFeverBoardFx(t, dt){
         0.55 + Math.random() * 0.25, 0.55 + Math.random() * 0.25, col
       );
     }
+  }
+  // Golden shine wave sweeping the WHOLE board every ~1.5s (same spectacle as Perfect Clear!)
+  if (on && !perfectFX.active && !drag && lastGhostKey === "") {
+    if (feverShineAge < 0) feverShineAge = 0;
+    feverShineAge += dt;
+    const ph = feverShineAge % 1.55;
+    if (ph < 0.85) {
+      const waveR = (ph / 0.85) * 6.2;
+      let e = 0;
+      _bCol.setHex(0xFFE97A);
+      for (let r = 0; r < SIZE; r++) {
+        for (let c = 0; c < SIZE; c++) {
+          const dist = Math.hypot(c - 3.5, r - 3.5);
+          if (Math.abs(dist - waveR) < 1.15 && e < 64) {
+            _bDummy.position.set((c - (SIZE - 1) / 2) * CELL, BOARD_Y - 0.08, (r - (SIZE - 1) / 2) * CELL + BOARD_Z);
+            _bDummy.rotation.set(0, 0, 0);
+            _bDummy.scale.setScalar(1.02);
+            _bDummy.updateMatrix();
+            ghostEdgeInst.setMatrixAt(e, _bDummy.matrix);
+            ghostEdgeInst.setColorAt(e, _bCol);
+            e++;
+          }
+        }
+      }
+      ghostEdgeInst.count = e;
+      if (e > 0) {
+        ghostEdgeInst.instanceMatrix.needsUpdate = true;
+        if (ghostEdgeInst.instanceColor) ghostEdgeInst.instanceColor.needsUpdate = true;
+      }
+    } else if (ghostEdgeInst.count > 0 && lastGhostKey === "") {
+      ghostEdgeInst.count = 0;
+    }
+  } else {
+    feverShineAge = -1;
+    if (!on && !perfectFX.active && !drag && lastGhostKey === "" && ghostEdgeInst.count > 0) ghostEdgeInst.count = 0;
   }
   if (on) feverFxAge += dt;
 }
@@ -1300,6 +1453,12 @@ function afterPlacement(placedCount){
     addFeverCharge(linesCleared >= 2 || combo >= 2 ? 58 : 38);
     const styleIdx = rocketCells(clr.cells, isCombo, pts);
     playClearFxHook(styleIdx, combo, isCombo);
+
+    // Dragon show: every few clears the dragon hops out for a little victory dance — keeps the "one more turn" itch alive!
+    if ((combo >= 3 && Math.random() < 0.45) || Math.random() < 0.10) {
+      voxelDragon.celebrate();
+      if (Math.random() < 0.4) sfx.dragonRoar();
+    }
 
     // Item 8: PERFECT CLEAR (100% empty board -> full 2.5s non-blocking celebration!)
     if (isGridEmpty(grid)) {
