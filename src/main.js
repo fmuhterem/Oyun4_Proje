@@ -4485,6 +4485,7 @@ window.__rb = {
   save: () => save, canUndo: () => !!lastUndoSnap, undoUsed: () => undoUsedThisRun,
   doUndo: () => doUndo(),
   triggerPerfect: () => triggerPerfectClear(),
+  debugGameOver: () => { if (state === "playing") gameOver(); return state; },
   transitions: () => transitionLog,
   openPreview: (k, id) => openPreview(k, id),
   openBgPreview: (id) => openBgPreview(id),
