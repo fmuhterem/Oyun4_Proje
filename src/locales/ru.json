@@ -243,5 +243,10 @@
   "shopAdGrantDesc": "1 Реклама = +{grant} шт. · Сегодня: {used}/{limit}",
   "toastAdWatch": "▶ Реклама · +{n}",
   "toastOfferTitle": "Получи +{n} {item}!",
-  "shareRewardBonus": "Поделиться (+{g} 🪙)"
+  "shareRewardBonus": "Поделиться (+{g} 🪙)",
+  "noMovesTitle": "⛔ НЕТ ХОДОВ!",
+  "noMovesSub": "Оставшиеся блоки не помещаются на доске",
+  "continueAdMeltSub": "Реклама → Дракон расплавит 3 ряда",
+  "continueBuyTitle": "🔥 Супер-Спасение (5 Рядов)",
+  "continueBuySub": "Дракон расплавит 5 рядов + 🔨 + 🔄"
 }

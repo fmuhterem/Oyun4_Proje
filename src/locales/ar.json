@@ -243,5 +243,10 @@
   "shopAdGrantDesc": "1 إعلان = +{grant} · اليوم: {used}/{limit}",
   "toastAdWatch": "▶ شاهد إعلان · +{n}",
   "toastOfferTitle": "احصل على +{n} {item}!",
-  "shareRewardBonus": "مشاركة (+{g} 🪙)"
+  "shareRewardBonus": "مشاركة (+{g} 🪙)",
+  "noMovesTitle": "⛔ لا توجد حركات!",
+  "noMovesSub": "الكتل المتبقية لا تتسع في اللوح",
+  "continueAdMeltSub": "إعلان ← التنين يُذيب 3 صفوف",
+  "continueBuyTitle": "🔥 إنقاذ فائق (5 صفوف)",
+  "continueBuySub": "التنين يُذيب 5 صفوف + 🔨 + 🔄"
 }

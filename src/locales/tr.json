@@ -243,5 +243,10 @@
   "shopAdGrantDesc": "1 Reklam = +{grant} adet · Bugün: {used}/{limit}",
   "toastAdWatch": "▶ Reklam · +{n}",
   "toastOfferTitle": "+{n} {item} Kazan!",
-  "shareRewardBonus": "Paylaş (+{g} 🪙)"
+  "shareRewardBonus": "Paylaş (+{g} 🪙)",
+  "noMovesTitle": "⛔ YER KALMADI!",
+  "noMovesSub": "Kalan bloklar tahtaya sığmıyor",
+  "continueAdMeltSub": "Reklam izle → Ejderha 3 satır eritir",
+  "continueBuyTitle": "🔥 Süper Kurtarma (5 Satır)",
+  "continueBuySub": "Ejderha 5 satır eritir + 🔨 + 🔄"
 }

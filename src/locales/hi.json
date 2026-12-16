@@ -243,5 +243,10 @@
   "shopAdGrantDesc": "1 विज्ञापन = +{grant} · आज: {used}/{limit}",
   "toastAdWatch": "▶ विज्ञापन · +{n}",
   "toastOfferTitle": "+{n} {item} पाएं!",
-  "shareRewardBonus": "शेयर (+{g} 🪙)"
+  "shareRewardBonus": "शेयर (+{g} 🪙)",
+  "noMovesTitle": "⛔ कोई चाल नहीं बची!",
+  "noMovesSub": "बाकी ब्लॉक बोर्ड पर फिट नहीं होते",
+  "continueAdMeltSub": "विज्ञापन → ड्रैगन 3 पंक्तियाँ पिघलाए",
+  "continueBuyTitle": "🔥 सुपर रेस्क्यू (5 पंक्तियाँ)",
+  "continueBuySub": "ड्रैगन 5 पंक्तियाँ पिघलाए + 🔨 + 🔄"
 }

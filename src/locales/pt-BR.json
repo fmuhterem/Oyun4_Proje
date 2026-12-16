@@ -243,5 +243,10 @@
   "shopAdGrantDesc": "1 Anúncio = +{grant} usos · Hoje: {used}/{limit}",
   "toastAdWatch": "▶ Ver Anúncio · +{n}",
   "toastOfferTitle": "Ganhe +{n} {item}!",
-  "shareRewardBonus": "Compartilhar (+{g} 🪙)"
+  "shareRewardBonus": "Compartilhar (+{g} 🪙)",
+  "noMovesTitle": "⛔ SEM MOVIMENTOS!",
+  "noMovesSub": "Os blocos restantes não cabem no tabuleiro",
+  "continueAdMeltSub": "Ver anúncio → Dragão derrete 3 linhas",
+  "continueBuyTitle": "🔥 Super Resgate (5 Linhas)",
+  "continueBuySub": "Dragão derrete 5 linhas + 🔨 + 🔄"
 }

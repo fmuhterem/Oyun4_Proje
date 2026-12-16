@@ -243,5 +243,10 @@
   "shopAdGrantDesc": "1 Anuncio = +{grant} usos · Hoy: {used}/{limit}",
   "toastAdWatch": "▶ Ver Anuncio · +{n}",
   "toastOfferTitle": "¡Gana +{n} {item}!",
-  "shareRewardBonus": "Compartir (+{g} 🪙)"
+  "shareRewardBonus": "Compartir (+{g} 🪙)",
+  "noMovesTitle": "⛔ ¡SIN MOVIMIENTOS!",
+  "noMovesSub": "Los bloques restantes no caben en el tablero",
+  "continueAdMeltSub": "Ver anuncio → El dragón derrite 3 filas",
+  "continueBuyTitle": "🔥 Súper Rescate (5 Filas)",
+  "continueBuySub": "El dragón derrite 5 filas + 🔨 + 🔄"
 }

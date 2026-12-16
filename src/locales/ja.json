@@ -243,5 +243,10 @@
   "shopAdGrantDesc": "広告1回 = +{grant}個 · 今日: {used}/{limit}",
   "toastAdWatch": "▶ 広告を見る · +{n}",
   "toastOfferTitle": "+{n} {item}を獲得！",
-  "shareRewardBonus": "シェア (+{g} 🪙)"
+  "shareRewardBonus": "シェア (+{g} 🪙)",
+  "noMovesTitle": "⛔ 置ける場所がありません！",
+  "noMovesSub": "残りのブロックはボードに入りません",
+  "continueAdMeltSub": "広告視聴 → ドラゴンが3行を溶かす",
+  "continueBuyTitle": "🔥 スーパー救出 (5行)",
+  "continueBuySub": "ドラゴンが5行を溶かす + 🔨 + 🔄"
 }

@@ -243,5 +243,10 @@
   "shopAdGrantDesc": "1 Iklan = +{grant} · Hari ini: {used}/{limit}",
   "toastAdWatch": "▶ Tonton Iklan · +{n}",
   "toastOfferTitle": "Dapat +{n} {item}!",
-  "shareRewardBonus": "Bagikan (+{g} 🪙)"
+  "shareRewardBonus": "Bagikan (+{g} 🪙)",
+  "noMovesTitle": "⛔ TIDAK ADA RUANG!",
+  "noMovesSub": "Blok tersisa tidak muat di papan",
+  "continueAdMeltSub": "Tonton iklan → Naga lelehkan 3 baris",
+  "continueBuyTitle": "🔥 Penyelamatan Super (5 Baris)",
+  "continueBuySub": "Naga lelehkan 5 baris + 🔨 + 🔄"
 }

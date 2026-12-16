@@ -243,5 +243,10 @@
   "shopAdGrantDesc": "1 Pub = +{grant} unités · Aujourd'hui : {used}/{limit}",
   "toastAdWatch": "▶ Voir Pub · +{n}",
   "toastOfferTitle": "Gagne +{n} {item} !",
-  "shareRewardBonus": "Partager (+{g} 🪙)"
+  "shareRewardBonus": "Partager (+{g} 🪙)",
+  "noMovesTitle": "⛔ PLUS DE PLACE !",
+  "noMovesSub": "Les blocs restants ne rentrent plus",
+  "continueAdMeltSub": "Pub → Le dragon fait fondre 3 lignes",
+  "continueBuyTitle": "🔥 Super Sauvetage (5 Lignes)",
+  "continueBuySub": "Le dragon fond 5 lignes + 🔨 + 🔄"
 }

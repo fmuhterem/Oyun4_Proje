@@ -243,5 +243,10 @@
   "shopAdGrantDesc": "1次广告 = +{grant}个 · 今日: {used}/{limit}",
   "toastAdWatch": "▶ 看广告 · +{n}",
   "toastOfferTitle": "获得 +{n} {item}！",
-  "shareRewardBonus": "分享 (+{g} 🪙)"
+  "shareRewardBonus": "分享 (+{g} 🪙)",
+  "noMovesTitle": "⛔ 没有空位了！",
+  "noMovesSub": "剩余方块无法放入棋盘",
+  "continueAdMeltSub": "看广告 → 神龙融化3行",
+  "continueBuyTitle": "🔥 超级救援 (5行)",
+  "continueBuySub": "神龙融化5行 + 🔨 + 🔄"
 }

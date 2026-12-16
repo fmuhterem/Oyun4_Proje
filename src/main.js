@@ -244,9 +244,10 @@ function fitToScreen(dur = 0.01){
 }
 function applyCamMode(){ fitToScreen(0.01); }
 
-// ---------------- audio gesture unlock ----------------
-const unlockAudio = () => { initAudio(); window.removeEventListener("pointerdown", unlockAudio); };
-window.addEventListener("pointerdown", unlockAudio);
+// ---------------- reliable Android WebView audio gesture unlock ----------------
+const unlockAudio = () => { initAudio(); };
+window.addEventListener("pointerdown", unlockAudio, { passive: true });
+window.addEventListener("touchstart", unlockAudio, { passive: true });
 
 // ---------------- state ----------------
 const PAD_Z_LOCAL = boardAPI.padZ;
@@ -1437,7 +1438,7 @@ function resumeRun(){
   const run = save.run;
   if (!hasResumableRun()) { toast(t("notReady")); return; }
   cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
-  hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner(); hideAdOfferToast();
+  hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner(); hideAdOfferToast(); hideNoMovesBanner();
   flushReturningPad(); drag = null; dragGroup.visible = false; hideGhost();
   boardAPI.setMenuMode(false);
   rescueUsed = 0;
@@ -2282,7 +2283,8 @@ function updateRotTags(show){
   for (let i = 0; i < 3; i++) {
     const el = rotTagEls[i];
     if (!el) continue;
-    if (!tray[i] || (drag && drag.i === i)) { el.classList.remove("show"); continue; }
+    const lockedOut = rotateState && rotateState.lockedSlot >= 0 && rotateState.lockedSlot !== i;
+    if (!tray[i] || (drag && drag.i === i) || lockedOut) { el.classList.remove("show"); continue; }
     _rotTagV.set(PAD_LOCAL[i].x + 0.62, BOARD_Y + 0.56, PAD_LOCAL[i].z + BOARD_Z - 0.50).project(camera);
     const px = (_rotTagV.x * 0.5 + 0.5) * w;
     const py = (-_rotTagV.y * 0.5 + 0.5) * h;
@@ -2493,27 +2495,45 @@ function doUndo(){
   showBoosterRibbon("undo", 1100);
 }
 
-// ---------------- Item 2: Rewritten Rotate Mode ----------------
-// Press Rotate -> spend 1 charge immediately -> 10s window -> TAP any tray piece unlimited times to spin 90° CW;
-// Dragging (>=10px) works normally without breaking Rotate mode; placing a piece or 10s timeout closes mode (rotated pieces stay rotated!).
+// ---------------- Single-Block Rotate Mode ----------------
+// Press Rotate -> pick ONE tray block -> that block locks as the target & spends 1 charge -> spin ONLY that block 90° CW as many times as needed!
+// Other 2 blocks stay untouched; cancelling before tapping any block refunds/spends ZERO charge!
 let rotateAnimating = false;
 function startRotateMode(){
   if(!tray.some(Boolean)){ sfx.invalid(); return; }
-  if(!useBooster("rotate")) return;
-  rotateState = { active: true, timer: 10.0 };
+  rotateState = { active: true, timer: 10.0, lockedSlot: -1, spent: false };
   rotateTouch = null;
   showBoosterRibbon("rotate", 0, " (10s)");
   updateRotTags(true);
   refreshBoosterStates();
   sfx.select();
-  console.log(`[ROTATE] mode ON (10s) remaining=${save.boosters.rotate}`);
 }
 
 // Single unified function updating BOTH logic (tray[i].cells, rot, ctr) AND visual (geometry, centered scale, spin)
 function rotateTrayPiece(i){
   if(!rotateState || rotateAnimating || !tray[i] || !trayObjs[i]) return;
+  // Enforce SINGLE selected block per Rotate booster use!
+  if (rotateState.lockedSlot >= 0 && rotateState.lockedSlot !== i) {
+    sfx.invalid();
+    return;
+  }
+  if (!rotateState.spent) {
+    if (!useBooster("rotate")) { endRotateMode("empty"); return; }
+    rotateState.spent = true;
+    rotateState.lockedSlot = i;
+    refreshBoosterStates();
+    // Reset visual pulse immediately on the other 2 unselected slots!
+    for (let k = 0; k < 3; k++) {
+      if (k !== i && trayObjs[k]) {
+        trayObjs[k].group.position.y = trayObjs[k].baseY;
+        trayObjs[k].group.scale.setScalar(1);
+        traySlotMats[k].emissiveIntensity = traySlotState[k].baseEmissiveInt;
+      }
+    }
+    updateRotTags(true);
+  }
   rotateAnimating = true;
-  rotateState.timer = 10.0; // reset inactivity timer on every rotation
+  rotateState.timer = 10.0; // reset inactivity timer on every rotation of the locked block
   const obj = trayObjs[i];
   const prevRot = tray[i].rot || 0;
   const cells = rotateCells(tray[i].cells);
@@ -2531,7 +2551,6 @@ function rotateTrayPiece(i){
   obj.inner.rotation.y = Math.PI / 2;
   sfx.swap();
   updateTrayPlaceability();
-  console.log(`[ROTATE] pad=${i} rot=${prevRot}->${newRot} fits=${anyFit(grid, cells)} cells=${cells.length}`);
   gsap.to(obj.inner.rotation, {
     y: 0,
     duration: 0.14,
@@ -2650,25 +2669,63 @@ function doFireRow(targetRow = -1){
 }
 function doFire(){ doFireRow(-1); }
 
-// Helper: Clear bottom N filled rows cleanly (used by Item 6a Space-Tight Offer & Item 6b Continue)
-function clearBottomRows(rowCount){
-  const cleared = [];
-  for (let r = SIZE - 1; r >= 0 && rowCount > 0; r--) {
+// Cinematic Dragon Fire Melt clearing bottom N filled rows (3 rows for Ad Continue, 5 rows for Purchase Continue!)
+function meltBottomRowsWithDragon(rowCount, onFinished){
+  const targetCells = [];
+  let left = rowCount;
+  for (let r = SIZE - 1; r >= 0 && left > 0; r--) {
     let any = false;
     for (let c = 0; c < SIZE; c++) {
-      if (grid[r][c] !== -1) {
+      const col = grid[r][c];
+      if (col !== -1) {
         any = true;
-        cleared.push({ x: c, y: r });
+        const p = cellWorld(c, r, BOARD_Y - 0.10);
+        targetCells.push({ x: c, y: r, wx: p.x, wy: p.y, wz: p.z, colorHex: BLOCK_COLORS[col % BLOCK_COLORS.length] });
       }
     }
-    if (any) rowCount--;
+    if (any) left--;
   }
-  if (cleared.length) {
-    rocketCells(cleared, true, cleared.length * 15);
-    sfx.rocket(2);
+  if (!targetCells.length) {
+    if (onFinished) onFinished();
+    return;
   }
-  updateTrayPlaceability();
-  updateDangerState(true);
+  let mx = 0, mz = 0;
+  for (const tc of targetCells) { mx += tc.wx; mz += tc.wz; }
+  mx /= targetCells.length; mz /= targetCells.length;
+  const breathTheme = getBreathTheme(getActiveSkin());
+  voxelDragon.setBreathTheme(breathTheme);
+  sfx.breath(getActiveSkin());
+  voxelDragon.flyToCenterAndBreathe(
+    mx, BOARD_Y + 0.06, mz, rocketParticles,
+    () => {
+      cameraShake(0.85);
+      haptic([25, 30, 45], save.haptics !== false);
+      const meltItems = [];
+      for (const tc of targetCells) {
+        if (grid[tc.y][tc.x] === -1) continue;
+        grid[tc.y][tc.x] = -1;
+        removeCellMesh(tc.x, tc.y);
+        meltItems.push({ x: tc.wx, y: tc.wy, z: tc.wz, colorHex: tc.colorHex });
+      }
+      syncBoardBridges();
+      updateTrayPlaceability();
+      updateDangerState(true);
+      sfx.melt();
+      dragonMelt.triggerMelt(meltItems, () => {
+        if (onFinished) onFinished();
+      }, qualityProfile === "low", breathTheme);
+    },
+    () => {
+      updateTrayPlaceability();
+      markDirty();
+    }
+  );
+  markDirty();
+}
+
+// Clear bottom N filled rows cleanly (used by Space-Tight ribbon)
+function clearBottomRows(rowCount){
+  meltBottomRowsWithDragon(rowCount);
 }
 
 // ---------------- Item 6a: Space-Tight Ethical Top Offer Ribbon ----------------
@@ -2912,7 +2969,7 @@ function showMenu(){
   const t0 = performance.now();
   const prevState = state;
   cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
-  hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner(); hideAdOfferToast();
+  hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner(); hideAdOfferToast(); hideNoMovesBanner();
   state = "menu"; paused = false;
   voxelDragon.setSad(false);
   boardAPI.setMenuMode(true);
@@ -2938,7 +2995,7 @@ let rescueUsed = 0;
 
 function startGame(){
   cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
-  hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner(); hideAdOfferToast();
+  hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner(); hideAdOfferToast(); hideNoMovesBanner();
   flushReturningPad(); drag = null; dragGroup.visible = false; hideGhost();
   boardAPI.setMenuMode(false);
   rescueUsed = 0;
@@ -3002,27 +3059,65 @@ function startGame(){
   }
 }
 
-// Item 6b: Go directly to ONE clean Game-Over panel (no multi-popup wall!) with optional Continue & big 1-tap New Game!
+// Dramatic No-Moves Sequence (~1.55s): red vignette + "NO MOVES LEFT!" banner + tray shake + dragon reaction -> Game Over!
+let noMovesTimer = null;
+function hideNoMovesBanner(){
+  clearTimeout(noMovesTimer);
+  noMovesTimer = null;
+  $("noMovesBanner")?.classList.remove("show");
+  $("dangerVignette")?.classList.remove("critical");
+}
 function triggerRescueOrGameOver(){
   if (state !== "playing") return;
-  hideSpaceOffer();
-  gameOver();
+  state = "dying";
+  cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
+  hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner(); hideAdOfferToast(); hideNoMovesBanner();
+  if (drag) cancelDrag();
+  if ($("nmTitle")) $("nmTitle").textContent = t("noMovesTitle");
+  if ($("nmSub")) $("nmSub").textContent = t("noMovesSub");
+  $("dangerVignette")?.classList.add("critical");
+  $("noMovesBanner")?.classList.add("show");
+  sfx.noMoves();
+  cameraShake(0.55);
+  haptic([40, 55, 75], save.haptics !== false);
+  voxelDragon.triggerAngry(rocketParticles);
+  // Shake remaining unplaceable tray pieces so the player IMMEDIATELY sees why no piece fits!
+  for (let i = 0; i < 3; i++) {
+    const o = trayObjs[i];
+    if (o && o.group && o.group.visible) {
+      const bx = o.group.position.x;
+      gsap.timeline({ onUpdate: markDirty })
+        .to(o.group.position, { x: bx - 0.14, duration: 0.07 })
+        .to(o.group.position, { x: bx + 0.14, duration: 0.07 })
+        .to(o.group.position, { x: bx - 0.10, duration: 0.07 })
+        .to(o.group.position, { x: bx + 0.10, duration: 0.07 })
+        .to(o.group.position, { x: bx, duration: 0.08 });
+    }
+  }
+  markDirty();
+  clearTimeout(noMovesTimer);
+  noMovesTimer = setTimeout(() => {
+    hideNoMovesBanner();
+    gameOver();
+  }, 1550);
 }
 
 function resumeFromContinue(rowsToClear, grantBoosters){
+  hideNoMovesBanner();
   ScreenMgr.close("gameOverOverlay");
   state = "playing";
   paused = false;
   voxelDragon.setSad(false);
-  clearBottomRows(rowsToClear);
   if (grantBoosters) {
     addBooster("hammer", 1);
     addBooster("rotate", 1);
     refreshBoosterStates();
   }
+  // Dragon swoops over the board and visibly MELTS 3 rows (Ad) or 5 rows (Purchase), then deals fresh fitting pieces!
   for (let i = 0; i < 3; i++) { tray[i] = null; clearTrayObj(i); }
-  refillTray([0, 1, 2], true);
-  voxelDragon.celebrate();
+  meltBottomRowsWithDragon(rowsToClear, () => {
+    if (state === "playing") refillTray([0, 1, 2], true);
+  });
   sfx.coin();
   toast(`🔥 ${t("resume")}!`);
 }
@@ -3135,6 +3230,16 @@ safeClick($("btnGoContinueAd"), async () => {
     toast(t("notReady"));
   }
 });
+// Direct Play Billing Continue Rescue: Dragon melts 5 FULL rows (much more space than Ad!) + Hammer & Rotate!
+safeClick($("btnGoContinueBuy"), async () => {
+  const ok = await iap.buy("continue_pack");
+  if (ok) {
+    ev.offerAccepted("gameover_continue_pack", "iap");
+    resumeFromContinue(5, true);
+  } else {
+    toast(iap._lastError || t("notReady"));
+  }
+});
 // İkincil teklif şeridi: tek dokunuşla mağazada başlangıç paketini öne çıkarır
 safeClick($("goPackStrip"), () => {
   sfx.select();
@@ -3226,7 +3331,7 @@ function gameOver(){
   state = "over";
   save.run = null; // run finished — nothing left to resume
   cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
-  hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner(); hideAdOfferToast();
+  hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner(); hideAdOfferToast(); hideNoMovesBanner();
   clearRentedSkin();
   clearRentedBlockSkin();
   skinId = getBlockSkin();
@@ -3246,7 +3351,7 @@ function gameOver(){
   runCoinsEarned = calcRunGold(score, runLinesCleared, maxComboRun);
   if (runCoinsEarned > 0) addGold(runCoinsEarned);
   if ($("goAdTitle")) $("goAdTitle").textContent = t("goContinueTitle");
-  if ($("goAdSub")) $("goAdSub").textContent = t("goAdSubShort");
+  if ($("goAdSub")) $("goAdSub").textContent = t("continueAdMeltSub");
   const adReady = ads.isRewardedReady();
   const cAd = $("btnGoContinueAd");
   const adCard = $("goOfferContinueAd");
@@ -3254,6 +3359,17 @@ function gameOver(){
   if (cAd) {
     cAd.disabled = !adReady;
     cAd.textContent = adBtnLabel();
+  }
+  // Offer 2: Direct IAP Super Rescue — Dragon melts 5 rows + boosters!
+  const cBuy = $("btnGoContinueBuy");
+  const buyCard = $("goOfferContinueBuy");
+  const cpSt = iap.getPriceState("continue_pack");
+  if ($("goBuyTitle")) $("goBuyTitle").textContent = t("continueBuyTitle");
+  if ($("goBuySub")) $("goBuySub").textContent = t("continueBuySub");
+  if (buyCard) buyCard.style.display = "";
+  if (cBuy) {
+    cBuy.disabled = !cpSt.ready;
+    cBuy.textContent = cpSt.ready ? `💎 ${cpSt.text}` : "...";
   }
   // İkincil teklif şeridi: sadece başlangıç paketi alınmamışsa VE son 3 oyunda gösterilmediyse
   const strip = $("goPackStrip");
@@ -4900,7 +5016,8 @@ function loop(){
     if (rotateState && !rotateAnimating) {
       for(let i = 0; i < 3; i++){
         const o = trayObjs[i];
-        if(o && o.group.visible && !o.rising){
+        const isAllowed = rotateState.lockedSlot < 0 || rotateState.lockedSlot === i;
+        if(o && o.group.visible && !o.rising && isAllowed){
           const pulse = Math.abs(Math.sin(t * 6.5 + i * 0.9));
           o.group.position.y = o.baseY + 0.03 + pulse * 0.06;
           o.group.scale.setScalar(1.0 + pulse * 0.08);
@@ -5111,6 +5228,13 @@ if (import.meta.env.DEV) window.__rb = {
 const nextFrame = () => new Promise(r => requestAnimationFrame(r));
 (async function init(){
   try{ await loadSave(); }catch(_){}
+  // One-time Audio V2 activation: ensures the new studio procedural SFX/BGM engine starts audible on upgrade (user can mute anytime!)
+  if (!save._audioV2) {
+    save._audioV2 = true;
+    save.sound = true;
+    save.music = true;
+    persist();
+  }
   if (save.batterySaverManual) powerSaver = true;
   // Defer native SDK init slightly so splash & WebGL boot NEVER stall on startup!
   setTimeout(() => {
@@ -5235,8 +5359,8 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
       benchDone = true;
       const cores = navigator.hardwareConcurrency || 4;
       const mem = navigator.deviceMemory || 4;
-      const avgWarm = warmMs / 3;
-      const picked = (avgWarm > 48 || (cores <= 4 && mem <= 2)) ? "low" : (IS_MOBILE_GPU || mem <= 4 ? "mid" : "high");
+      // Never lock mid-tier phones to blurry "low" from cold shader-compile warmup! Start crisp "mid" (dpr=1.65) and let live FPS govern downstep.
+      const picked = (cores <= 4 && mem <= 2) ? "low" : (IS_MOBILE_GPU || mem <= 4 ? "mid" : "high");
       applyQualityProfile(picked, true);
     }
     console.log(`[PERF] boot=${(performance.now() - bootStart).toFixed(0)}ms warmup3=${warmMs.toFixed(1)}ms profile=${qualityProfile} dpr=${dynDpr.toFixed(2)}`);

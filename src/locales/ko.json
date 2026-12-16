@@ -243,5 +243,10 @@
   "shopAdGrantDesc": "광고 1회 = +{grant}개 · 오늘: {used}/{limit}",
   "toastAdWatch": "▶ 광고 시청 · +{n}",
   "toastOfferTitle": "+{n} {item} 획득!",
-  "shareRewardBonus": "공유 (+{g} 🪙)"
+  "shareRewardBonus": "공유 (+{g} 🪙)",
+  "noMovesTitle": "⛔ 놓을 자리가 없습니다!",
+  "noMovesSub": "남은 블록이 보드에 맞지 않습니다",
+  "continueAdMeltSub": "광고 시청 → 드래곤이 3줄을 녹임",
+  "continueBuyTitle": "🔥 슈퍼 구출 (5줄)",
+  "continueBuySub": "드래곤이 5줄을 녹임 + 🔨 + 🔄"
 }

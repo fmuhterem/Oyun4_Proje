@@ -243,5 +243,10 @@
   "shopAdGrantDesc": "1 Ad = +{grant} charges · Today: {used}/{limit}",
   "toastAdWatch": "▶ Watch Ad · +{n}",
   "toastOfferTitle": "Get +{n} {item}!",
-  "shareRewardBonus": "Share (+{g} 🪙)"
+  "shareRewardBonus": "Share (+{g} 🪙)",
+  "noMovesTitle": "⛔ NO MOVES LEFT!",
+  "noMovesSub": "Remaining blocks don't fit on the board",
+  "continueAdMeltSub": "Watch ad → Dragon melts 3 rows",
+  "continueBuyTitle": "🔥 Super Rescue (5 Rows)",
+  "continueBuySub": "Dragon melts 5 rows + 🔨 + 🔄"
 }

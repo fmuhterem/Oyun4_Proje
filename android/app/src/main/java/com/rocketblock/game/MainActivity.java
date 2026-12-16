@@ -36,7 +36,8 @@ public class MainActivity extends BridgeActivity {
             try {
                 AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
                 if (am != null) {
-                    return am.getRingerMode() != AudioManager.RINGER_MODE_NORMAL;
+                    // Only mute when explicitly SILENT and media stream is 0; vibrate ringer should NEVER silence game audio!
+                    return am.getStreamVolume(AudioManager.STREAM_MUSIC) == 0;
                 }
             } catch (Exception ignored) {}
             return false;
