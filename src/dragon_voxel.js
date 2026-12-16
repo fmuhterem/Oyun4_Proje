@@ -138,9 +138,12 @@ function voxelizeDragon(bodyHex = COL.body){
   const wingL = new Map();
   const wingR = new Map();
   const tail = new Map();
+  const armL = new Map();
+  const armR = new Map();
   const put = (map, x, y, z, hex, stud = true) => map.set(`${x},${y},${z}`, { x, y, z, hex, stud });
 
-  // 1) BODY + SEATED LEGS + BELLY + BACK SPIKES (center ~ 0, 5, 0)
+  // 1) BODY + SEATED HIND LEGS + BELLY + BACK SPIKES (center ~ 0, 5, 0)
+  // Front arms/claws live in separate transformable armL/armR meshes so the dragon can reach, grab & fling blocks!
   for (let x = -7; x <= 7; x++) {
     for (let y = 0; y <= 11; y++) {
       for (let z = -6; z <= 6; z++) {
@@ -151,9 +154,13 @@ function voxelizeDragon(bodyHex = COL.body){
         if (inEllipsoid(x, y, z, -4.3, 2.2, 0.8, 2.1, 2.2, 2.5) || inEllipsoid(x, y, z, 4.3, 2.2, 0.8, 2.1, 2.2, 2.5)) {
           put(body, x, y, z, bodyCol);
         }
-        if (inCapsule(x, y, z, -2.5, 4.4, 2.5, -2.8, 1.4, 4.4, 1.35) || inCapsule(x, y, z, 2.5, 4.4, 2.5, 2.8, 1.4, 4.4, 1.35)) {
+        if (inCapsule(x, y, z, -2.5, 4.4, 2.5, -2.9, 1.2, 4.7, 1.35)) {
           const isClaw = y <= 1 && z >= 4;
-          put(body, x, y, z, isClaw ? COL.horn : bodyCol);
+          put(armL, x, y, z, isClaw ? COL.horn : bodyCol);
+        }
+        if (inCapsule(x, y, z, 2.5, 4.4, 2.5, 2.9, 1.2, 4.7, 1.35)) {
+          const isClaw = y <= 1 && z >= 4;
+          put(armR, x, y, z, isClaw ? COL.horn : bodyCol);
         }
         if (y === 0 && z >= 3 && z <= 4 && (Math.abs(x) === 4 || Math.abs(x) === 5)) {
           put(body, x, y, z, COL.horn, false);
@@ -235,13 +242,15 @@ function voxelizeDragon(bodyHex = COL.body){
     wingLGeo: buildLimbGeo(wingL, -4, 7, -2, V, false),
     wingRGeo: buildLimbGeo(wingR,  4, 7, -2, V, false),
     tailGeo:  buildLimbGeo(tail,   0, 2, -4, V, true),
+    armLGeo:  buildLimbGeo(armL,  -2.5, 4.4, 2.5, V, false),
+    armRGeo:  buildLimbGeo(armR,   2.5, 4.4, 2.5, V, false),
     V
   };
 }
 
 export function createVoxelDragon(scene, bodyHex = COL.body){
   const root = new THREE.Group();
-  const { bodyGeo, headGeo, wingLGeo, wingRGeo, tailGeo, V } = voxelizeDragon(bodyHex);
+  const { bodyGeo, headGeo, wingLGeo, wingRGeo, tailGeo, armLGeo, armRGeo, V } = voxelizeDragon(bodyHex);
 
   const mat = new THREE.MeshPhongMaterial({
     color: 0xffffff,
@@ -257,17 +266,32 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
   const wingL = new THREE.Mesh(wingLGeo, mat);
   const wingR = new THREE.Mesh(wingRGeo, mat);
   const tail  = new THREE.Mesh(tailGeo, mat);
+  const armL  = new THREE.Mesh(armLGeo, mat);
+  const armR  = new THREE.Mesh(armRGeo, mat);
 
   head.position.set(0, 9 * V, 1 * V);
   wingL.position.set(-4 * V, 7 * V, -2 * V);
   wingR.position.set( 4 * V, 7 * V, -2 * V);
   tail.position.set(0, 2 * V, -4 * V);
+  armL.position.set(-2.5 * V, 4.4 * V, 2.5 * V);
+  armR.position.set( 2.5 * V, 4.4 * V, 2.5 * V);
 
-  for (const m of [body, head, wingL, wingR, tail]) {
+  for (const m of [body, head, wingL, wingR, tail, armL, armR]) {
     m.castShadow = false;
     m.receiveShadow = false;
   }
-  root.add(body, head, wingL, wingR, tail);
+  root.add(body, head, wingL, wingR, tail, armL, armR);
+
+  // Pre-allocated single grabbed block visual for Item 7 (on-screen Dragon Claw Attack -> +1 draw call only while flinging!)
+  const grabMat = new THREE.MeshPhongMaterial({
+    color: 0xffffff, vertexColors: true, shininess: 145,
+    specular: new THREE.Color(0xb8c8e8), emissive: new THREE.Color(0x141824), emissiveIntensity: 0.14
+  });
+  const grabMesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), grabMat);
+  grabMesh.visible = false;
+  grabMesh.frustumCulled = false;
+  scene.add(grabMesh);
+  let clawAnim = null;
 
   // Cute LEGO Dragon Egg (shown ONLY in Evolution Mode Stage 0 -> hatches into Baby Dragon!)
   const eggGrp = new THREE.Group();
@@ -334,9 +358,9 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
   let flight = null;   // { sx,sy,sz, sry, ex,ey,ez, ery, age, dur, arcH, orbit, orbitDir, cx, cz, onDone }
   let fireAnim = null;
 
-  const tris = [bodyGeo, headGeo, wingLGeo, wingRGeo, tailGeo]
+  const tris = [bodyGeo, headGeo, wingLGeo, wingRGeo, tailGeo, armLGeo, armRGeo]
     .reduce((acc, g) => acc + g.attributes.position.count / 3, 0);
-  console.log(`[DRAGON] limbs=5 drawCalls=5 triangles=${Math.round(tris)}`);
+  console.log(`[DRAGON] limbs=7 drawCalls=7 triangles=${Math.round(tris)}`);
 
   scene.add(root);
 
@@ -385,6 +409,7 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
     firePts,
     eggGrp,
     feverAura,
+    grabMesh,
     setBaseY(y){ baseY = y; root.position.y = y; },
     setBreathTheme(theme){
       breathTheme = theme || null;
@@ -395,7 +420,7 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
       evoMode = !!isEvoMode;
       const isEgg = evoMode && stage === 0;
       eggGrp.visible = isEgg;
-      body.visible = head.visible = wingL.visible = wingR.visible = tail.visible = !isEgg;
+      body.visible = head.visible = wingL.visible = wingR.visible = tail.visible = armL.visible = armR.visible = !isEgg;
       root.scale.setScalar(targetScale);
     },
     triggerAngry(rocketPool){
@@ -448,7 +473,51 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
       mat.color.setHex(hex || 0xffffff);
     },
     celebrate(){
-      if (!flight && !fireAnim) hopT = 0.56;
+      if (!flight && !fireAnim && !clawAnim) hopT = 0.56;
+    },
+    // Item 8: Joyful Perfect Clear celebration — big victory jump + golden/skin fire show!
+    celebratePerfect(rocketPool){
+      hopT = 0.95;
+      emitMouthSparks(0, 2.4, -0.5);
+      if (rocketPool) {
+        _mouthW.set(0, 12.6 * V, 8.2 * V);
+        root.localToWorld(_mouthW);
+        const fCols = (breathTheme && breathTheme.flameCols) || [0xffd84a, 0xff8a00, 0xfff0a0];
+        for (let k = 0; k < 10; k++) {
+          const ang = (k / 10) * Math.PI * 2;
+          rocketPool.emitFlame(
+            _mouthW.x + Math.cos(ang) * 0.22, _mouthW.y + 0.12, _mouthW.z + Math.sin(ang) * 0.22,
+            Math.cos(ang) * 2.2, 2.4 + Math.random() * 1.4, Math.sin(ang) * 2.2,
+            0.95, 0.42, fCols[k % fCols.length]
+          );
+        }
+      }
+    },
+    // Item 7: On-Screen Dragon Claw Attack (~1.4s, never covers board/tray, never locks input!)
+    clawAttack(tx, ty, tz, pieceGeo, blockColorHex, pools, onGrab, onFling, onDone, isLow = false){
+      flight = null;
+      const p = perches[curPerchIdx] || { x: root.position.x, y: baseY, z: root.position.z, ry: root.rotation.y };
+      // Position dragon behind & slightly above target cell so board & tray stay clear
+      const ax = THREE.MathUtils.clamp(tx * 0.65, -2.15, 2.15);
+      const ay = ty + 1.05;
+      const az = THREE.MathUtils.clamp(tz - 1.35, -3.55, 1.35);
+      const faceYaw = Math.atan2(tx - ax, tz - az);
+      const useRight = tx >= ax;
+      const flingX = tx >= 0 ? 1 : -1;
+      if (pieceGeo) grabMesh.geometry = pieceGeo;
+      grabMat.color.setHex(blockColorHex || 0xff8a00);
+      grabMesh.position.set(tx, ty, tz);
+      grabMesh.rotation.set(0, 0, 0);
+      grabMesh.scale.setScalar(1);
+      grabMesh.visible = true;
+      clawAnim = {
+        sx: p.x, sy: p.y, sz: p.z, sry: p.ry,
+        ax, ay, az, faceYaw, tx, ty, tz,
+        useRight, flingX,
+        colorHex: blockColorHex || 0xff8a00,
+        pools, onGrab, onFling, onDone, isLow,
+        age: 0, grabbed: false, flung: false
+      };
     },
     breatheFire(targetX, targetY, targetZ){
       emitMouthSparks(targetX, targetY, targetZ);
@@ -469,9 +538,9 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
         if (fireAnim) { fireAnim.phase = 1; fireAnim.age = 0; }
       }, false);
     },
-    isActive(){ return hopT > 0 || angryT > 0 || fireCount > 0 || !!flight || !!fireAnim || feverBoost; },
+    isActive(){ return hopT > 0 || angryT > 0 || fireCount > 0 || !!flight || !!fireAnim || !!clawAnim || feverBoost; },
     maybeRoam(dt, allowRoam){
-      if (!allowRoam || flight || fireAnim || perches.length < 2 || (evoMode && evoStage === 0)) return false;
+      if (!allowRoam || flight || fireAnim || clawAnim || perches.length < 2 || (evoMode && evoStage === 0)) return false;
       roamTimer -= dt;
       if (roamTimer <= 0) {
         roamTimer = 7.0 + Math.random() * 4.0;
@@ -629,6 +698,101 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
         }
       }
 
+      if (fireAnim && fireAnim.phase === 1) {
+        // existing breath phase runs above
+      }
+      // Item 7: On-Screen Dragon Claw Attack (~1.4s total, NEVER blocks board/tray or player input!)
+      if (clawAnim) {
+        const ca = clawAnim;
+        ca.age += dt;
+        const tC = ca.age;
+        const arm = ca.useRight ? armR : armL;
+        const otherArm = ca.useRight ? armL : armR;
+        if (tC < 0.26) {
+          // 1) Anticipation + swoop toward target (stays slightly above/behind so board remains clear!)
+          const p = tC / 0.26;
+          const ep = p * p * (3 - 2 * p);
+          root.position.set(
+            ca.sx + (ca.ax - ca.sx) * ep,
+            ca.sy + (ca.ay - ca.sy) * ep + Math.sin(p * Math.PI) * 0.75,
+            ca.sz + (ca.az - ca.sz) * ep
+          );
+          root.rotation.y = ca.sry + (ca.faceYaw - ca.sry) * ep;
+          root.rotation.x = 0.22 * ep;
+          arm.rotation.x = -0.85 * ep; // reaches arm forward & down!
+          arm.scale.set(1 + ep * 0.22, 1 + ep * 0.32, 1 + ep * 0.32);
+        } else if (tC < 0.56) {
+          // 2) Grip & squeeze (claws clamp + tremble + dust/spark burst)
+          if (!ca.grabbed) {
+            ca.grabbed = true;
+            if (ca.onGrab) ca.onGrab();
+            if (ca.pools && ca.pools.burst) ca.pools.burst.spawnImpactEffects(ca.tx, ca.ty + 0.08, ca.tz, ca.isLow);
+          }
+          const p = (tC - 0.26) / 0.30;
+          const tremble = Math.sin(p * 44) * 0.05;
+          root.position.set(ca.ax + tremble, ca.ay - p * 0.08, ca.az);
+          root.rotation.x = 0.32;
+          arm.rotation.x = -0.95 + Math.sin(p * Math.PI) * 0.25;
+          arm.rotation.z = (ca.useRight ? 0.32 : -0.32) * Math.sin(p * Math.PI * 0.5);
+          arm.scale.set(1.18 - p * 0.14, 1.32, 1.32);
+          grabMesh.position.set(ca.tx + tremble * 0.7, ca.ty + p * 0.14, ca.tz);
+          grabMesh.scale.set(1 - p * 0.08, 1 + p * 0.06, 1 - p * 0.08);
+        } else if (tC < 1.02) {
+          // 3) Pull back & FLING block in a spinning parabolic arc off-screen!
+          if (!ca.flung) {
+            ca.flung = true;
+            if (ca.onFling) ca.onFling();
+          }
+          const p = (tC - 0.56) / 0.46;
+          const ep = p * p;
+          root.position.set(ca.ax - ca.flingX * p * 0.35, ca.ay + Math.sin(p * Math.PI) * 0.45, ca.az - p * 0.35);
+          root.rotation.x = 0.32 - p * 0.65;
+          root.rotation.y = ca.faceYaw - ca.flingX * p * 0.45;
+          arm.rotation.x = -0.95 + p * 1.45; // sweeping throw follow-through!
+          arm.rotation.z = 0;
+          arm.scale.setScalar(1.25 - p * 0.25);
+
+          const bx = ca.tx + ca.flingX * (ep * 10.5 + p * 2.4);
+          const by = ca.ty + 0.15 + p * 7.2 + ep * 4.2;
+          const bz = ca.tz - (ep * 8.0 + p * 1.6);
+          grabMesh.position.set(bx, by, bz);
+          grabMesh.rotation.x = p * 12.0;
+          grabMesh.rotation.y = p * 9.5 * ca.flingX;
+          grabMesh.rotation.z = p * 7.5;
+          grabMesh.scale.setScalar(Math.max(0.25, 1.0 - p * 0.45));
+          if (ca.pools && ca.pools.smoke && p < 0.75 && Math.random() < (ca.isLow ? 0.45 : 0.85)) {
+            ca.pools.smoke.emitFlame(bx, by, bz, -ca.flingX * 1.2, -0.5, 0.5, 0.72, 0.18, ca.colorHex);
+            if (!ca.isLow) ca.pools.smoke.emitSmoke(bx, by, bz, -ca.flingX * 0.6, -0.3, 0.3, 0.60, 0.26, 0xd4dcf0);
+          }
+        } else if (tC < 1.42) {
+          // 4) Return to perch + victory pose!
+          grabMesh.visible = false;
+          const p = (tC - 1.02) / 0.40;
+          const ep = p * p * (3 - 2 * p);
+          root.position.set(
+            (ca.ax - ca.flingX * 0.35) + (ca.sx - (ca.ax - ca.flingX * 0.35)) * ep,
+            ca.sy + Math.sin(p * Math.PI) * 0.85,
+            (ca.az - 0.35) + (ca.sz - (ca.az - 0.35)) * ep
+          );
+          root.rotation.x = -0.33 * (1 - ep);
+          root.rotation.y = ca.sry;
+          arm.rotation.set(0.5 * (1 - ep), 0, 0);
+          arm.scale.setScalar(1);
+          otherArm.rotation.set(0, 0, 0);
+        } else {
+          grabMesh.visible = false;
+          root.position.set(ca.sx, ca.sy, ca.sz);
+          root.rotation.set(0, ca.sry, 0);
+          armL.rotation.set(0, 0, 0); armL.scale.setScalar(1);
+          armR.rotation.set(0, 0, 0); armR.scale.setScalar(1);
+          baseY = ca.sy;
+          hopT = 0.45; // joyful victory hop on perch!
+          const cb = ca.onDone;
+          clawAnim = null;
+          if (cb) cb();
+        }
+      }
+
       // 3) Lively living-dragon motion + Separate Fever Aura Ring pulse (dragon body color NEVER mutated by Fever!)
       if (feverBoost) {
         const ps = 0.92 + Math.sin(t * 7.5) * 0.14;
@@ -645,13 +809,18 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
         eggGrp.scale.setScalar(1 + Math.sin(t * 4.5) * 0.035);
       }
       const isAngry = angryT > 0;
+      const isClaw = !!clawAnim;
       const breath = Math.sin(t * (isAngry ? 9.0 : (feverBoost ? 4.5 : 2.6)));
       body.scale.set(1 + breath * 0.025, 1 + breath * (isAngry ? 0.07 : 0.042), 1 + breath * 0.025);
-      tail.rotation.y = Math.sin(t * (isFlying || isAngry ? 10.5 : (feverBoost ? 5.2 : 3.2))) * (isFlying || isAngry ? 0.46 : 0.30);
+      if (!isClaw) {
+        armL.rotation.x = Math.sin(t * 2.6) * 0.08;
+        armR.rotation.x = Math.sin(t * 2.6 + 0.6) * 0.08;
+      }
+      tail.rotation.y = Math.sin(t * (isFlying || isAngry || isClaw ? 10.5 : (feverBoost ? 5.2 : 3.2))) * (isFlying || isAngry || isClaw ? 0.46 : 0.30);
       tail.rotation.x = isFlying ? -0.15 : Math.sin(t * 1.8) * 0.06;
 
-      // Clear visible wing flapping at rest AND strong deep wingstrokes while flying or angry!
-      const flap = (isFlying || isAngry)
+      // Clear visible wing flapping at rest AND strong deep wingstrokes while flying, clawing or angry!
+      const flap = (isFlying || isAngry || isClaw)
         ? Math.sin(t * 24) * 0.65
         : (Math.sin(t * (feverBoost ? 8.5 : 3.6)) * (feverBoost ? 0.36 : 0.26) + (hopT > 0 ? Math.sin(t * 22) * 0.42 : 0));
       wingL.rotation.z =  0.18 + flap;
@@ -671,7 +840,7 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
       head.scale.y = blinkT < 0.11 ? 0.92 : 1.0;
 
       // Joyful hop on line clears / landing bounce
-      if (!flight && !fireAnim) {
+      if (!flight && !fireAnim && !clawAnim) {
         if (hopT > 0) {
           hopT = Math.max(0, hopT - dt);
           const p = hopT / 0.56;

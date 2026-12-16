@@ -8,6 +8,7 @@
   },
   "dailyLoginBoosters": {
     "hammer": 1,
+    "undo": 1,
     "rotate": 1,
     "refresh": 1,
     "dragonFire": 1,
@@ -15,17 +16,21 @@
   },
   "boosterStartCharges": {
     "hammer": 2,
+    "undo": 2,
     "rotate": 2,
     "refresh": 2,
     "dragonFire": 2,
     "dragonClaw": 2
   },
+  "undoMaxPerGame": 3,
   "boosterAdDailyLimitPerType": 5,
-  "boosterGoldDailyTotalLimit": 3,
-  "boosterGoldEscalatingPrices": [150, 300, 600],
   "comboBoosterReward": {
     "minLinesOrCombo": 5,
     "chance": 0.35
+  },
+  "perfectClearReward": {
+    "bonusScore": 500,
+    "bonusGold": 35
   },
   "premiumSkinsGoldAllowed": false,
   "goldSinks": {

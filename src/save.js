@@ -9,8 +9,7 @@ export { IAP_PRODUCTS, ECONOMY };
 
 const KEY = "rocketblock_save_v1";
 const LEGACY_KEY = "gumballfarm_save_legacy";
-export const BOOSTER_IDS = ["hammer", "rotate", "refresh", "dragonFire", "dragonClaw"];
-export const BOOSTER_PRICES = { hammer: 150, rotate: 150, refresh: 150, dragonFire: 150, dragonClaw: 150 };
+export const BOOSTER_IDS = ["hammer", "undo", "rotate", "refresh", "dragonFire", "dragonClaw"];
 
 export const DRAGON_SKINS = [
   { id: "ruby",     nameTr: "Yakut Ejderha",    nameEn: "Ruby Dragon",     swatch: "#e6192e", free: true },
@@ -69,17 +68,13 @@ export const save = {
   gamesPlayed: 0,
   sessionsCount: 0,
   hasPurchased: false,
-  // Economy daily tracking (anti-clock-rollback protected via _clockFloor + _econDay)
+  // Economy daily tracking (anti-clock-rollback protected; ZERO gold booster purchases!)
   _clockFloor: 0,
   _econDay: "",
   dailyLoginDay: "",
-  goldBoosterBuysToday: 0,
   adBoosterCountsToday: {},
   dailyBonusDay: "",
   dailyChestDay: "",
-  showHints: true,
-  guideCounts: { hammer: 0, rotate: 0, refresh: 0, dragonFire: 0, dragonClaw: 0 },
-  tutDone: false,
   gameMode: "endless",
   evo: { stage: 0, xp: 0, totalLines: 0 }
 };
@@ -117,14 +112,14 @@ export function load(){
     const raw = localStorage.getItem(KEY) || localStorage.getItem(LEGACY_KEY);
     if(raw){ const d = JSON.parse(raw); Object.assign(save, d); }
   }catch(e){}
-  // Default Turkish ("tr"), switchable to English ("en")
-  setLang(save.lang && LANGS.includes(save.lang) ? save.lang : (GAME_CONFIG.defaultLang || "tr"));
+  // Auto-detect device language if user has not explicitly chosen one yet (Item 4)
+  setLang(save.lang && LANGS.includes(save.lang) ? save.lang : "");
   save.sessionStartAt = Date.now();
   save.sessionsCount = (save.sessionsCount || 0) + 1;
-  if (!save.guideCounts) save.guideCounts = { hammer: 0, rotate: 0, refresh: 0, dragonFire: 0, dragonClaw: 0 };
-  if (save.showHints === undefined) save.showHints = true;
   if (!save.boosters) save.boosters = { ...ECONOMY.boosterStartCharges };
-  if (save.boosters.dragonClaw === undefined) save.boosters.dragonClaw = ECONOMY.boosterStartCharges.dragonClaw;
+  for (const id of BOOSTER_IDS) {
+    if (save.boosters[id] === undefined) save.boosters[id] = ECONOMY.boosterStartCharges[id] ?? 2;
+  }
   if (!save.adBoosterCountsToday || typeof save.adBoosterCountsToday !== "object") save.adBoosterCountsToday = {};
   if (!save._dfireStartV2) {
     save._dfireStartV2 = true;
@@ -162,8 +157,8 @@ export function resetSave(){
     ownedSkins:["ruby"], activeSkin:"ruby", rentedSkin:null,
     bgTheme:{selected:"ejderha_dagi_magarasi",owned:["ejderha_dagi_magarasi","varsayilan_acik_mavi"],bgAll:false,rent:{},_clockFloor:0},
     dragonPass:false, dragonPassClaims:[], wheelDay:"", noAds:false, consecLoss:{level:0,count:0},
-    _clockFloor:0, _econDay:"", dailyLoginDay:"", goldBoosterBuysToday:0, adBoosterCountsToday:{},
-    dailyBonusDay:"", dailyChestDay:"", hasPurchased:false, gamesPlayed:0, sessionsCount:1, tutDone:false
+    _clockFloor:0, _econDay:"", dailyLoginDay:"", adBoosterCountsToday:{},
+    dailyBonusDay:"", dailyChestDay:"", hasPurchased:false, gamesPlayed:0, sessionsCount:1
   });
   setLang(GAME_CONFIG.defaultLang || "tr"); persist(true);
 }
@@ -231,7 +226,6 @@ export function syncEconomyDay(){
   const today = secureLocalDay();
   if (save._econDay !== today && today > (save._econDay || "")) {
     save._econDay = today;
-    save.goldBoosterBuysToday = 0;
     save.adBoosterCountsToday = {};
     persist();
   }
@@ -253,27 +247,7 @@ export function claimDailyLoginReward(){
   persist(true);
   return { ok: true, grants };
 }
-// Escalating Gold Booster Cap: max 3/day TOTAL across all boosters -> 150 -> 300 -> 600
-export function getGoldBoosterBuyState(){
-  if (isClockTampered()) return { allowed: false, reason: "clock", used: save.goldBoosterBuysToday || 0, limit: ECONOMY.boosterGoldDailyTotalLimit, price: 0 };
-  syncEconomyDay();
-  const used = save.goldBoosterBuysToday || 0;
-  const limit = ECONOMY.boosterGoldDailyTotalLimit || 3;
-  const prices = ECONOMY.boosterGoldEscalatingPrices || [150, 300, 600];
-  const price = prices[Math.min(used, prices.length - 1)];
-  return { allowed: used < limit, reason: used < limit ? "" : "limit", used, limit, price };
-}
-export function buyBoosterWithGold(name){
-  const st = getGoldBoosterBuyState();
-  if (!st.allowed) return { ok: false, reason: st.reason, price: st.price };
-  if (save.gold < st.price) return { ok: false, reason: "gold", price: st.price };
-  save.gold -= st.price;
-  save.goldBoosterBuysToday = (save.goldBoosterBuysToday || 0) + 1;
-  addBooster(name, 1);
-  persist(true);
-  return { ok: true, price: st.price, remaining: st.limit - save.goldBoosterBuysToday };
-}
-// Rewarded Ad Cap per Booster Type: max 5/day per booster
+// Rewarded Ad Cap per Booster Type: max 5/day per booster (Item 1: ZERO gold booster purchases!)
 export function getBoosterAdState(name){
   if (isClockTampered()) return { allowed: false, reason: "clock", used: 0, limit: ECONOMY.boosterAdDailyLimitPerType || 5 };
   syncEconomyDay();
@@ -296,7 +270,7 @@ export function calcRunGold(scoreNow, linesNow, maxComboNow = 0){
   const raw = Math.floor(scoreNow / cfg.scoreDivisor) + linesNow * cfg.perLine + Math.max(0, maxComboNow - 1) * cfg.comboBonus;
   return Math.max(cfg.min, Math.min(cfg.max, cfg.min + Math.floor(raw * 0.45)));
 }
-// Gold Sinks: Dragon Feed (Evo XP) & Mystery Chest (Cosmetic / Evo / Random Booster)
+// Gold Sinks ONLY: Dragon Feed (Evo XP), Cosmetic Block Skins, Mystery Chest (Evo XP / Block Skin — NEVER boosters with gold!)
 export function buyDragonFeedWithGold(){
   const cost = ECONOMY.goldSinks?.dragonFeedCost || 120;
   const xp = ECONOMY.goldSinks?.dragonFeedXp || 30;
@@ -310,26 +284,15 @@ export function openMysteryChestWithGold(){
   const cost = ECONOMY.goldSinks?.mysteryChestCost || 250;
   if (save.gold < cost) return { ok: false, reason: "gold", cost };
   save.gold -= cost;
-  const r = Math.random();
+  const locked = ["neon", "sugar", "diamond", "gold", "lava"].filter(id => !isBlockSkinOwned(id));
   let reward;
-  if (r < 0.55) {
-    const b = BOOSTER_IDS[(Math.random() * BOOSTER_IDS.length) | 0];
-    addBooster(b, 1);
-    reward = { kind: "booster", id: b, count: 1 };
-  } else if (r < 0.85) {
-    const res = feedDragonEvo(4, true);
-    reward = { kind: "evo", xp: res.xpGained, leveledUp: res.leveledUp };
+  if (locked.length && Math.random() < 0.35) {
+    const sk = locked[(Math.random() * locked.length) | 0];
+    unlockBlockSkin(sk);
+    reward = { kind: "blockSkin", id: sk };
   } else {
-    const locked = ["neon", "sugar", "diamond", "gold", "lava"].filter(id => !isBlockSkinOwned(id));
-    if (locked.length) {
-      const sk = locked[(Math.random() * locked.length) | 0];
-      unlockBlockSkin(sk);
-      reward = { kind: "blockSkin", id: sk };
-    } else {
-      const b = BOOSTER_IDS[(Math.random() * BOOSTER_IDS.length) | 0];
-      addBooster(b, 2);
-      reward = { kind: "booster", id: b, count: 2 };
-    }
+    const res = feedDragonEvo(5, true);
+    reward = { kind: "evo", xp: res.xpGained, leveledUp: res.leveledUp };
   }
   persist(true);
   return { ok: true, cost, reward };
@@ -445,10 +408,6 @@ export function addStars(lv, n){
 export function totalStars(){ return Object.values(save.stars).reduce((a,b)=>a+b,0); }
 export function addBooster(b,n=1){ save.boosters[b]=(save.boosters[b]||0)+n; persist(); }
 export function useBooster(b){ if((save.boosters[b]||0)>0){ save.boosters[b]--; persist(); return true; } return false; }
-export function buyBooster(b){
-  const p = BOOSTER_PRICES[b];
-  if(save.gold>=p){ save.gold-=p; addBooster(b); return true; } return false;
-}
 export function fillPiggy(n){
   if(save.piggyFilled) return;
   save.piggyGold = Math.min(3000, save.piggyGold + n);

@@ -10,7 +10,7 @@ export const IAP_PRODUCTS = {
     nonConsumable: true,
     oneTime: true,
     gold: 2500,
-    boosters: { hammer: 2, rotate: 2, refresh: 2, dragonFire: 2, dragonClaw: 2 },
+    boosters: { hammer: 2, undo: 2, rotate: 2, refresh: 2, dragonFire: 2, dragonClaw: 2 },
     bgTheme: "zumrut_ova",
     badgeKey: "badgeOneTime",
     debugPrice: "₺59,99"
@@ -26,19 +26,19 @@ export const IAP_PRODUCTS = {
   boost_small: {
     sku: "com.rocketblock.boost_small",
     entitlement: "boost_small",
-    boosters: { hammer: 2, rotate: 2, refresh: 2, dragonFire: 2, dragonClaw: 2 },
+    boosters: { hammer: 2, undo: 2, rotate: 2, refresh: 2, dragonFire: 2, dragonClaw: 2 },
     debugPrice: "₺29,99"
   },
   boost_medium: {
     sku: "com.rocketblock.boost_medium",
     entitlement: "boost_medium",
-    boosters: { hammer: 6, rotate: 6, refresh: 6, dragonFire: 6, dragonClaw: 6 },
+    boosters: { hammer: 6, undo: 6, rotate: 6, refresh: 6, dragonFire: 6, dragonClaw: 6 },
     debugPrice: "₺74,99"
   },
   boost_large: {
     sku: "com.rocketblock.boost_large",
     entitlement: "boost_large",
-    boosters: { hammer: 14, rotate: 14, refresh: 14, dragonFire: 14, dragonClaw: 14 },
+    boosters: { hammer: 14, undo: 14, rotate: 14, refresh: 14, dragonFire: 14, dragonClaw: 14 },
     badgeKey: "badgeBestValue",
     debugPrice: "₺149,99"
   },
@@ -61,7 +61,7 @@ export const IAP_PRODUCTS = {
     entitlement: "vip_dragon",
     nonConsumable: true,
     gold: 2500,
-    boosters: { hammer: 3, rotate: 3, refresh: 3, dragonFire: 2, dragonClaw: 2 },
+    boosters: { hammer: 3, undo: 3, rotate: 3, refresh: 3, dragonFire: 2, dragonClaw: 2 },
     vip: true,
     noAds: true,
     goldDragon: true,
@@ -77,7 +77,7 @@ export const IAP_PRODUCTS = {
     sku: "com.rocketblock.royal_chest",
     entitlement: "chest_royal",
     gold: 5500,
-    boosters: { hammer: 5, rotate: 5, refresh: 5, dragonFire: 5, dragonClaw: 5 },
+    boosters: { hammer: 5, undo: 5, rotate: 5, refresh: 5, dragonFire: 5, dragonClaw: 5 },
     badgeKey: "badgeBestValue",
     debugPrice: "₺199,99"
   },

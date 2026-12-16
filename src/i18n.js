@@ -1,236 +1,83 @@
-﻿// Clean single-language i18n dictionary: default Turkish (tr), English (en) via Settings.
-// Zero mixed-language labels, zero competitor names, zero fake discount badges.
-import { GAME_CONFIG } from "./game_config.js";
+﻿// 13-Language Localization System (locales/<code >.json) with Auto-Detect, RTL (ar), Intl & EN fallback.
+import en from "./locales/en.json";
+import tr from "./locales/tr.json";
+import es from "./locales/es.json";
+import ptBR from "./locales/pt-BR.json";
+import ru from "./locales/ru.json";
+import de from "./locales/de.json";
+import fr from "./locales/fr.json";
+import ar from "./locales/ar.json";
+import hi from "./locales/hi.json";
+import id from "./locales/id.json";
+import ja from "./locales/ja.json";
+import ko from "./locales/ko.json";
+import zhCN from "./locales/zh-CN.json";
 
-const STR = {
-  tr: {
-    appName: GAME_CONFIG.name,
-    play: "Oyna",
-    shop: "Mağaza",
-    settings: "Ayarlar",
-    daily: "Günlük",
-    best: "Rekor",
-    score: "Skor",
-    back: "Geri",
-    close: "Kapat",
-    modeEndless: "Sonsuz",
-    modeEvo: "Evrim",
-    paused: "Duraklatıldı",
-    resume: "Devam Et",
-    quit: "Çık",
-    stay: "Kal",
-    quitWarn: "Mevcut oyundan çıkmak istiyor musun?",
-    sound: "Ses",
-    music: "Müzik",
-    haptics: "Titreşim",
-    language: "Dil",
-    hintsOn: "İpuçları: Açık",
-    hintsOff: "İpuçları: Kapalı",
-    privacy: "Gizlilik Politikası",
-    adPrefs: "Reklam Tercihleri",
-    restore: "Satın Almaları Geri Yükle",
-    restored: "Satın almalar geri yüklendi",
-    resetSave: "Kaydı Sıfırla",
-    loading: "Yükleniyor…",
-    // Game Over & Offers
-    gameOver: "Oyun Bitti",
-    newRecord: "Yeni Rekor!",
-    newGame: "Yeni Oyun",
-    continueAd: "Devam Et (Reklam: 3 satır aç)",
-    continuePack: "Devam Paketi (4 satır + güç)",
-    doubleCoins: "Altın Ödülünü x2 Yap",
-    spaceTight: "Alan daralıyor!",
-    spaceAd: "Reklam: 2 satır aç",
-    spaceBuy: "4 satır + güç",
-    noThanks: "Hayır, teşekkürler",
-    notReady: "Hazır değil",
-    // Boosters
-    hammer: "Çekiç",
-    rotate: "Döndür",
-    refresh: "Yenile",
-    dragonFire: "Ejderha Nefesi",
-    dragonClaw: "Ejderha Pençesi",
-    guide_hammer: "Çekiç: Yok etmek istediğin bloğa dokun",
-    guide_rotate: "Döndür: Çevirmek istediğin parçaya dokun",
-    guide_refresh: "Yenile: Tepsideki parçalar değişti",
-    guide_dragonFire: "Ejderha Nefesi: Temizlemek istediğin satıra dokun",
-    guide_dragonClaw: "Ejderha Pençesi: Fırlatmak istediğin bloğa dokun",
-    short_hammer: "Çekiç: Bloğa dokun",
-    short_rotate: "Döndür: Parçaya dokun",
-    short_refresh: "Yenile: Değişti",
-    short_dragonFire: "Nefes: Satıra dokun",
-    short_dragonClaw: "Pençe: Bloğa dokun",
-    // Shop tabs & labels
-    tabBoosters: "Özellikler",
-    tabDragon: "Ejderha",
-    tabBg: "Arka Planlar",
-    tabPacks: "Paketler",
-    badgeBestValue: "En İyi Değer",
-    badgeOneTime: "Tek Seferlik",
-    badgeNew: "Yeni",
-    owned: "Sahip",
-    active: "Aktif",
-    equip: "Kullan",
-    buy: "Satın Al",
-    watchAd: "Reklam İzle",
-    free: "Ücretsiz",
-    locked: "Kilitli",
-    cantAfford: "Yeterli altın yok",
-    adReward: "Ödül alındı!",
-    dailyClaimed: "Bugünkü ödül alındı",
-    dailyLimitReached: "Günlük limite ulaşıldı",
-    clockError: "Cihaz saati geri alındığı için işlem yapılamadı",
-    // Shop items
-    starterName: "Başlangıç Paketi",
-    starterDesc: "2.500 Altın + 2'şer Tüm Özellik + Zümrüt Arka Plan",
-    removeAdsName: "Reklamları Kaldır",
-    removeAdsDesc: "Tüm ara reklamları kalıcı kaldırır + 500 Altın",
-    boostSmallName: "Küçük Özellik Paketi",
-    boostSmallDesc: "Her özellikten ×2",
-    boostMedName: "Orta Özellik Paketi",
-    boostMedDesc: "Her özellikten ×6",
-    boostLargeName: "Büyük Özellik Paketi",
-    boostLargeDesc: "Her özellikten ×14",
-    vipName: "Altın Ejderha VIP",
-    vipDesc: "Reklamsız + Altın Ejderha + 2.500 Altın",
-    goldPouchName: "Altın Kesesi",
-    goldPouchDesc: "1.000 Altın",
-    royalChestName: "Kraliyet Sandığı",
-    royalChestDesc: "5.500 Altın + 5'er Tüm Özellik",
-    allThemesName: "Tüm Arka Planlar",
-    allThemesDesc: "Tüm arka plan renklerini kalıcı açar",
-    dragonFeedName: "Ejderha Yemi",
-    dragonFeedDesc: "Ejderhana +30 Evrim XP kazandırır",
-    mysteryChestName: "Gizemli Sandık",
-    mysteryChestDesc: "Rastgele özellik, evrim XP veya blok görünümü",
-    dailyChestName: "Günlük Giriş Ödülü",
-    dailyChestDesc: "Her özellikten +1 (günde bir kez)",
-    bs_classic: "Klasik",
-    bs_neon: "Neon",
-    bs_diamond: "Elmas",
-    bs_gold: "Altın",
-    bs_lava: "Lav",
-    bs_sugar: "Şeker"
-  },
-  en: {
-    appName: GAME_CONFIG.name,
-    play: "Play",
-    shop: "Shop",
-    settings: "Settings",
-    daily: "Daily",
-    best: "Best",
-    score: "Score",
-    back: "Back",
-    close: "Close",
-    modeEndless: "Endless",
-    modeEvo: "Evolution",
-    paused: "Paused",
-    resume: "Resume",
-    quit: "Quit",
-    stay: "Stay",
-    quitWarn: "Leave the current game?",
-    sound: "Sound",
-    music: "Music",
-    haptics: "Haptics",
-    language: "Language",
-    hintsOn: "Hints: On",
-    hintsOff: "Hints: Off",
-    privacy: "Privacy Policy",
-    adPrefs: "Ad Preferences",
-    restore: "Restore Purchases",
-    restored: "Purchases restored",
-    resetSave: "Reset Save",
-    loading: "Loading…",
-    gameOver: "Game Over",
-    newRecord: "New Record!",
-    newGame: "New Game",
-    continueAd: "Continue (Ad: clear 3 rows)",
-    continuePack: "Continue Pack (4 rows + power)",
-    doubleCoins: "Double Gold Reward (x2)",
-    spaceTight: "Space is getting tight!",
-    spaceAd: "Watch Ad: clear 2 rows",
-    spaceBuy: "4 rows + power",
-    noThanks: "No, thanks",
-    notReady: "Not ready",
-    hammer: "Hammer",
-    rotate: "Rotate",
-    refresh: "Refresh",
-    dragonFire: "Dragon Breath",
-    dragonClaw: "Dragon Claw",
-    guide_hammer: "Hammer: Tap the block to smash",
-    guide_rotate: "Rotate: Tap a tray piece to turn",
-    guide_refresh: "Refresh: Tray pieces replaced",
-    guide_dragonFire: "Dragon Breath: Tap a row to clear",
-    guide_dragonClaw: "Dragon Claw: Tap a block to fling away",
-    short_hammer: "Hammer: Tap a block",
-    short_rotate: "Rotate: Tap a piece",
-    short_refresh: "Refresh: Replaced",
-    short_dragonFire: "Breath: Tap a row",
-    short_dragonClaw: "Claw: Tap a block",
-    tabBoosters: "Powers",
-    tabDragon: "Dragon",
-    tabBg: "Themes",
-    tabPacks: "Packs",
-    badgeBestValue: "Best Value",
-    badgeOneTime: "One-Time",
-    badgeNew: "New",
-    owned: "Owned",
-    active: "Active",
-    equip: "Equip",
-    buy: "Buy",
-    watchAd: "Watch Ad",
-    free: "Free",
-    locked: "Locked",
-    cantAfford: "Not enough gold",
-    adReward: "Reward claimed!",
-    dailyClaimed: "Claimed for today",
-    dailyLimitReached: "Daily limit reached",
-    clockError: "Device clock rollback detected",
-    starterName: "Starter Pack",
-    starterDesc: "2,500 Gold + 2× All Powers + Emerald Theme",
-    removeAdsName: "Remove Ads",
-    removeAdsDesc: "Permanently removes interstitial ads + 500 Gold",
-    boostSmallName: "Small Power Pack",
-    boostSmallDesc: "2× Each Power",
-    boostMedName: "Medium Power Pack",
-    boostMedDesc: "6× Each Power",
-    boostLargeName: "Large Power Pack",
-    boostLargeDesc: "14× Each Power",
-    vipName: "Golden Dragon VIP",
-    vipDesc: "No Ads + Golden Dragon + 2,500 Gold",
-    goldPouchName: "Gold Pouch",
-    goldPouchDesc: "1,000 Gold",
-    royalChestName: "Royal Chest",
-    royalChestDesc: "5,500 Gold + 5× All Powers",
-    allThemesName: "All Themes",
-    allThemesDesc: "Permanently unlocks every background theme",
-    dragonFeedName: "Dragon Feed",
-    dragonFeedDesc: "Gives your dragon +30 Evolution XP",
-    mysteryChestName: "Mystery Chest",
-    mysteryChestDesc: "Random power, Evolution XP, or block skin",
-    dailyChestName: "Daily Login Gift",
-    dailyChestDesc: "+1 of every power (once per day)",
-    bs_classic: "Classic",
-    bs_neon: "Neon",
-    bs_diamond: "Diamond",
-    bs_gold: "Gold",
-    bs_lava: "Lava",
-    bs_sugar: "Sugar"
-  }
-};
+export const LOCALE_META = [
+  { code: "en",    label: "English",         rtl: false },
+  { code: "tr",    label: "Türkçe",          rtl: false },
+  { code: "es",    label: "Español",         rtl: false },
+  { code: "pt-BR", label: "Português (BR)",  rtl: false },
+  { code: "ru",    label: "Русский",         rtl: false },
+  { code: "de",    label: "Deutsch",         rtl: false },
+  { code: "fr",    label: "Français",        rtl: false },
+  { code: "ar",    label: "العربية",         rtl: true  },
+  { code: "hi",    label: "हिन्दी",           rtl: false },
+  { code: "id",    label: "Bahasa Indonesia",rtl: false },
+  { code: "ja",    label: "日本語",           rtl: false },
+  { code: "ko",    label: "한국어",           rtl: false },
+  { code: "zh-CN", label: "简体中文",         rtl: false }
+];
 
-export const LANGS = ["tr", "en"];
-let cur = GAME_CONFIG.defaultLang || "tr";
+const DICTS = { en, tr, es, "pt-BR": ptBR, ru, de, fr, ar, hi, id, ja, ko, "zh-CN": zhCN };
+export const LANGS = LOCALE_META.map(m => m.code);
+
+export function detectDeviceLang(){
+  try {
+    const rawList = (typeof navigator !== "undefined" && (navigator.languages?.length ? navigator.languages : [navigator.language])) || [];
+    for (const raw of rawList) {
+      if (!raw) continue;
+      const norm = String(raw).replace("_", "-");
+      if (DICTS[norm]) return norm;
+      const low = norm.toLowerCase();
+      if (low.startsWith("pt")) return "pt-BR";
+      if (low.startsWith("zh")) return "zh-CN";
+      const base = low.split("-")[0];
+      if (DICTS[base]) return base;
+    }
+  } catch (_) {}
+  return "en";
+}
+
+let cur = detectDeviceLang();
+let _numFmt = null;
+
+function applyDocumentDir(){
+  if (typeof document === "undefined") return;
+  const meta = LOCALE_META.find(m => m.code === cur);
+  const isRtl = !!(meta && meta.rtl);
+  document.documentElement.lang = cur;
+  document.documentElement.dir = isRtl ? "rtl" : "ltr";
+}
 
 export function setLang(l){
-  cur = STR[l] ? l : "tr";
+  if (l && DICTS[l]) cur = l;
+  else if (!l) cur = detectDeviceLang();
+  else cur = "en";
+  try { _numFmt = new Intl.NumberFormat(cur); } catch (_) { _numFmt = null; }
+  applyDocumentDir();
 }
-export function getLang(){
-  return cur;
+export function getLang(){ return cur; }
+export function isRTL(){ return cur === "ar"; }
+export function fmtNum(n){
+  const v = Number(n) || 0;
+  try { return _numFmt ? _numFmt.format(v) : String(v); } catch (_) { return String(v); }
 }
 export function t(key, vars){
-  let s = (STR[cur] && STR[cur][key]) || (STR.tr && STR.tr[key]) || key;
+  let s = (DICTS[cur] && DICTS[cur][key]) || (DICTS.en && DICTS.en[key]) || key;
   if (vars) for (const k in vars) s = s.replace(`{${k}}`, vars[k]);
   return s;
 }
 export function getChatPairs(){ return []; }
+
+applyDocumentDir();

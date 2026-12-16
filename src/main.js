@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { gsap } from "gsap";
 import {
   makeRenderer, makeCamera, makeLights, makeComposer, buildBoard, buildVillage,
-  buildGameBackdrop, buildBlockDragon, createShopPreview, RocketParticlePool, DragonFireMelt, HammerSmash, DragonClawSmash, LineClearBurstPool,
+  buildGameBackdrop, buildBlockDragon, createShopPreview, RocketParticlePool, DragonFireMelt, HammerSmash, LineClearBurstPool,
   BLOCK_GEO, STUD_GEO, GHOST_CELL_GEO, BRIDGE_X_GEO, BRIDGE_Z_GEO, BRIDGE_DIAG_GEO,
   CONTACT_SHADOW_GEO, CONTACT_SHADOW_MAT,
   INITIAL_PROFILE, getSavedQualityProfile, saveQualityProfile, profileMaxDpr,
@@ -18,13 +18,13 @@ import {
   hasAnyMove, anyFit, canFitIfRotated, findClears, scoreFor, crush3x3, clearRandom, isGridEmpty, gridDangerLevel
 } from "./blocks.js";
 import {
-  save, persist, resetSave, addGold, addBooster, useBooster, buyBooster,
-  BOOSTER_PRICES, BOOSTER_IDS, ECONOMY, DRAGON_SKINS, getActiveSkin, isSkinOwned, unlockSkin, selectSkin,
+  save, persist, resetSave, addGold, addBooster, useBooster,
+  BOOSTER_IDS, ECONOMY, DRAGON_SKINS, getActiveSkin, isSkinOwned, unlockSkin, selectSkin,
   rentSkin, clearRentedSkin, getBlockSkin, isBlockSkinOwned, unlockBlockSkin,
   selectBlockSkin, fillPiggy, smashPiggy, ads, iap,
   bgThemeOwned, bgThemeRentInfo, bgThemeMeta, rentBgTheme, ownBgTheme,
   selectBgTheme, activeBgThemeId, nowSecure, isClockTampered,
-  canClaimDailyLogin, claimDailyLoginReward, getGoldBoosterBuyState, buyBoosterWithGold,
+  canClaimDailyLogin, claimDailyLoginReward,
   getBoosterAdState, recordBoosterAdUse, calcRunGold, buyDragonFeedWithGold, openMysteryChestWithGold,
   EVO_STAGES, ensureEvo, feedDragonEvo
 } from "./save.js";
@@ -38,7 +38,7 @@ import {
 import { initAudio, prebakeAudio, sfx, setMuted, setSfxVolume, setMusicVolume, setMusicEnabled, haptic } from "./audio.js";
 import { AtlasParticlePool, EXPLOSION_DEFS, TILE, triggerExplosionBurst } from "./vfx_explosions.js";
 import { analytics, ev } from "./analytics.js";
-import { t, setLang, getLang, LANGS } from "./i18n.js";
+import { t, setLang, getLang, LANGS, LOCALE_META, fmtNum, isRTL } from "./i18n.js";
 import { IAP_PRODUCTS } from "./iap_config.js";
 
 // ---------------- 2-Stage Boot: Big Glowing Icon (~1.3s) -> Crossfade to Loading / Game ----------------
@@ -103,9 +103,8 @@ const rocketParticles = new RocketParticlePool(scene);
 const atlasParticles = new AtlasParticlePool(scene);
 const dragonMelt = new DragonFireMelt(scene, { smoke: rocketParticles, flame: rocketParticles });
 const lineBurst = new LineClearBurstPool(scene);
-// Hammer & Dragon Claw share lineBurst + rocketParticles -> minimal draw calls!
+// Hammer & On-Screen Dragon Claw share lineBurst + rocketParticles -> minimal draw calls!
 const hammerSmash = new HammerSmash(scene, { burst: lineBurst, smoke: rocketParticles });
-const dragonClaw = new DragonClawSmash(scene, { burst: lineBurst, smoke: rocketParticles });
 let hammerBusy = false;
 let trayBusy = false;
 const hammerSquash = { r: -1, c: -1, sxz: 1, sy: 1 };
@@ -231,7 +230,8 @@ let tray = [null, null, null];
 let trayObjs = [null, null, null];
 let boardCells = [];          // per-cell meshes
 let score = 0, best = save.bestScore || 0;
-let combo = 0, hist = [];
+let combo = 0, lastUndoSnap = null, undoUsedThisRun = 0;
+let camZoomPulse = 0;
 let skinId = getBlockSkin();
 let drag = null;              // active drag
 let hammerAim = false;
@@ -881,23 +881,10 @@ function resetFever(){
   updateFeverUI();
 }
 
-// ---------------- Dragon Bubble, Evolution HUD, Near-Miss Danger, Tutorial Hand & 6s Angry Idle ----------------
+// ---------------- Evolution HUD, Near-Miss Danger & 6s Idle Dragon (No Text Bubbles / No General Tips) ----------------
 let idlePlaceTimer = 0;
 let wasInDanger = false;
-let firstClearDone = false;
 let runEvoLines = 0, runEvoXp = 0;
-let bubbleTimer = null;
-const ANGRY_MSGS_TR = ["🔥 Hadi oyna!", "😤 Çabuk ol!", "🐉 Bekliyorum!", "🔥 Tahta soğudu!"];
-const ANGRY_MSGS_EN = ["🔥 Let's go!", "😤 Hurry up!", "🐉 Waiting!", "🔥 Move a brick!"];
-
-function showDragonBubble(msg, ms = 1500){
-  const el = $("dragonBubble");
-  if (!el) return;
-  el.textContent = msg;
-  el.classList.add("show");
-  clearTimeout(bubbleTimer);
-  bubbleTimer = setTimeout(() => el.classList.remove("show"), ms);
-}
 function resetIdleTimer(){ idlePlaceTimer = 0; }
 
 function updateEvoHUD(){
@@ -914,8 +901,8 @@ function updateEvoHUD(){
   if ($("evoIcon")) $("evoIcon").textContent = st.icon;
   if ($("evoFill")) $("evoFill").style.transform = `scaleX(${frac.toFixed(3)})`;
   if ($("evoTxt")) $("evoTxt").textContent = e.stage >= EVO_STAGES.length - 1
-    ? (getLang() === "tr" ? "MAX 👑" : "MAX 👑")
-    : `${e.xp}/${st.nextXp} XP`;
+    ? "MAX 👑"
+    : `${fmtNum(e.xp)}/${fmtNum(st.nextXp)} XP`;
 }
 function applyEvoDragonVisual(){
   const isEvo = (save.gameMode || "endless") === "evo";
@@ -937,68 +924,183 @@ function updateDangerState(hadClear){
     if (dv) dv.classList.add("show");
     sfx.heartbeat();
     haptic([16, 70, 14], save.haptics !== false);
-    showDragonBubble(getLang() === "tr" ? "😰 Dikkat! Yer azaldı!" : "😰 Careful! Tight board!", 1400);
   } else if (!st.inDanger && wasInDanger) {
     wasInDanger = false;
     if (dv) dv.classList.remove("show");
-    if (hadClear) {
-      sfx.relief();
-      showDragonBubble(getLang() === "tr" ? "😮‍💨 Harika kurtarış!" : "😮‍💨 Clutch save!", 1300);
-    }
+    if (hadClear) sfx.relief();
   }
 }
 
-// Visual-only Tutorial Finger (properly clears inline opacity, cancels pending timer & disposes DOM on completion!)
-let tutActive = false, tutT = 0, tutTimer = null, tutFrom = { x: 0, y: 0 }, tutTo = { x: 0, y: 0 };
-let tutHandEl = $("tutHand");
-function startTutorialHint(){
-  tutTimer = null;
-  if (save.tutDone || state !== "playing" || !tutHandEl || drag) return;
-  const mv = findBestHintMove(grid, tray);
-  if (!mv || !tray[mv.i]) return;
-  const { w, h } = getViewportSize();
-  const p0 = padWorld(mv.i).project(camera);
-  const ctr = pieceCenter(tray[mv.i]);
-  const p1 = cellWorld(mv.ox + ctr.x, mv.oy + ctr.y, BOARD_Y).project(camera);
-  tutFrom.x = (p0.x * 0.5 + 0.5) * w - 12;
-  tutFrom.y = (-p0.y * 0.5 + 0.5) * h - 8;
-  tutTo.x   = (p1.x * 0.5 + 0.5) * w - 12;
-  tutTo.y   = (-p1.y * 0.5 + 0.5) * h - 8;
-  tutT = 0;
-  tutActive = true;
-  tutHandEl.style.display = "block";
-  tutHandEl.classList.add("show");
+// ---------------- Item 2 Helper: Cleanly cancel active line-clear FX when Undo runs ----------------
+function cancelActiveClearFX(){
+  for (let i = activeRockets.length - 1; i >= 0; i--) {
+    const g = activeRockets[i].grp;
+    g.visible = false;
+    g.rotation.set(0, 0, 0);
+    g.scale.setScalar(1);
+    if (g.userData.flameOuter) g.userData.flameOuter.visible = false;
+    if (g.userData.flameInner) g.userData.flameInner.visible = false;
+    rocketPool.push(g);
+  }
+  activeRockets.length = 0;
+  hitStopT = 0;
+  if (atlasParticles) {
+    atlasParticles.add.count = 0; atlasParticles.add.geo.setDrawRange(0, 0);
+    atlasParticles.norm.count = 0; atlasParticles.norm.geo.setDrawRange(0, 0);
+  }
+  if (lineBurst) {
+    lineBurst.cCount = lineBurst.sCount = lineBurst.rCount = 0;
+    lineBurst.crumbMesh.count = lineBurst.sparkMesh.count = lineBurst.ringMesh.count = 0;
+  }
+  if (rocketParticles) {
+    rocketParticles.sCount = rocketParticles.fCount = 0;
+    if (rocketParticles.smokeMesh) rocketParticles.smokeMesh.count = 0;
+    if (rocketParticles.flameMesh) rocketParticles.flameMesh.count = 0;
+  }
+  hidePerfectBanner();
+  markDirty();
 }
-function stopTutorialHint(markDone = false){
-  tutActive = false;
-  if (tutTimer) { clearTimeout(tutTimer); tutTimer = null; }
-  if (tutHandEl) {
-    tutHandEl.classList.remove("show");
-    tutHandEl.style.opacity = "0";
-    tutHandEl.style.display = "none";
-    if (markDone) {
-      tutHandEl.remove();
-      tutHandEl = null;
+
+// ---------------- Item 8: Non-Blocking Perfect Clear Celebration (~2.5s, NEVER locks input!) ----------------
+const perfectFX = {
+  active: false, age: 0, dur: 2.4, waveDur: 0.72, emitAcc: 0,
+  bonusScore: 500, bonusGold: 35, x2Claimed: false
+};
+let perfectHideTimer = null;
+function hidePerfectBanner(){
+  clearTimeout(perfectHideTimer);
+  $("perfectBanner")?.classList.remove("show");
+  $("pfActions")?.classList.remove("show");
+  $("perfectHalo")?.classList.remove("show");
+}
+function triggerPerfectClear(){
+  const cfg = ECONOMY.perfectClearReward || { bonusScore: 500, bonusGold: 35 };
+  const bScore = cfg.bonusScore || 500;
+  const bGold = cfg.bonusGold || 35;
+  score += bScore;
+  addGold(bGold);
+  hitStopT = Math.max(hitStopT, 0.060); // 60ms punchy hit-stop (never blocks drag!)
+  camZoomPulse = 1.0;
+  cameraShake(0.60);
+  sfx.perfect();
+  setTimeout(() => sfx.dragonRoar(), 180);
+  haptic([25, 30, 35, 30, 55], save.haptics !== false);
+  voxelDragon.celebratePerfect(rocketParticles);
+
+  perfectFX.active = true;
+  perfectFX.age = 0;
+  perfectFX.emitAcc = 0;
+  perfectFX.bonusScore = bScore;
+  perfectFX.bonusGold = bGold;
+  perfectFX.x2Claimed = false;
+
+  // Immediate dual-side firework / star / confetti burst from left & right!
+  const isLow = qualityProfile === "low";
+  const confettiCols = [0xE5252A, 0x1E6FFF, 0x17B26A, 0xFFC800, 0xFF8A00, 0xB02BE0, 0x00B8D9];
+  const burstN = isLow ? 10 : 20;
+  for (const side of [-1, 1]) {
+    const sx = side * 2.85;
+    for (let k = 0; k < burstN; k++) {
+      const col = confettiCols[k % confettiCols.length];
+      const tile = k % 3 === 0 ? TILE.STAR : (k % 3 === 1 ? TILE.DIAMOND : TILE.GLOW);
+      atlasParticles.emitAdd(
+        sx, BOARD_Y + 0.8 + Math.random() * 1.6, BOARD_Z + (Math.random() - 0.5) * 2.2,
+        -side * (1.8 + Math.random() * 2.6), 2.4 + Math.random() * 2.6, (Math.random() - 0.5) * 1.8,
+        tile, col, 0xFFE04A,
+        0.46 + Math.random() * 0.25, 0.10, 1.0, 0,
+        1.1 + Math.random() * 0.7, -3.2, 0.7, 5.0, 0, 0, 9.5
+      );
     }
   }
-  if (markDone && !save.tutDone) { save.tutDone = true; persist(); }
+
+  // Non-blocking giant brick banner + animated counters + optional small easy-to-dismiss x2 ad button
+  if ($("pfTitle")) $("pfTitle").textContent = t("perfectTitle");
+  if ($("pfBonus")) $("pfBonus").textContent = `+0 · +0 🪙`;
+  const x2Btn = $("btnPerfectX2");
+  const adOk = ads.isRewardedReady();
+  if (x2Btn) {
+    x2Btn.disabled = !adOk;
+    x2Btn.style.display = adOk ? "" : "none";
+    x2Btn.textContent = `▶ ${t("perfectX2")}`;
+  }
+  $("perfectHalo")?.classList.add("show");
+  $("perfectBanner")?.classList.add("show");
+  $("pfActions")?.classList.toggle("show", adOk);
+  clearTimeout(perfectHideTimer);
+  perfectHideTimer = setTimeout(() => {
+    $("perfectBanner")?.classList.remove("show");
+    $("perfectHalo")?.classList.remove("show");
+  }, adOk ? 3400 : 2300);
+  markDirty();
 }
-function updateTutorialHint(dt){
-  if (!tutActive || !tutHandEl) return;
-  tutT = (tutT + dt * 0.72) % 1.0;
-  const p = tutT < 0.72 ? (tutT / 0.72) : 1.0;
-  const ep = p * p * (3 - 2 * p);
-  const x = tutFrom.x + (tutTo.x - tutFrom.x) * ep;
-  const y = tutFrom.y + (tutTo.y - tutFrom.y) * ep;
-  const op = tutT < 0.12 ? (tutT / 0.12) : (tutT > 0.80 ? Math.max(0, (1 - tutT) / 0.20) : 1);
-  tutHandEl.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`;
-  tutHandEl.style.opacity = op.toFixed(2);
+function updatePerfectFX(dt){
+  if (!perfectFX.active) return;
+  perfectFX.age += dt;
+  const tP = perfectFX.age;
+  const isLow = qualityProfile === "low";
+  // Animate +score & +gold counter smoothly over first 0.75s
+  if (tP <= 0.82 && $("pfBonus")) {
+    const p = Math.min(1, tP / 0.75);
+    const ep = 1 - (1 - p) * (1 - p);
+    $("pfBonus").textContent = `+${fmtNum(Math.round(perfectFX.bonusScore * ep))} · +${fmtNum(Math.round(perfectFX.bonusGold * ep))} 🪙`;
+  }
+  // Golden-white wave sweeping across all 64 board cells (ONLY draws to ghostEdgeInst when not dragging!)
+  if (tP < perfectFX.waveDur && !drag) {
+    const wp = tP / perfectFX.waveDur;
+    const waveR = wp * 6.2;
+    let e = 0;
+    _bCol.setHex(0xFFE97A);
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        const dist = Math.hypot(c - 3.5, r - 3.5);
+        if (Math.abs(dist - waveR) < 1.15 && e < 64) {
+          const wx = (c - (SIZE - 1) / 2) * CELL;
+          const wz = (r - (SIZE - 1) / 2) * CELL + BOARD_Z;
+          _bDummy.position.set(wx, BOARD_Y - 0.08, wz);
+          _bDummy.rotation.set(0, 0, 0);
+          _bDummy.scale.setScalar(1.02);
+          _bDummy.updateMatrix();
+          ghostEdgeInst.setMatrixAt(e, _bDummy.matrix);
+          ghostEdgeInst.setColorAt(e, _bCol);
+          e++;
+        }
+      }
+    }
+    ghostEdgeInst.count = e;
+    if (e > 0) {
+      ghostEdgeInst.instanceMatrix.needsUpdate = true;
+      if (ghostEdgeInst.instanceColor) ghostEdgeInst.instanceColor.needsUpdate = true;
+    }
+  } else if (tP >= perfectFX.waveDur && !drag && ghostEdgeInst.count > 0 && lastGhostKey === "") {
+    ghostEdgeInst.count = 0;
+  }
+  // Ongoing festive side confetti & golden star/coin shower (~1.9s)
+  if (tP < 1.95) {
+    perfectFX.emitAcc += dt;
+    const step = isLow ? 0.14 : 0.075;
+    if (perfectFX.emitAcc >= step) {
+      perfectFX.emitAcc = 0;
+      const cols = [0xFFC800, 0xFF8A00, 0x1E6FFF, 0x17B26A, 0xE5252A, 0xB02BE0];
+      for (const side of [-1, 1]) {
+        const col = cols[(Math.random() * cols.length) | 0];
+        atlasParticles.emitAdd(
+          side * (2.4 + Math.random() * 0.7), BOARD_Y + 1.8 + Math.random() * 1.4, BOARD_Z + (Math.random() - 0.5) * 2.6,
+          -side * (1.2 + Math.random() * 1.6), 1.4 + Math.random() * 1.8, (Math.random() - 0.5) * 1.2,
+          Math.random() < 0.5 ? TILE.STAR : TILE.GLOW, col, 0xFFF5B0,
+          0.38, 0.08, 0.95, 0, 0.95, -2.6, 0.8, 4.5, 0, 0, 9.5
+        );
+      }
+    }
+  }
+  if (tP >= perfectFX.dur) {
+    perfectFX.active = false;
+    if (!drag && lastGhostKey === "") ghostEdgeInst.count = 0;
+  }
 }
 
 // ---------------- scoring / clears ----------------
 function afterPlacement(placedCount){
   resetIdleTimer();
-  stopTutorialHint(true);
   if(pendingBgRevert){ pendingBgRevert = false; tickBgTheme(); }
   const clr = findClears(grid);
   const clearN = clr.cells.length;
@@ -1011,45 +1113,28 @@ function afterPlacement(placedCount){
     const pts = (scoreFor(placedCount, clearN) + (combo - 1) * 65) * feverMult;
     const isCombo = (combo >= 2 || linesCleared >= 2) || feverTimer > 0;
     score += pts;
-    // Item 4: Low-probability booster drop on big 5+ line/combo clears!
+    // Low-probability booster drop on big 5+ line/combo clears (zero gold involved!)
     const dropCfg = ECONOMY.comboBoosterReward || { minLinesOrCombo: 5, chance: 0.35 };
     if ((linesCleared >= dropCfg.minLinesOrCombo || combo >= dropCfg.minLinesOrCombo) && Math.random() < dropCfg.chance) {
       const b = BOOSTER_IDS[(Math.random() * BOOSTER_IDS.length) | 0];
       addBooster(b, 1);
       refreshBoosterStates();
-      toast(`🎁 Combo Ödülü: +1 ${t(b)}!`);
+      toast(`🎁 +1 ${t(b)}!`);
     }
     addFeverCharge(linesCleared >= 2 || combo >= 2 ? 58 : 38);
     const styleIdx = rocketCells(clr.cells, isCombo, pts);
     playClearFxHook(styleIdx, combo, isCombo);
 
-    // First-ever line clear celebration!
-    if (!firstClearDone) {
-      firstClearDone = true;
-      showDragonBubble(getLang() === "tr" ? "🎉 Harika! İlk satır!" : "🎉 Awesome clear!", 1500);
-    }
-
-    // PERFECT CLEAR (100% empty board after clear -> massive celebration!)
+    // Item 8: PERFECT CLEAR (100% empty board -> full 2.5s non-blocking celebration!)
     if (isGridEmpty(grid)) {
-      score += 500;
-      addGold(25);
-      sfx.perfect();
-      haptic([25, 30, 35, 30, 55], save.haptics !== false);
-      showComboBanner("✨ PERFECT CLEAR! +500");
-      showDragonBubble("👑 PERFECT! +25 🪙", 2000);
-      cameraShake(0.65);
-      for (let k = 0; k < 5; k++) {
-        const bx = (k - 2) * 1.15;
-        lineBurst.spawnBurst(bx, BOARD_Y + 1.2, BOARD_Z, BLOCK_COLORS[k % BLOCK_COLORS.length], true, false, 8);
-      }
-      voxelDragon.eatFeed(rocketParticles);
+      triggerPerfectClear();
     } else if(combo >= 2 || linesCleared >= 2){
       const mult = Math.max(combo, linesCleared);
       showComboBanner(mult);
       cameraShake(0.32);
     }
 
-    // Evolution Mode: every cleared line feeds your dragon ("Patlattığın her satır ejderhanı büyütür!")
+    // Evolution Mode: every cleared line feeds your dragon
     if ((save.gameMode || "endless") === "evo") {
       const res = feedDragonEvo(linesCleared, isCombo);
       runEvoLines += linesCleared;
@@ -1059,12 +1144,11 @@ function afterPlacement(placedCount){
         sfx.perfect();
         haptic([25, 35, 45, 35, 60], save.haptics !== false);
         applyEvoDragonVisual();
-        showComboBanner(`${res.info.icon} EVRİM: ${getLang() === "tr" ? res.info.nameTr : res.info.nameEn}!`);
-        showDragonBubble(`${res.info.icon} +${res.info.rewardGold} 🪙`, 2200);
+        showComboBanner(`${res.info.icon} ${getLang() === "tr" ? res.info.nameTr : res.info.nameEn}!`);
       } else {
         updateEvoHUD();
       }
-    } else {
+    } else if (!isGridEmpty(grid)) {
       voxelDragon.celebrate();
     }
     ev.lineClearRocket && setTimeout(() => ev.lineClearRocket(linesCleared, combo, score), 0);
@@ -1082,25 +1166,35 @@ function afterPlacement(placedCount){
   fillPiggy(placedCount * 2);
   if(save.piggyFilled){
     const got = smashPiggy();
-    if(got > 0){ toast(`🏺 Piggy smashed! +${got} 🪙`); sfx.coin(); }
+    if(got > 0){ toast(`🏺 +${fmtNum(got)} 🪙`); sfx.coin(); }
   }
   const pendingRefill = tray.every(p => !p); // new tray slides in — not game over
   if(!pendingRefill && !hasAnyMove(grid, tray)) triggerRescueOrGameOver();
   else if(!pendingRefill) checkSpaceOffer();
 }
 
-// ---------------- placement ----------------
+// ---------------- placement & single-last-move Undo snapshot ----------------
 function snapshot(){
   return {
     grid: grid.map(r => r.slice()),
     tray: tray.map(p => p ? { cells: p.cells.map(c => c.slice()), color: p.color, rot: p.rot } : null),
-    score
+    score,
+    combo,
+    runLinesCleared,
+    feverVal,
+    feverTimer
   };
 }
 function restore(snap){
   grid = snap.grid.map(r => r.slice());
   tray = snap.tray.map(p => p ? { cells: p.cells.map(c => c.slice()), color: p.color, rot: p.rot } : null);
   score = snap.score;
+  combo = snap.combo || 0;
+  runLinesCleared = snap.runLinesCleared || 0;
+  feverVal = snap.feverVal || 0;
+  feverTimer = snap.feverTimer || 0;
+  voxelDragon.setFever(feverTimer > 0);
+  updateFeverUI();
   clearBoardMeshes();
   for(let r = 0; r < SIZE; r++) for(let c = 0; c < SIZE; c++)
     if(grid[r][c] >= 0) addCellMesh(c, r, grid[r][c]);
@@ -1111,8 +1205,7 @@ function restore(snap){
 
 function tryPlace(piece, ox, oy){
   if(!canPlace(grid, piece.cells, ox, oy)) return false;
-  hist.push(snapshot());
-  if(hist.length > 8) hist.shift();
+  lastUndoSnap = snapshot();
   let n = 0;
   for(const [x, y] of piece.cells){
     const cx = ox + x, cy = oy + y;
@@ -1127,7 +1220,6 @@ function tryPlace(piece, ox, oy){
     const cc = cellWorld(sx / n, sz / n, BOARD_Y + 0.05);
     lineBurst.spawnImpactEffects(cc.x, cc.y, cc.z, qualityProfile === "low");
   }
-  // Note: syncBoardBridges() runs ONCE in afterPlacement (or rocketCells) -> zero double GPU upload on line clear!
   sfx.snap();
   return true;
 }
@@ -1425,7 +1517,7 @@ function doHammerAt(cx, cy){
   hammerBusy = true;
   useBooster("hammer");
   refreshBoosterStates();
-  hist.push(snapshot());
+  lastUndoSnap = snapshot();
   const colIdx = grid[cy][cx];
   const colorHex = BLOCK_COLORS[colIdx % BLOCK_COLORS.length];
   const wp = cellWorld(cx, cy, BOARD_Y);
@@ -1458,13 +1550,14 @@ function doHammerAt(cx, cy){
   );
 }
 
-// Item 7: Dragon Claw — grabs tapped block (or connected same-color cluster up to 9 cells), clears logic INSTANTLY & flings off-screen!
+// Item 7: On-Screen Dragon Claw Attack — actual voxelDragon swoops, extends brick arm/claw, grips & flings block off-screen!
+// Logic clears INSTANTLY; input is NEVER locked!
 function doClawAt(cx, cy){
   clawAim = false;
   hideBoosterRibbon();
   if (!useBooster("dragonClaw")) return;
   refreshBoosterStates();
-  hist.push(snapshot());
+  lastUndoSnap = snapshot();
   const colIdx = grid[cy][cx];
   const colorHex = BLOCK_COLORS[colIdx % BLOCK_COLORS.length];
   // BFS connected same-color cells (max 9 cells so a whole connected piece is grabbed!)
@@ -1484,13 +1577,12 @@ function doClawAt(cx, cy){
       }
     }
   }
-  // Compute cluster center & relative piece cells for cached merged geometry
   let minX = 99, minY = 99, sumX = 0, sumY = 0;
   for (const [x, y] of cluster) {
     if (x < minX) minX = x;
     if (y < minY) minY = y;
     sumX += x; sumY += y;
-    // INSTANT game logic: clear cells immediately while claw animation plays behind!
+    // INSTANT game logic: clear cells immediately while on-screen dragon performs claw attack!
     grid[y][x] = -1;
     removeCellMesh(x, y);
   }
@@ -1503,13 +1595,16 @@ function doClawAt(cx, cy){
   updateHUD();
 
   sfx.pick();
-  dragonClaw.trigger(
+  voxelDragon.clawAttack(
     wp.x, wp.y, wp.z, pieceGeo, colorHex,
+    { burst: lineBurst, smoke: rocketParticles },
     () => {
       sfx.clawGrab();
-      setTimeout(() => sfx.clawFling(), 220);
-      cameraShake(0.30);
+      cameraShake(0.28);
       haptic(30, save.haptics !== false);
+    },
+    () => {
+      sfx.clawFling();
     },
     () => {
       if (state === "playing" && !hasAnyMove(grid, tray)) triggerRescueOrGameOver();
@@ -1568,7 +1663,7 @@ function onPointerDown(e){
       }
     }
     sfx.invalid();
-    toast(getLang() === "tr" ? "🎯 Dolu bir bloğa dokun!" : "🎯 Tap a filled block!");
+    toast(t("guide_hammer"));
     return;
   }
   // Item 3: Dragon Fire row-target mode — tap any board row -> melt that row; tap off-board -> cancel (no charge spent!)
@@ -1627,7 +1722,7 @@ function onPointerDown(e){
       }
     }
     sfx.invalid();
-    toast(t("short_dragonClaw"));
+    toast(t("guide_dragonClaw"));
     return;
   }
   // Item 2: Rotate mode active — TAP (<10px & <300ms) rotates piece 90° CW (unlimited repeats); DRAG (>=10px) drags normally!
@@ -1747,7 +1842,6 @@ function startDrag(i, cx, cy){
   }
   flushReturningPad();
   resetIdleTimer();
-  stopTutorialHint(false);
   const piece = tray[i];
   if (!piece || !trayObjs[i]) return;
   // Instantly cancel any ongoing rise animation so player can snatch new blocks mid-air with 0ms wait!
@@ -1874,14 +1968,19 @@ function endDrag(){
   }
 }
 
-// ---------------- Item 6: 5 Distinct Colored Brick Boosters (Red, Blue, Purple, Orange, Green) ----------------
-const BOOSTER_NAMES = ["hammer", "rotate", "refresh", "dragonFire", "dragonClaw"];
+// ---------------- Item 2 & 9: 6 Vivid Colored Toy-Brick Boosters (Hammer, Undo, Rotate, Refresh, DragonFire, DragonClaw) ----------------
+const BOOSTER_NAMES = ["hammer", "undo", "rotate", "refresh", "dragonFire", "dragonClaw"];
 document.querySelectorAll("#boosterDock [data-boost-idx]").forEach(btn => {
   btn.addEventListener("pointerdown", e => {
     e.preventDefault();
     e.stopPropagation();
+    btn.classList.add("pressed");
     handleBooster(Number(btn.dataset.boostIdx));
   });
+  const clearP = () => btn.classList.remove("pressed");
+  btn.addEventListener("pointerup", clearP);
+  btn.addEventListener("pointercancel", clearP);
+  btn.addEventListener("pointerleave", clearP);
 });
 function refreshBoosterStates(){
   BOOSTER_NAMES.forEach((n, i) => {
@@ -1889,20 +1988,20 @@ function refreshBoosterStates(){
     const hasCharge = cnt > 0;
     const badge = $("bb_" + i);
     if(badge){
-      badge.textContent = hasCharge ? String(cnt) : "+";
+      badge.textContent = hasCharge ? fmtNum(cnt) : "+";
       badge.classList.toggle("plus", !hasCharge);
     }
     const btn = document.querySelector(`#boosterDock [data-boost-idx="${i}"]`);
     if(btn){
       btn.classList.toggle("empty", !hasCharge);
       btn.classList.toggle("active-mode",
-        (i === 0 && hammerAim) || (i === 1 && !!rotateState) || (i === 3 && fireAim) || (i === 4 && clawAim));
+        (i === 0 && hammerAim) || (i === 2 && !!rotateState) || (i === 4 && fireAim) || (i === 5 && clawAim));
     }
   });
 }
 function boosterCount(i){ return save.boosters[BOOSTER_NAMES[i]] || 0; }
 
-// ---------------- Item 6: Top Single-Line Guidance Ribbon & Corner Rotate Tags ----------------
+// ---------------- Item 3: Single-Line Active Booster Guidance Ribbon ONLY ----------------
 const rotTagEls = [0, 1, 2].map(i => $("rotTag" + i));
 const _rotTagV = new THREE.Vector3();
 function updateRotTags(show){
@@ -1927,10 +2026,7 @@ let ribbonAutoHide = null;
 function showBoosterRibbon(name, autoMs = 0, extraSuffix = ""){
   const el = $("boosterRibbon"), txt = $("boosterRibbonTxt");
   if (!el || !txt) return;
-  if (save.showHints === false && name !== "rotate") return;
-  if (!save.guideCounts) save.guideCounts = { hammer: 0, rotate: 0, refresh: 0, dragonFire: 0, dragonClaw: 0 };
-  const usedCnt = save.guideCounts[name] || 0;
-  txt.textContent = (usedCnt < 3 ? t("guide_" + name) : t("short_" + name)) + extraSuffix;
+  txt.textContent = t("guide_" + name) + extraSuffix;
   el.classList.add("show");
   clearTimeout(ribbonAutoHide);
   if (autoMs > 0) ribbonAutoHide = setTimeout(() => el.classList.remove("show"), autoMs);
@@ -1940,13 +2036,8 @@ function hideBoosterRibbon(){
   const el = $("boosterRibbon");
   if (el) el.classList.remove("show");
 }
-function markGuideUsed(name){
-  if (!save.guideCounts) save.guideCounts = { hammer: 0, rotate: 0, refresh: 0, dragonFire: 0, dragonClaw: 0 };
-  save.guideCounts[name] = (save.guideCounts[name] || 0) + 1;
-  persist();
-}
 
-// ---------------- Items 4 & 6: Ethical Booster Refill Modal (5/day ad cap + 3/day escalating gold cap) ----------------
+// ---------------- Item 1: Strict No-Gold Booster Refill Modal (ONLY Ad + Pack + Dismiss!) ----------------
 let refillTargetBooster = null;
 function openRefillOffer(name){
   refillTargetBooster = name;
@@ -1966,48 +2057,35 @@ function openRefillOffer(name){
       adBtn.textContent = `▶ ${t("watchAd")}: +1 (${adSt.used}/${adSt.limit})`;
     }
   }
-  const gSt = getGoldBoosterBuyState();
-  const gBtn = $("btnRefillGold");
-  if (gBtn) {
-    if (!gSt.allowed) {
-      gBtn.disabled = true;
-      gBtn.textContent = gSt.reason === "clock" ? t("clockError") : `🪙 ${t("dailyLimitReached")} (${gSt.used}/${gSt.limit})`;
-    } else {
-      gBtn.disabled = save.gold < gSt.price;
-      gBtn.textContent = `🪙 ${gSt.price} (${gSt.used}/${gSt.limit})`;
-    }
-  }
   const pSt = iap.getPriceState("boost_small");
   const pBtn = $("btnRefillPack");
   if (pBtn) {
     pBtn.disabled = !pSt.ready;
     pBtn.textContent = `💎 ${t("boostSmallName")} (${pSt.text})`;
   }
-  if ($("refillDesc")) $("refillDesc").textContent = t("boostSmallDesc");
+  if ($("refillDesc")) $("refillDesc").textContent = t("refillDesc");
   if ($("btnRefillNo")) $("btnRefillNo").textContent = t("noThanks");
   ev.offerShown("booster_refill_" + name);
   ScreenMgr.open("refillOfferOverlay");
 }
 
-// Project the 5 3D console sockets onto the screen and park each HTML booster
-// button exactly inside its carved socket. Re-runs on resize/orientation and
-// the 1s timer; DOM writes only happen when the projected px actually changes.
+// Project all 6 3D console sockets onto the screen and park each HTML booster button inside its socket
 const boostBtns = [...document.querySelectorAll("#boosterDock [data-boost-idx]")];
 const _sockV = new THREE.Vector3();
 function layoutBoosters(){
   const socks = boardAPI.sockets;
   if(!socks || !socks.length || !boostBtns.length) return;
-  const w = innerWidth, h = innerHeight;
-  const size = Math.max(46, Math.min(w * 0.135, 60));
+  const { w, h } = getViewportSize();
+  const size = Math.max(40, Math.min(w * 0.125, 52));
   let minTop = 1e9;
-  for(let i=0;i<5 && i<boostBtns.length;i++){
+  for(let i = 0; i < 6 && i < boostBtns.length && i < socks.length; i++){
     const s = socks[i], b = boostBtns[i];
     _sockV.set(s.x, BOARD_Y + s.y, s.z + BOARD_Z).project(camera);
     if(_sockV.z > 1) continue;
     const x = (_sockV.x * 0.5 + 0.5) * w, y = (-_sockV.y * 0.5 + 0.5) * h;
     const topEdge = y - size * 0.5;
     if (topEdge < minTop) minTop = topEdge;
-    const key = `${Math.round(x)},${Math.round(y)}`;
+    const key = `${Math.round(x)},${Math.round(y)},${Math.round(size)}`;
     if(b._lk === key) continue;
     b._lk = key;
     b.style.left = x + "px";
@@ -2015,7 +2093,7 @@ function layoutBoosters(){
     b.style.width = size + "px";
     b.style.height = size + "px";
   }
-  if (minTop < 1e8) boosterTopPx = minTop - 8; // strict 8px dead-zone above boosters so tray & booster hitboxes NEVER overlap!
+  if (minTop < 1e8) boosterTopPx = minTop - 8;
 }
 
 async function handleBooster(i){
@@ -2032,7 +2110,7 @@ async function handleBooster(i){
   if(name === "rotate" && rotateState){ endRotateMode("toggle_off"); return; }
   if(name === "rotate" && !tray.some(Boolean)){
     sfx.invalid();
-    toast(t("short_rotate"));
+    toast(t("guide_rotate"));
     return;
   }
   const cnt = boosterCount(i);
@@ -2045,7 +2123,13 @@ async function handleBooster(i){
     case "hammer":
       if (rotateState) endRotateMode("other_booster");
       fireAim = false; clawAim = false; hammerAim = true;
-      sfx.select(); showBoosterRibbon("hammer"); markGuideUsed("hammer");
+      sfx.select(); showBoosterRibbon("hammer");
+      break;
+    case "undo":
+      if (rotateState) endRotateMode("other_booster");
+      hammerAim = false; fireAim = false; clawAim = false;
+      hideBoosterRibbon();
+      doUndo();
       break;
     case "rotate":
       hammerAim = false; fireAim = false; clawAim = false;
@@ -2054,29 +2138,43 @@ async function handleBooster(i){
     case "refresh":
       if (rotateState) endRotateMode("other_booster");
       hammerAim = false; fireAim = false; clawAim = false;
-      doRefresh(); showBoosterRibbon("refresh", 1400); markGuideUsed("refresh");
+      doRefresh(); showBoosterRibbon("refresh", 1200);
       break;
     case "dragonFire":
       if (rotateState) endRotateMode("other_booster");
       hammerAim = false; clawAim = false; fireAim = true;
-      sfx.select(); showBoosterRibbon("dragonFire"); markGuideUsed("dragonFire");
+      sfx.select(); showBoosterRibbon("dragonFire");
       break;
     case "dragonClaw":
       if (rotateState) endRotateMode("other_booster");
       hammerAim = false; fireAim = false; clawAim = true;
-      sfx.select(); showBoosterRibbon("dragonClaw"); markGuideUsed("dragonClaw");
+      sfx.select(); showBoosterRibbon("dragonClaw");
       break;
   }
   refreshBoosterStates();
 }
 function doUndo(){
-  const s = hist.pop();
-  if(!s){ sfx.invalid(); toast(getLang() === "tr" ? "Geri alınacak hamle yok!" : "Nothing to undo!"); return; }
-  useBooster("undo");
-  restore(s);
+  const maxUndo = ECONOMY.undoMaxPerGame || 3;
+  if (undoUsedThisRun >= maxUndo) {
+    sfx.invalid();
+    toast(t("undoLimit"));
+    return;
+  }
+  if (!lastUndoSnap) {
+    sfx.invalid();
+    toast(t("undoNone"));
+    return;
+  }
+  if (!useBooster("undo")) return;
+  undoUsedThisRun++;
+  const snap = lastUndoSnap;
+  lastUndoSnap = null; // single last move only (no chaining!)
+  cancelActiveClearFX();
+  restore(snap);
   updateTrayPlaceability();
+  updateDangerState(false);
   sfx.swap();
-  showBoosterRibbon("undo", 1200);
+  showBoosterRibbon("undo", 1100);
 }
 
 // ---------------- Item 2: Rewritten Rotate Mode ----------------
@@ -2088,7 +2186,6 @@ function startRotateMode(){
   if(!useBooster("rotate")) return;
   rotateState = { active: true, timer: 10.0 };
   rotateTouch = null;
-  markGuideUsed("rotate");
   showBoosterRibbon("rotate", 0, " (10s)");
   updateRotTags(true);
   refreshBoosterStates();
@@ -2157,7 +2254,7 @@ function cancelRotate(silent = false){
 
 function doRefresh(){
   if(!useBooster("refresh")) return;
-  hist.push(snapshot());
+  lastUndoSnap = snapshot();
   for(let i = 0; i < 3; i++){ tray[i] = null; clearTrayObj(i); }
   refillTray();
 }
@@ -2187,10 +2284,10 @@ function doFireRow(targetRow = -1){
     }
   }
   if (!cells.length) cells = findDensest3x3();
-  if(!cells.length){ sfx.invalid(); toast("🔥 Temizlenecek blok yok!"); return; }
+  if(!cells.length){ sfx.invalid(); toast(t("guide_dragonFire")); return; }
   if(!useBooster("dragonFire")) return;
   refreshBoosterStates();
-  hist.push(snapshot());
+  lastUndoSnap = snapshot();
   hammerBusy = true;
   const activeSkin = getActiveSkin();
   sfx.breath(activeSkin);
@@ -2334,17 +2431,34 @@ function updateBgRentBadge(){
 }
 
 function updateHUD(){
-  $("scoreBig").textContent = score;
-  $("scoreSub").textContent = `${t("best")} ${Math.max(best, score)}`;
-  $("hudGoldVal").textContent = save.gold;
-  $("menuGoldVal").textContent = save.gold;
-  if ($("menuBest")) $("menuBest").textContent = `🏆 ${t("best")}: ${best}`;
+  $("scoreBig").textContent = fmtNum(score);
+  $("scoreSub").textContent = `${t("best")} ${fmtNum(Math.max(best, score))}`;
+  $("hudGoldVal").textContent = fmtNum(save.gold);
+  $("menuGoldVal").textContent = fmtNum(save.gold);
+  if ($("menuBest")) $("menuBest").textContent = `🏆 ${t("best")}: ${fmtNum(best)}`;
   if ($("dailyDot")) $("dailyDot").classList.toggle("show", canClaimDailyLogin());
   updateBgRentBadge();
 }
 
-// ---------------- Item 1b: Centralized Screen Stack Manager (Anti-Ghost-Click + 350ms Lock + 400ms Debounce) ----------------
+// ---------------- Item 5: Instant <100ms Screen Stack Manager (GPU transform/opacity + will-change only during transition + [PERF] timing!) ----------------
 const modalShieldEl = $("modalShield");
+const transitionLog = [];
+function logTransitionPerf(label, tStart){
+  const domMs = performance.now() - tStart;
+  requestAnimationFrame(() => {
+    const paintMs = performance.now() - tStart;
+    const rec = { label, domMs: +domMs.toFixed(1), paintMs: +paintMs.toFixed(1) };
+    transitionLog.push(rec);
+    if (transitionLog.length > 20) transitionLog.shift();
+    console.log(`[PERF] transition ${label} dom=${rec.domMs}ms paint=${rec.paintMs}ms`);
+  });
+}
+function markTransitioning(el){
+  if (!el) return;
+  el.classList.add("transitioning");
+  clearTimeout(el._trTimer);
+  el._trTimer = setTimeout(() => el.classList.remove("transitioning"), 170);
+}
 const ScreenMgr = {
   stack: [],
   lockUntil: 0,
@@ -2363,7 +2477,6 @@ const ScreenMgr = {
     const clean = String(id).replace(/^#/, "");
     const now = performance.now();
     if (!opts.force && this.lastOpenAt[clean] && (now - this.lastOpenAt[clean]) < 400) {
-      console.log(`[SCREEN] debounce skip open(${clean})`);
       return false;
     }
     this.lastOpenAt[clean] = now;
@@ -2374,23 +2487,25 @@ const ScreenMgr = {
       if (prev && prev !== clean) $(prev)?.classList.remove("show");
     }
     if (!this.stack.includes(clean)) this.stack.push(clean);
+    markTransitioning(el);
     el.classList.add("show");
     if (clean !== "menuOverlay") sfx.uiOpen();
-    console.log(`[SCREEN] open=${clean} stack=[${this.stack.join(",")}]`);
     return true;
   },
   close(id, opts = {}){
     const clean = String(id).replace(/^#/, "");
     const el = $(clean);
     const wasOpen = !!(el && el.classList.contains("show"));
-    if (el) el.classList.remove("show");
+    if (el) {
+      markTransitioning(el);
+      el.classList.remove("show");
+    }
     const idx = this.stack.lastIndexOf(clean);
     if (idx >= 0) this.stack.splice(idx, 1);
     if (!opts.noLock) {
       this.lock(350);
       if (wasOpen) sfx.uiClose();
     }
-    console.log(`[SCREEN] close=${clean} stack=[${this.stack.join(",")}]`);
   },
   closeAll(noLock = false){
     document.querySelectorAll(".overlay").forEach(o => o.classList.remove("show"));
@@ -2407,7 +2522,6 @@ const ScreenMgr = {
       if (top === "refillOfferOverlay") { closeRefillOffer(true); return; }
       if (top === "settingsOverlay") { this.close("settingsOverlay"); return; }
       if (top === "pauseOverlay") { paused = false; this.close("pauseOverlay"); return; }
-      if (top === "rescueOverlay") { paused = false; this.close("rescueOverlay"); gameOver(); return; }
       if (top === "menuOverlay" || top === "gameOverOverlay") return;
       this.close(top);
       return;
@@ -2420,17 +2534,37 @@ const ScreenMgr = {
     }
   }
 };
-// Unified safe click handler (uses click/pointerup, NEVER pointerdown -> 0% ghost clicks after modal close!)
+// Item 5: Instant tactile feedback on pointerdown + reliable zero-delay action on pointerup (anti-ghost-click!)
 function safeClick(el, fn){
   if (!el) return;
-  el.addEventListener("click", e => {
+  let downX = 0, downY = 0, armed = false;
+  el.addEventListener("pointerdown", e => {
+    if (el.disabled) return;
+    armed = true;
+    downX = e.clientX; downY = e.clientY;
+    el.classList.add("pressed");
+  });
+  const disarm = () => { armed = false; el.classList.remove("pressed"); };
+  el.addEventListener("pointercancel", disarm);
+  el.addEventListener("pointerleave", disarm);
+  el.addEventListener("pointerup", e => {
+    const wasArmed = armed;
+    disarm();
+    if (!wasArmed || el.disabled) return;
+    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 18) return;
     e.preventDefault();
     e.stopPropagation();
-    if (ScreenMgr.isLocked()) {
-      console.log(`[SCREEN] blocked ghost click on #${el.id || el.className}`);
-      return;
-    }
+    if (ScreenMgr.isLocked()) return;
     fn(e);
+  });
+  el.addEventListener("click", e => {
+    // Keyboard / synthetic click fallback (when pointer events weren't fired)
+    if (e.detail === 0 || e.pointerType === "") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (el.disabled || ScreenMgr.isLocked()) return;
+      fn(e);
+    }
   });
 }
 function showOverlay(id){ ScreenMgr.open(id, { force: true }); }
@@ -2438,11 +2572,11 @@ function hideOverlay(id){ ScreenMgr.close(id, { noLock: true }); }
 function hideAllOverlays(){ ScreenMgr.closeAll(true); }
 
 function showMenu(){
+  const t0 = performance.now();
+  const prevState = state;
   cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
-  hideBoosterRibbon(); hideSpaceOffer();
-  stopTutorialHint(false);
+  hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner();
   state = "menu"; paused = false;
-  // Item 2: Hide 3 empty tray slots & lower console on Home Menu (clean board silhouette + dragon only!)
   boardAPI.setMenuMode(true);
   for (let i = 0; i < 3; i++) clearTrayObj(i);
   updateDangerState(false);
@@ -2456,7 +2590,7 @@ function showMenu(){
   syncModeUI();
   updateHUD();
   refreshBoosterStates();
-  // Item 4: Auto-grant daily login reward (+1 of every power) on first login of the day!
+  if (prevState === "playing") logTransitionPerf("game->menu", t0);
   if (canClaimDailyLogin()) {
     const res = claimDailyLoginReward();
     if (res.ok) {
@@ -2472,8 +2606,7 @@ let rescueUsed = 0;
 
 function startGame(){
   cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
-  hideBoosterRibbon(); hideSpaceOffer();
-  stopTutorialHint(false);
+  hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner();
   flushReturningPad(); drag = null; dragGroup.visible = false; hideGhost();
   boardAPI.setMenuMode(false);
   rescueUsed = 0;
@@ -2485,6 +2618,8 @@ function startGame(){
   spaceOffersThisRun = 0;
   lastSpaceOfferAt = 0;
   lastRunWasBest = false;
+  undoUsedThisRun = 0;
+  lastUndoSnap = null;
   resetFirst5sMonitor();
   resetIdleTimer();
   wasInDanger = false;
@@ -2492,7 +2627,7 @@ function startGame(){
   applyDragonColor();
   clearRentedSkin();
   state = "playing"; paused = false;
-  score = 0; combo = 0; hist = [];
+  score = 0; combo = 0;
   resetFever();
   hammerBusy = false; trayBusy = false; rotateAnimating = false;
   grid = emptyGrid();
@@ -2511,7 +2646,6 @@ function startGame(){
   camMode = "game";
   fitToScreen(0.01);
   ev.gameStart && setTimeout(() => ev.gameStart(), 0);
-  if (!save.tutDone && tutHandEl) tutTimer = setTimeout(startTutorialHint, 420);
   if (typeof location !== "undefined" && location.search.includes("playable=1")) {
     const pb = $("playableBanner");
     if (pb) {
@@ -2543,7 +2677,7 @@ function resumeFromContinue(rowsToClear, grantBoosters){
   refillTray([0, 1, 2], true);
   voxelDragon.celebrate();
   sfx.coin();
-  toast(getLang() === "tr" ? "🔥 Alan açıldı! Devam et!" : "🔥 Space cleared! Keep going!");
+  toast(`🔥 ${t("resume")}!`);
 }
 
 // Wire Item 3 Ribbon Cancel, Item 3/6c Refill Offer Modal, Item 6a Space-Tight Offer Ribbon, Item 6b Game-Over buttons
@@ -2577,20 +2711,6 @@ safeClick($("btnRefillAd"), async () => {
     toast(t("notReady"));
   }
 });
-safeClick($("btnRefillGold"), () => {
-  const target = refillTargetBooster;
-  if (!target) return;
-  const res = buyBoosterWithGold(target);
-  if (!res.ok) {
-    toast(res.reason === "clock" ? t("clockError") : res.reason === "limit" ? t("dailyLimitReached") : t("cantAfford"));
-    return;
-  }
-  ev.offerAccepted("booster_refill_" + target, "gold");
-  closeRefillOffer(false);
-  updateHUD();
-  refreshBoosterStates();
-  toast(`✅ -${res.price}🪙 · +1 ${t(target)}`);
-});
 safeClick($("btnRefillPack"), async () => {
   const target = refillTargetBooster;
   const ok = await iap.buy("boost_small");
@@ -2599,9 +2719,28 @@ safeClick($("btnRefillPack"), async () => {
     closeRefillOffer(false);
     updateHUD();
     refreshBoosterStates();
-    toast("✅ Özellik Paketi eklendi!");
+    toast("✅ " + t("owned"));
   } else {
-    toast(iap._lastError || "Satın alma tamamlanamadı");
+    toast(iap._lastError || t("notReady"));
+  }
+});
+
+// Item 8: Optional non-blocking x2 Rewarded Ad button inside Perfect Clear banner
+safeClick($("btnPerfectClose"), () => hidePerfectBanner());
+safeClick($("btnPerfectX2"), async () => {
+  if (perfectFX.x2Claimed) return;
+  if (!ads.isRewardedReady()) { toast(t("notReady")); return; }
+  const ok = await ads.showRewarded("perfect_clear_x2");
+  if (ok) {
+    perfectFX.x2Claimed = true;
+    score += perfectFX.bonusScore;
+    addGold(perfectFX.bonusGold);
+    updateHUD();
+    sfx.coin();
+    toast(`✨ +${fmtNum(perfectFX.bonusScore)} · +${fmtNum(perfectFX.bonusGold)} 🪙`);
+    hidePerfectBanner();
+  } else {
+    toast(t("notReady"));
   }
 });
 
@@ -2611,16 +2750,16 @@ safeClick($("btnSpaceDismiss"), () => {
   ev.offerDeclined("space_tight");
 });
 safeClick($("btnSpaceAd"), async () => {
-  if (!ads.isRewardedReady()) { toast("📵 Reklam hazır değil"); return; }
+  if (!ads.isRewardedReady()) { toast(t("notReady")); return; }
   const ok = await ads.showRewarded("space_tight_2rows");
   if (ok) {
     hideSpaceOffer();
     ev.offerAccepted("space_tight", "ad");
     clearBottomRows(2);
     voxelDragon.celebrate();
-    toast("🔥 2 satır açıldı!");
+    toast("🔥 " + t("adReward"));
   } else {
-    toast("📵 Reklam tamamlanamadı");
+    toast(t("notReady"));
   }
 });
 safeClick($("btnSpaceBuy"), async () => {
@@ -2632,23 +2771,23 @@ safeClick($("btnSpaceBuy"), async () => {
     refreshBoosterStates();
     updateHUD();
     voxelDragon.celebrate();
-    toast("💎 4 satır + bomba eklendi!");
+    toast("💎 " + t("owned"));
   } else {
-    toast(iap._lastError || "Satın alma tamamlanamadı");
+    toast(iap._lastError || t("notReady"));
   }
 });
 
-// Item 6b: Single Game-Over Continue & x2 Coin buttons
+// Single Game-Over Continue & x2 Coin buttons
 safeClick($("btnGoContinueAd"), async () => {
   if (continueAdUsed) return;
-  if (!ads.isRewardedReady()) { toast("📵 Reklam hazır değil"); return; }
+  if (!ads.isRewardedReady()) { toast(t("notReady")); return; }
   const ok = await ads.showRewarded("gameover_continue");
   if (ok) {
     continueAdUsed = true;
     ev.offerAccepted("gameover_continue", "ad");
     resumeFromContinue(3, false);
   } else {
-    toast("📵 Reklam tamamlanamadı");
+    toast(t("notReady"));
   }
 });
 safeClick($("btnGoContinueBuy"), async () => {
@@ -2657,12 +2796,12 @@ safeClick($("btnGoContinueBuy"), async () => {
     ev.offerAccepted("gameover_continue", "iap");
     resumeFromContinue(4, true);
   } else {
-    toast(iap._lastError || "Satın alma tamamlanamadı");
+    toast(iap._lastError || t("notReady"));
   }
 });
 safeClick($("btnGoDoubleCoins"), async () => {
   if (doubleCoinUsed) return;
-  if (!ads.isRewardedReady()) { toast("📵 Reklam hazır değil"); return; }
+  if (!ads.isRewardedReady()) { toast(t("notReady")); return; }
   const bonus = Math.max(25, runCoinsEarned);
   const ok = await ads.showRewarded("gameover_double_coins");
   if (ok) {
@@ -2671,43 +2810,30 @@ safeClick($("btnGoDoubleCoins"), async () => {
     ev.offerAccepted("gameover_x2_coins", "ad");
     updateHUD();
     const btn = $("btnGoDoubleCoins");
-    if (btn) { btn.disabled = true; btn.textContent = `✔ +${bonus} 🪙 Alındı!`; }
+    if (btn) { btn.disabled = true; btn.textContent = `✔ +${fmtNum(bonus)} 🪙`; }
     sfx.coin();
-    toast(`🪙 +${bonus} Altın eklendi!`);
+    toast(`🪙 +${fmtNum(bonus)}`);
   } else {
-    toast("📵 Reklam tamamlanamadı");
+    toast(t("notReady"));
   }
 });
 
-// Settings: Privacy Policy, UMP Ad Preferences & Item 3 Hints Toggle
+// Settings: Privacy Policy & UMP Ad Preferences (Item 3: NO Hints Toggle!)
 safeClick($("btnPrivacyPolicy"), () => {
-  toast(getLang() === "tr"
-    ? "🔒 Gizlilik: AdMob Reklam Kimliği, Google Play Satın Alma ve Firebase çökme raporları kullanılır. Kişisel bilgi toplanmaz."
-    : "🔒 Privacy: Uses AdMob Ad ID, Play Billing & Firebase Crashlytics. No personal info collected.");
+  toast(`🔒 ${t("privacy")}: AdMob, Google Play Billing & Firebase Crashlytics`);
 });
 safeClick($("btnAdPrefs"), async () => {
   const ok = await ads.openPrivacyOptions();
-  toast(ok ? "✅ Reklam tercihleri güncellendi" : "⚙️ Reklam tercihleri yalnızca mobil uygulamada açılır");
-});
-function syncHintsToggleUI(){
-  const b = $("btnToggleHints");
-  if (b) b.textContent = "💡 " + (save.showHints === false ? t("hintsOff") : t("hintsOn"));
-}
-safeClick($("btnToggleHints"), () => {
-  save.showHints = (save.showHints === false);
-  persist();
-  syncHintsToggleUI();
-  toast(save.showHints ? "💡 İpuçları açıldı" : "💡 İpuçları kapatıldı");
+  toast(ok ? `✅ ${t("adPrefs")}` : `⚙️ ${t("adPrefs")}`);
 });
 
-// Android Hardware Back Button handler routed cleanly through ScreenMgr (Item 1b)
+// Android Hardware Back Button handler routed cleanly through ScreenMgr
 window.__onAndroidBack = () => ScreenMgr.back();
 
 function gameOver(){
   state = "over";
   cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
-  hideBoosterRibbon(); hideSpaceOffer();
-  stopTutorialHint(false);
+  hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner();
   updateDangerState(false);
   sfx.lose();
   let filled = 0;
@@ -2760,24 +2886,25 @@ function gameOver(){
   persist();
   ev.gameOver && setTimeout(() => ev.gameOver(score, best), 0);
   $("go_title").textContent = t("gameOver");
-  $("go_score").textContent = score;
-  $("go_best").textContent = `${t("best")}: ${best}`;
+  $("go_score").textContent = fmtNum(score);
+  $("go_best").textContent = `${t("best")}: ${fmtNum(best)}`;
   $("go_new").textContent = `★ ${t("newRecord")} ★`;
   $("go_new").classList.toggle("show", isBest && score > 0);
   setTimeout(() => ScreenMgr.open("gameOverOverlay", { force: true }), 220);
 }
 
-// ---------------- Item 3: Clean Honest 4-Tab Shop (Özellikler | Ejderha | Arka Planlar | Paketler) ----------------
-let preview = null;         // createShopPreview instance
-let previewKind = "dragon"; // dragon | block
+// ---------------- Clean Honest 4-Tab Shop (Item 1: ZERO Gold-Booster Purchases! Item 5: Pre-built Fast Open!) ----------------
+let preview = null;
+let previewKind = "dragon";
 let previewId = null;
-let shopTab = "boosters";   // boosters | dragon | bg | packs
+let shopTab = "boosters";
+let shopDirty = true;
 
 function renderShop(){
-  if ($("s_gold")) $("s_gold").textContent = save.gold;
+  shopDirty = false;
+  if ($("s_gold")) $("s_gold").textContent = fmtNum(save.gold);
   if ($("s_title")) $("s_title").textContent = t("shop");
 
-  // Top single clean Starter Pack card (honest "Tek Seferlik" badge, zero fake % OFF!)
   const starterCard = $("starterShopCard");
   if (starterCard) {
     starterCard.style.display = save.starterBought ? "none" : "flex";
@@ -2792,7 +2919,6 @@ function renderShop(){
     }
   }
 
-  // 4 BrickTabs built via src/brick_ui.js
   const tabsEl = $("shopTabs");
   if (tabsEl) {
     tabsEl.innerHTML = "";
@@ -2824,14 +2950,14 @@ function renderShop(){
     list.appendChild(makeShopRow("🎁", t("dailyChestName"), t("dailyChestDesc"),
       dailyOk ? t("free") : t("dailyClaimed"), dailyOk ? "green" : "slate", !dailyOk, () => {
         const res = claimDailyLoginReward();
-        if (res.ok) { sfx.coin(); toast(`🎁 +1 ${t("tabBoosters")}!`); refreshBoosterStates(); updateHUD(); renderShop(); }
+        if (res.ok) { sfx.dailyReward(); toast(`🎁 +1 ${t("tabBoosters")}!`); refreshBoosterStates(); updateHUD(); renderShop(); }
         else toast(res.reason === "clock" ? t("clockError") : t("dailyClaimed"));
       }));
 
-    // 2) Gold Sinks: Dragon Feed & Mystery Chest
+    // 2) Gold Sinks ONLY: Dragon Feed & Mystery Chest (Evo XP / cosmetic block skins — ZERO boosters!)
     const feedCost = ECONOMY.goldSinks?.dragonFeedCost || 120;
     list.appendChild(makeShopRow("🍖", t("dragonFeedName"), t("dragonFeedDesc"),
-      `🪙 ${feedCost}`, "yellow", save.gold < feedCost, () => {
+      `🪙 ${fmtNum(feedCost)}`, "yellow", save.gold < feedCost, () => {
         const res = buyDragonFeedWithGold();
         if (res.ok) {
           sfx.coin(); applyEvoDragonVisual(); updateHUD(); renderShop();
@@ -2841,43 +2967,32 @@ function renderShop(){
 
     const chestCost = ECONOMY.goldSinks?.mysteryChestCost || 250;
     list.appendChild(makeShopRow("🧰", t("mysteryChestName"), t("mysteryChestDesc"),
-      `🪙 ${chestCost}`, "orange", save.gold < chestCost, () => {
+      `🪙 ${fmtNum(chestCost)}`, "orange", save.gold < chestCost, () => {
         const res = openMysteryChestWithGold();
         if (res.ok) {
-          sfx.coin(); updateHUD(); refreshBoosterStates(); applyEvoDragonVisual(); renderShop();
+          sfx.coin(); updateHUD(); applyEvoDragonVisual(); renderShop();
           const rw = res.reward;
-          if (rw.kind === "booster") toast(`🧰 +${rw.count} ${t(rw.id)}!`);
-          else if (rw.kind === "evo") toast(`🧰 +${rw.xp} XP!`);
+          if (rw.kind === "evo") toast(`🧰 +${rw.xp} XP!`);
           else toast(`🧰 ${t("bs_" + rw.id)}!`);
         } else toast(t("cantAfford"));
       }));
 
-    // 3) 5 Powers (Escalating 3/day Gold cap OR 5/day Rewarded Ad cap per power — includes Dragon Claw!)
-    const gSt = getGoldBoosterBuyState();
-    const icons = { hammer: "🔨", rotate: "🔄", refresh: "✨", dragonFire: "🔥", dragonClaw: "🐾" };
+    // 3) All 6 Powers: STRICTLY Rewarded Ad (max 5/day per power) OR Real-Money Packs — ZERO GOLD BUY!
+    const icons = { hammer: "🔨", undo: "↩️", rotate: "🔄", refresh: "✨", dragonFire: "🔥", dragonClaw: "🐾" };
     const adReady = ads.isRewardedReady();
     for (const id of BOOSTER_IDS) {
       const adSt = getBoosterAdState(id);
       const row = document.createElement("div");
       row.className = "shop-item";
       const count = save.boosters[id] || 0;
-      const badgeHtml = id === "dragonClaw" ? `<span class="brick-badge brick-green">${t("badgeNew")}</span>` : "";
+      const badgeHtml = (id === "dragonClaw" || id === "undo") ? `<span class="brick-badge brick-green">${t("badgeNew")}</span>` : "";
       row.innerHTML = `<div class="shop-item-ic">${icons[id]}</div>
         <div class="shop-item-info">
-          <div class="shop-item-name">${t(id)} (×${count}) ${badgeHtml}</div>
-          <div class="shop-item-desc">🪙 ${gSt.used}/${gSt.limit} · ▶ ${adSt.used}/${adSt.limit}</div>
+          <div class="shop-item-name">${t(id)} (×${fmtNum(count)}) ${badgeHtml}</div>
+          <div class="shop-item-desc">▶ ${t("watchAd")}: ${adSt.used}/${adSt.limit}</div>
         </div>
         <div style="display:flex;gap:6px;flex-shrink:0"></div>`;
       const actWrap = row.lastElementChild;
-      const gBtn = document.createElement("button");
-      gBtn.className = "brick-btn brick-yellow small studs-2";
-      gBtn.textContent = gSt.allowed ? `🪙 ${gSt.price}` : `${gSt.used}/${gSt.limit}`;
-      gBtn.disabled = !gSt.allowed || save.gold < gSt.price;
-      safeClick(gBtn, () => {
-        const res = buyBoosterWithGold(id);
-        if (res.ok) { sfx.coin(); toast(`+1 ${t(id)}`); updateHUD(); refreshBoosterStates(); renderShop(); }
-        else toast(res.reason === "clock" ? t("clockError") : res.reason === "limit" ? t("dailyLimitReached") : t("cantAfford"));
-      });
       const aBtn = document.createElement("button");
       aBtn.className = "brick-btn brick-blue small studs-2";
       aBtn.textContent = !adSt.allowed ? `${adSt.used}/${adSt.limit}` : (adReady ? "▶ +1" : t("notReady"));
@@ -2888,7 +3003,11 @@ function renderShop(){
         if (ok) { recordBoosterAdUse(id); addBooster(id, 1); sfx.coin(); toast(`+1 ${t(id)}`); refreshBoosterStates(); renderShop(); }
         else toast(t("notReady"));
       });
-      actWrap.append(gBtn, aBtn);
+      const pBtn = document.createElement("button");
+      pBtn.className = "brick-btn brick-purple small studs-2";
+      pBtn.textContent = `💎 ${t("tabPacks")}`;
+      safeClick(pBtn, () => { shopTab = "packs"; sfx.select(); renderShop(); });
+      actWrap.append(aBtn, pBtn);
       list.appendChild(row);
     }
     body.appendChild(list);
@@ -2896,7 +3015,6 @@ function renderShop(){
   }
 
   if (shopTab === "dragon") {
-    // Dragon Skins (Premium: Ad Rental or Play Billing IAP ONLY — ZERO Gold buy!)
     const dg = document.createElement("div");
     dg.className = "shop-grid3";
     const active = getActiveSkin();
@@ -2914,15 +3032,14 @@ function renderShop(){
     }
     body.appendChild(dg);
 
-    // Block Skins (Gold Sink!)
     const h = document.createElement("h2");
-    h.style.marginTop = "14px";
-    h.textContent = getLang() === "tr" ? "🧱 Blok Görünümleri" : "🧱 Block Skins";
+    h.style.marginTop = "12px";
+    h.textContent = "🧱 " + t("blockSkinsTitle");
     body.appendChild(h);
     const bg = document.createElement("div");
     bg.className = "shop-grid3";
     const bActive = getBlockSkin();
-    const swMap = { classic: "#1e6fff", neon: "#39f6ff", diamond: "#bfe8ff", gold: "#ffd24a", lava: "#ff5a1a", sugar: "#ffb3d1" };
+    const swMap = { classic: "#1E6FFF", neon: "#00B8D9", diamond: "#BFE8FF", gold: "#FFC800", lava: "#FF8A00", sugar: "#FF68B4" };
     for (const s of SKIN_LIST) {
       const owned = isBlockSkinOwned(s.id);
       const sel = bActive === s.id;
@@ -2930,7 +3047,7 @@ function renderShop(){
       tile.className = "skin-tile" + (sel ? " active" : "");
       tile.innerHTML = `<div class="skin-orb" style="background:${swMap[s.id] || "#888"}"></div>
         <div class="skin-lbl">${t("bs_" + s.id)}</div>
-        <div class="skin-st">${sel ? "✔ " + t("active") : owned ? "✔ " + t("owned") : `🪙 ${s.price}`}</div>`;
+        <div class="skin-st">${sel ? "✔ " + t("active") : owned ? "✔ " + t("owned") : `🪙 ${fmtNum(s.price)}`}</div>`;
       safeClick(tile, () => openPreview("block", s.id));
       bg.appendChild(tile);
     }
@@ -3148,7 +3265,7 @@ function openPreview(kind, id){
       btnBsGold.textContent = "✔ " + t("equip");
       btnBsGold.disabled = false;
     } else if(!owned){
-      btnBsGold.textContent = `🪙 ${s.price}`;
+      btnBsGold.textContent = `🪙 ${fmtNum(s.price)}`;
       btnBsGold.disabled = save.gold < s.price;
       btnBsAd.disabled = !adReady;
       btnBsAd.textContent = adReady ? `▶ ${t("watchAd")}` : `▶ ${t("notReady")}`;
@@ -3156,6 +3273,8 @@ function openPreview(kind, id){
     preview.showBlockSkin(id);
   }
   ScreenMgr.open("skinPreviewOverlay");
+  // Item 6: Auto-resize preview canvas to bounded .preview-stage & auto-fit camera!
+  requestAnimationFrame(() => { if (preview) preview.resize(); });
 }
 
 function closeSkinModal(){
@@ -3213,22 +3332,31 @@ function applyDragonColor(){
   const hex = parseInt(s.swatch.slice(1), 16);
   voxelDragon.setTint(skin === DRAGON_SKINS[0].id ? 0xffffff : hex);
   voxelDragon.setBreathTheme(getBreathTheme(skin));
-  dragonClaw.setSkinHex(hex);
 }
 function openShop(tab = null){
+  const t0 = performance.now();
+  const fromMenu = state === "menu";
+  const needRebuild = shopDirty || (tab && tab !== shopTab);
   if (tab) shopTab = tab;
-  renderShop();
   ScreenMgr.close("skinPreviewOverlay", { noLock: true });
   ScreenMgr.close("bgPreviewOverlay", { noLock: true });
   ScreenMgr.close("menuOverlay", { noLock: true });
   ScreenMgr.close("gameOverOverlay", { noLock: true });
+  // Item 5: Show pre-built Shop IMMEDIATELY (<100ms), update gold text in-place, rebuild only if tab/dirty!
+  if ($("s_gold")) $("s_gold").textContent = fmtNum(save.gold);
+  if (needRebuild) renderShop();
   ScreenMgr.open("shopOverlay");
+  if (fromMenu) logTransitionPerf("menu->shop", t0);
   updateHUD();
 }
 function closeShop(){
+  const t0 = performance.now();
   if(preview) preview.stop();
   ScreenMgr.close("shopOverlay");
-  if(state === "menu") showMenu();
+  if(state === "menu") {
+    showMenu();
+    logTransitionPerf("shop->menu", t0);
+  }
   else if(state === "over"){ ScreenMgr.open("gameOverOverlay", { force: true }); }
   else { $("hud").style.display = "block"; }
 }
@@ -3296,7 +3424,7 @@ safeClick($("hudGoldChip"), () => { sfx.select(); openShop("packs"); });
 safeClick($("menuGoldChip"), () => { sfx.select(); openShop("packs"); });
 safeClick($("btnSound"), () => { const on = !save.sound; setMuted(!on); save.sound = on; persist(); syncToggles(); });
 
-safeClick($("btnSettings"), () => { sfx.select(); syncHintsToggleUI(); ScreenMgr.open("settingsOverlay"); });
+safeClick($("btnSettings"), () => { sfx.select(); ScreenMgr.open("settingsOverlay"); });
 safeClick($("btnSettingsBack"), () => ScreenMgr.close("settingsOverlay"));
 safeClick($("btnReset"), () => { resetSave(); location.reload(); });
 
@@ -3322,7 +3450,7 @@ function syncToggles(){
   if ($("rngMusic")) $("rngMusic").value = String(mus ? mVol : 0);
   if ($("valMusic")) $("valMusic").textContent = `${mus ? mVol : 0}%`;
   if ($("btnToggleHaptics")) {
-    $("btnToggleHaptics").textContent = `📳 ${t("haptics")}: ${hap ? (getLang() === "tr" ? "Açık" : "On") : (getLang() === "tr" ? "Kapalı" : "Off")}`;
+    $("btnToggleHaptics").textContent = `📳 ${t("haptics")}: ${hap ? t("on") : t("off")}`;
     $("btnToggleHaptics").className = `brick-btn brick-${hap ? "green" : "slate"} small studs-2`;
   }
 }
@@ -3345,15 +3473,27 @@ $("togSound").onclick = () => { save.sound = save.sound === false; persist(); sy
 $("togMusic").onclick = () => { save.music = save.music === false; persist(); syncToggles(); };
 $("togHaptics").onclick = () => { save.haptics = save.haptics === false; persist(); syncToggles(); };
 
-// ---------------- Item 1: Clean Single-Language applyLang (TR default, EN via Settings) ----------------
+// ---------------- Item 4: 13-Language i18n Picker (Auto-detect + RTL Support) ----------------
 function buildLangRow(el){
   if (!el) return;
   el.innerHTML = "";
+  const cur = getLang();
   for(const l of LANGS){
+    const meta = LOCALE_META[l] || { label: l };
     const b = document.createElement("button");
-    b.className = "lang" + (getLang() === l ? " active" : "");
-    b.textContent = l === "tr" ? "Türkçe" : "English";
-    b.onclick = () => { setLang(l); save.lang = l; persist(); applyLang(); buildLangRow($("langRow")); buildLangRow($("pauseLangRow")); if ($("shopOverlay")?.classList.contains("show")) renderShop(); };
+    b.className = "lang" + (cur === l ? " active" : "");
+    b.textContent = meta.label;
+    b.dir = meta.rtl ? "rtl" : "ltr";
+    b.onclick = () => {
+      setLang(l);
+      save.lang = l;
+      persist();
+      shopDirty = true;
+      applyLang();
+      buildLangRow($("langRow"));
+      buildLangRow($("pauseLangRow"));
+      renderShop();
+    };
     el.appendChild(b);
   }
 }
@@ -3388,7 +3528,14 @@ function applyLang(){
   if ($("quitWarnTxt")) $("quitWarnTxt").textContent = t("quitWarn");
   if ($("btnQuitStay")) $("btnQuitStay").textContent = t("stay");
   if ($("btnQuit")) $("btnQuit").textContent = t("quit");
-  syncHintsToggleUI();
+  if ($("pfTitle")) $("pfTitle").textContent = t("perfectTitle");
+  if ($("btnPerfectX2")) $("btnPerfectX2").textContent = "▶ " + t("perfectX2");
+  if ($("btnRefillNo")) $("btnRefillNo").textContent = t("noThanks");
+  if ($("btnSpaceDismiss")) $("btnSpaceDismiss").textContent = t("noThanks");
+  BOOSTER_NAMES.forEach((n, idx) => {
+    const b = document.querySelector(`#boosterDock [data-boost-idx="${idx}"]`);
+    if (b) b.setAttribute("aria-label", t(n));
+  });
   syncModeUI();
   updateHUD();
   buildLangRow($("langRow"));
@@ -3438,6 +3585,7 @@ function resize(){
   camera.updateProjectionMatrix();
   if (composer) composer.setSize(w, h);
   fitToScreen(0.01);
+  if (preview && $("skinPreviewOverlay")?.classList.contains("show")) preview.resize();
 }
 window.addEventListener("resize", resize);
 window.addEventListener("orientationchange", () => setTimeout(resize, 120));
@@ -3642,11 +3790,11 @@ function loop(){
   // Update ONLY active pools (zero wasted CPU/GPU cycles when idle!)
   updateActiveRockets(fxDt);
   updateScorePops(dt);
+  updatePerfectFX(dt);
   if (rocketParticles.isActive()) rocketParticles.update(fxDt);
   if (atlasParticles.isActive()) atlasParticles.update(fxDt, getViewportSize().h, effDpr());
   if (dragonMelt.isActive()) dragonMelt.update(fxDt);
   if (hammerSmash.isActive()) hammerSmash.update(fxDt);
-  if (dragonClaw.isActive()) dragonClaw.update(fxDt);
   if (lineBurst.isActive()) lineBurst.update(fxDt);
   // Process pointermove math inside rAF + silky lerp (ZERO mesh raycast, ZERO allocations!)
   const _dragT0 = drag ? performance.now() : 0;
@@ -3712,20 +3860,17 @@ function loop(){
   }
 
   const camMoving = camRig.pos.distanceToSquared(camGoal.pos) > 1e-4 || camRig.tgt.distanceToSquared(camGoal.tgt) > 1e-4;
-  // Fever countdown, visual tutorial hand, 6-second idle angry dragon & autonomous 360° roaming!
+  // Fever countdown, 6-second idle dragon visual tantrum & autonomous 360° roaming (NO text bubbles!)
   if (state === "playing") {
     tickFever(dt);
-    updateTutorialHint(dt);
     if (!paused && !drag && !hammerBusy && !activeRockets.length && !rotateState) {
       idlePlaceTimer += dt;
       if (idlePlaceTimer >= 6.0) {
-        idlePlaceTimer = -2.2; // wait ~8s before next tantrum if still idle
+        idlePlaceTimer = -2.2;
         voxelDragon.triggerAngry(rocketParticles);
         sfx.angry();
         cameraShake(0.65);
         haptic([35, 45, 35], save.haptics !== false);
-        const msgs = getLang() === "tr" ? ANGRY_MSGS_TR : ANGRY_MSGS_EN;
-        showDragonBubble(msgs[(Math.random() * msgs.length) | 0], 1700);
         markDirty();
       }
     }
@@ -3734,8 +3879,8 @@ function loop(){
     }
   }
 
-  const hasActivity = renderDirty || !!drag || dragGroup.visible || trayVisualAnimating ||
-    activeRockets.length > 0 || lineBurst.isActive() || atlasParticles.isActive() || hammerSmash.isActive() || dragonClaw.isActive() ||
+  const hasActivity = renderDirty || !!drag || dragGroup.visible || trayVisualAnimating || perfectFX.active || camZoomPulse > 0 ||
+    activeRockets.length > 0 || lineBurst.isActive() || atlasParticles.isActive() || hammerSmash.isActive() ||
     dragonMelt.isActive() || rocketParticles.isActive() || voxelDragon.isActive() ||
     !!rotateState || rotateAnimating || trayBusy || shakeT > 0 || hitStopT > 0 || animCellCount > 0 || camMoving;
 
@@ -3746,6 +3891,11 @@ function loop(){
 
   boardAPI.update(t);
   camera.position.copy(camRig.pos);
+  if (camZoomPulse > 0) {
+    camZoomPulse = Math.max(0, camZoomPulse - dt * 1.35);
+    const zPulse = Math.sin(camZoomPulse * Math.PI) * 0.72;
+    camera.position.addScaledVector(CAM_DIR, -zPulse);
+  }
   camRig.tgt.lerp(camGoal.tgt, Math.min(1, dt * 3.2));
   if(shakeT > 0){
     shakeT = Math.max(0, shakeT - dt);
@@ -3819,7 +3969,13 @@ window.__rb = {
     renMaxMs: +dragRenMax.toFixed(1),
     dpr: +dynDpr.toFixed(2), profile: qualityProfile
   }),
-  save: () => save, histLen: () => hist.length,
+  save: () => save, canUndo: () => !!lastUndoSnap, undoUsed: () => undoUsedThisRun,
+  doUndo: () => doUndo(),
+  triggerPerfect: () => triggerPerfectClear(),
+  transitions: () => transitionLog,
+  openPreview: (k, id) => openPreview(k, id),
+  openBgPreview: (id) => openBgPreview(id),
+  setLangTest: (l) => { setLang(l); save.lang = l; applyLang(); renderShop(); },
   debugFillRow: (r = 7, color = 0) => { for(let c = 0; c < SIZE; c++){ grid[r][c] = (color + c) % 8; addCellMesh(c, r, (color + c) % 8); } updateHUD(); },
   debugLaunchRow: (r = 4, fxNum = 0) => {
     const cells = [];
@@ -3852,16 +4008,20 @@ window.__rb = {
 const nextFrame = () => new Promise(r => requestAnimationFrame(r));
 (async function init(){
   try{ ads.init().catch(()=>{}); }catch(_){}
-  try{ iap.init().then(() => { if ($("shopOverlay")?.classList.contains("show")) renderShop(); }).catch(()=>{}); }catch(_){}
+  try{ iap.init().then(() => { shopDirty = true; if ($("shopOverlay")?.classList.contains("show")) renderShop(); }).catch(()=>{}); }catch(_){}
   try{ Promise.resolve(analytics.init && analytics.init()).catch(()=>{}); }catch(_){}
-  if(save.lang) setLang(save.lang);
+  // Item 4: Auto-detect device language if not saved
+  setLang(save.lang && LANGS.includes(save.lang) ? save.lang : "");
   applyLang();
   syncToggles();
-  syncHintsToggleUI();
   applyDragonColor();
   refreshBoosterStates();
   updateHUD();
-  // Pre-bake ALL WebAudio SFX buffers during loading screen (NEVER on first finger tap during gameplay!)
+  // Item 5: Pre-build Shop DOM & pre-decode images once during boot so transitions take <100ms!
+  renderShop();
+  try {
+    document.querySelectorAll("img").forEach(im => { if (im.decode) im.decode().catch(() => {}); });
+  } catch (_) {}
   prebakeAudio();
   const bootStart = performance.now();
   try {
@@ -3927,8 +4087,7 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
     if (voxelDragon.feverAura) voxelDragon.feverAura.visible = true;
     if (dragonMelt.spPts) dragonMelt.spPts.visible = true;
     if (hammerSmash.hammer) { hammerSmash.hammer.visible = true; hammerSmash.hammer.position.set(0, BOARD_Y, 0); hammerSmash.hammer.scale.setScalar(0.0001); }
-    if (dragonClaw.claw) { dragonClaw.claw.visible = true; dragonClaw.claw.position.set(0, BOARD_Y, 0); dragonClaw.claw.scale.setScalar(0.0001); }
-    if (dragonClaw.grabMesh) { dragonClaw.grabMesh.visible = true; dragonClaw.grabMesh.position.set(0, BOARD_Y, 0); dragonClaw.grabMesh.scale.setScalar(0.0001); }
+    if (voxelDragon.grabMesh) { voxelDragon.grabMesh.visible = true; voxelDragon.grabMesh.position.set(0, BOARD_Y, 0); voxelDragon.grabMesh.scale.setScalar(0.0001); }
     // Pre-warm transparent traySlotMats INSIDE the real lit scene so Mali-G51 compiles exact shader during splash (0ms on Play!)
     const warmTrayMesh = new THREE.Mesh(BLOCK_GEO, traySlotMats[0]);
     warmTrayMesh.position.set(0, BOARD_Y, 0);
@@ -3959,8 +4118,7 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
     if (voxelDragon.feverAura) voxelDragon.feverAura.visible = false;
     if (dragonMelt.spPts) dragonMelt.spPts.visible = false;
     if (hammerSmash.hammer) { hammerSmash.hammer.visible = false; hammerSmash.hammer.scale.setScalar(1); }
-    if (dragonClaw.claw) { dragonClaw.claw.visible = false; dragonClaw.claw.scale.setScalar(1); }
-    if (dragonClaw.grabMesh) { dragonClaw.grabMesh.visible = false; dragonClaw.grabMesh.scale.setScalar(1); }
+    if (voxelDragon.grabMesh) { voxelDragon.grabMesh.visible = false; voxelDragon.grabMesh.scale.setScalar(1); }
     if (!benchDone) {
       benchDone = true;
       const cores = navigator.hardwareConcurrency || 4;
@@ -4015,6 +4173,20 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
         perfHudEl.classList.add("show");
         perfHudEl.textContent = `BENCH calls=${rinfo.calls} tris=${rinfo.triangles}\n` + stats.map(s => `#${s.id} ${s.name}: avg=${s.avgMs}ms max=${s.maxMs}ms`).join("\n");
       }
+    }, 300);
+  }
+  // Item 8: ?debug&perfectclear=1 test trigger — clears board to 100% empty and launches full Perfect Clear celebration!
+  if (typeof location !== "undefined" && location.search.includes("perfectclear=1")) {
+    setTimeout(() => {
+      bootDone();
+      setTimeout(() => {
+        startGame();
+        setTimeout(() => {
+          for (let c = 0; c < SIZE; c++) { grid[4][c] = c % 7; addCellMesh(c, 4, c % 7); }
+          syncBoardBridges();
+          afterPlacement(8);
+        }, 450);
+      }, 360);
     }, 300);
   }
   if (typeof location !== "undefined" && location.search.includes("demo=rocket")) {

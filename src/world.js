@@ -1035,11 +1035,11 @@ export function buildBoard(scene){
   addPart(dockGoldParts, RB(outerW - 0.42, 0.52, consoleD, 0.11), 0, -0.44, consoleZ, { tint: 0x243a78, topK: 1.22, sideK: 0.76, ao: 0.24 });
   addPart(dockAccentParts, RB(outerW - 0.60, 0.06, consoleD - 0.12, 0.04), 0, -0.155, consoleZ, { tint: 0x7cb0ff, topK: 1.20, ao: 0.08 });
   const sockets = [];
-  const sockSpacing = 1.04;
-  for (let i = 0; i < 5; i++) {
-    const sx = (i - 2) * sockSpacing;
-    addPart(dockAccentParts, RB(1.10, 0.07, 1.10, 0.055), sx, -0.145, consoleZ, { tint: 0xffdf78, topK: 1.22, ao: 0.10 });
-    addPart(dockDarkParts, BG(0.92, 0.40, 0.92), sx, -0.44, consoleZ, { tint: 0x0e1836, ao: 0.18, sideK: 0.85 });
+  const sockSpacing = 0.88;
+  for (let i = 0; i < 6; i++) {
+    const sx = (i - 2.5) * sockSpacing;
+    addPart(dockAccentParts, RB(0.90, 0.07, 0.96, 0.05), sx, -0.145, consoleZ, { tint: 0xffdf78, topK: 1.22, ao: 0.10 });
+    addPart(dockDarkParts, BG(0.76, 0.40, 0.82), sx, -0.44, consoleZ, { tint: 0x0e1836, ao: 0.18, sideK: 0.85 });
     sockets.push({ x: sx, y: -0.235, z: consoleZ });
   }
 
@@ -2533,23 +2533,47 @@ export function buildGameBackdrop(scene){
   return { group: null, update(){} };
 }
 
-// ---------- Unified Live 3D Shop Preview (Handles BOTH Dragons & Block Skins on 1 WebGL Canvas!) ----------
+// ---------- Item 6: Fixed Bounding-Sphere Auto-Fit Live 3D Shop Preview (DPR<=2, responsive resize!) ----------
 export function createShopPreview(canvas){
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.8));
-  renderer.setSize(canvas.clientWidth || 260, canvas.clientHeight || 210, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.02;
+  renderer.toneMappingExposure = 1.04;
 
   const scene = new THREE.Scene();
-  scene.add(new THREE.AmbientLight(0xffffff, 0.58));
+  scene.add(new THREE.AmbientLight(0xffffff, 0.62));
   const key = new THREE.DirectionalLight(0xfffaf2, 1.85); key.position.set(3.5, 6.5, 5); scene.add(key);
   const fill = new THREE.DirectionalLight(0xd8e8ff, 0.48); fill.position.set(-4, 5, -4); scene.add(fill);
-  const cam = new THREE.PerspectiveCamera(40, (canvas.clientWidth || 260) / (canvas.clientHeight || 210), 0.1, 50);
-  cam.position.set(0, 1.35, 4.1); cam.lookAt(0, 0.25, 0);
+  const cam = new THREE.PerspectiveCamera(38, 1.25, 0.1, 60);
+  const _box = new THREE.Box3();
+  const _sph = new THREE.Sphere();
 
   let current = null, voxelPreview = null, previewPool = null, previewMelt = null, previewTheme = null, breathAcc = 0, meltCycleT = 0, mode = "dragon", raf = 0, lastT = performance.now();
+
+  function fitCameraToObject(obj, padMult = 1.38){
+    if (!obj) return;
+    obj.updateMatrixWorld(true);
+    _box.setFromObject(obj);
+    if (_box.isEmpty()) return;
+    _box.getBoundingSphere(_sph);
+    const vFov = THREE.MathUtils.degToRad(cam.fov);
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * Math.max(0.5, cam.aspect));
+    const minFov = Math.min(vFov, hFov);
+    const dist = Math.max(2.6, (_sph.radius / Math.max(0.2, Math.sin(minFov / 2))) * padMult);
+    cam.position.set(_sph.center.x, _sph.center.y + dist * 0.28, _sph.center.z + dist * 0.96);
+    cam.lookAt(_sph.center);
+  }
+
+  function resize(){
+    const wrap = canvas.parentElement;
+    const w = Math.max(180, Math.round((wrap && wrap.clientWidth) || canvas.clientWidth || 260));
+    const h = Math.max(140, Math.round((wrap && wrap.clientHeight) || canvas.clientHeight || 200));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(w, h, false);
+    cam.aspect = w / Math.max(1, h);
+    cam.updateProjectionMatrix();
+    if (current) fitCameraToObject(current, mode === "dragon" ? 1.48 : 1.32);
+  }
 
   function tick(){
     raf = requestAnimationFrame(tick);
@@ -2560,34 +2584,33 @@ export function createShopPreview(canvas){
     if (current) {
       if (mode === "dragon" && voxelPreview) {
         voxelPreview.update(dt, t);
-        // Subtle gentle sway facing a sample target brick so player clearly sees BOTH skin breath & skin melt!
-        current.rotation.y = -0.35 + Math.sin(t * 0.85) * 0.18;
+        current.rotation.y = -0.32 + Math.sin(t * 0.85) * 0.18;
         breathAcc += dt;
         meltCycleT += dt;
         if (previewPool && previewTheme) {
           if (breathAcc >= 0.085 && (meltCycleT % 2.8) < 1.05) {
             breathAcc = 0;
-            previewPool.emitDragonFire(-0.22, 0.16, 0.12, 0.92, -0.45, 0.55, 5, previewTheme);
+            previewPool.emitDragonFire(-0.22, 0.22, 0.12, 0.88, -0.40, 0.50, 5, previewTheme);
           }
           previewPool.update(dt);
         }
         if (previewMelt && previewTheme) {
           if (meltCycleT >= 2.8) {
             meltCycleT = 0;
-            previewMelt.triggerMelt([{ x: 0.92, y: -0.58, z: 0.55, colorHex: VB[1] }], null, true, previewTheme);
+            previewMelt.triggerMelt([{ x: 0.88, y: -0.52, z: 0.50, colorHex: VB[1] }], null, true, previewTheme);
           }
           previewMelt.update(dt);
         }
       } else {
         current.rotation.y = t * 0.95;
-        current.rotation.x = 0.28 + Math.sin(t * 1.2) * 0.1;
-        current.position.y = 0.1 + Math.sin(t * 2.0) * 0.07;
+        current.rotation.x = 0.28 + Math.sin(t * 1.2) * 0.08;
       }
     }
     renderer.render(scene, cam);
   }
 
   return {
+    resize,
     showDragon(colorHex, skinId = "ruby"){
       cancelAnimationFrame(raf);
       if (current) scene.remove(current);
@@ -2597,14 +2620,14 @@ export function createShopPreview(canvas){
       previewPool.smokeMesh.count = 0; previewPool.flameMesh.count = 0;
       previewTheme = getBreathTheme(skinId);
       breathAcc = 0;
-      meltCycleT = 2.45; // triggers breath + live skin melt almost immediately!
-      voxelPreview = null;
-      mode = "dragon";
+      meltCycleT = 2.45;
       voxelPreview = createVoxelDragon(scene, colorHex);
       current = voxelPreview.group;
-      current.position.set(-0.62, -0.58, -0.10);
-      current.scale.setScalar(0.86);
-      voxelPreview.setBaseY(-0.58);
+      current.position.set(-0.35, -0.52, 0);
+      current.scale.setScalar(0.84);
+      voxelPreview.setBaseY(-0.52);
+      mode = "dragon";
+      resize();
       lastT = performance.now();
       tick();
     },
@@ -2613,18 +2636,18 @@ export function createShopPreview(canvas){
       if (current) scene.remove(current);
       mode = "block";
       const grp = new THREE.Group();
-      // 3x2 showcase cluster displaying 6 thick raised-stud Color Block Jam bricks!
       const coords = [[-1,0],[0,0],[1,0],[-1,1],[0,1],[1,1]];
       coords.forEach(([gx, gz], idx) => {
         const tile = new THREE.Group();
         tile.add(new THREE.Mesh(BLOCK_GEO, blockMat(skinId, idx)));
         tile.add(new THREE.Mesh(STUD_GEO, blockTopMat(skinId, idx)));
-        tile.position.set(gx * CELL * 1.06, -0.22, (gz - 0.5) * CELL * 1.06);
+        tile.position.set(gx * CELL * 1.06, 0, (gz - 0.5) * CELL * 1.06);
         grp.add(tile);
       });
-      grp.scale.setScalar(1.06);
       current = grp;
       scene.add(current);
+      resize();
+      lastT = performance.now();
       tick();
     },
     stop(){ cancelAnimationFrame(raf); }
