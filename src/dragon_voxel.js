@@ -363,6 +363,7 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
   let blinkT = 3.2;
   let baseY = 0;
   let feverBoost = false;
+  let sadMode = false;
   let breathTheme = null;
   let feverSparkAcc = 0;
   const _mouthW = new THREE.Vector3();
@@ -500,6 +501,10 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
     setFever(on){
       feverBoost = !!on;
       feverAura.visible = feverBoost;
+    },
+    setSad(on){
+      sadMode = !!on;
+      if (sadMode) { flight = null; hopT = 0; }
     },
     setPerches(list, startIdx = 1){
       perches = list || [];
@@ -922,18 +927,26 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
       tail.rotation.x = isFlying ? -0.15 : Math.sin(t * 1.8) * 0.06;
 
       // Clear visible wing flapping at rest AND strong deep wingstrokes while flying, clawing or angry!
-      const flap = (isFlying || isAngry || isClaw)
-        ? Math.sin(t * 24) * 0.65
-        : (Math.sin(t * (feverBoost ? 8.5 : 3.6)) * (feverBoost ? 0.36 : 0.26) + (hopT > 0 ? Math.sin(t * 22) * 0.42 : 0));
+      const flap = sadMode
+        ? (-0.28 + Math.sin(t * 1.4) * 0.05)
+        : (isFlying || isAngry || isClaw)
+          ? Math.sin(t * 24) * 0.65
+          : (Math.sin(t * (feverBoost ? 8.5 : 3.6)) * (feverBoost ? 0.36 : 0.26) + (hopT > 0 ? Math.sin(t * 22) * 0.42 : 0));
       wingL.rotation.z =  0.18 + flap;
       wingR.rotation.z = -0.18 - flap;
       wingL.rotation.y = isFlying ? Math.cos(t * 22) * 0.16 : Math.cos(t * 3.6) * 0.06;
       wingR.rotation.y = isFlying ? -Math.cos(t * 22) * 0.16 : -Math.cos(t * 3.6) * 0.06;
 
       if (!fireAnim || fireAnim.phase !== 1) {
-        head.rotation.z = Math.sin(t * 1.5) * 0.09;
-        head.rotation.y = Math.sin(t * 0.9) * 0.14;
-        head.rotation.x = 0.16 + Math.sin(t * 2.0) * 0.05;
+        if (sadMode) {
+          head.rotation.z = Math.sin(t * 1.1) * 0.06;
+          head.rotation.y = Math.sin(t * 0.7) * 0.08;
+          head.rotation.x = 0.42 + Math.sin(t * 1.5) * 0.03;
+        } else {
+          head.rotation.z = Math.sin(t * 1.5) * 0.09;
+          head.rotation.y = Math.sin(t * 0.9) * 0.14;
+          head.rotation.x = 0.16 + Math.sin(t * 2.0) * 0.05;
+        }
       }
 
       // Periodic blink squeeze

@@ -145,5 +145,13 @@
   "bs_galaxy": "مجرة",
   "bs_rune": "حجر الرون",
   "voucherUnlock": "فتح (3 قسائم)",
-  "rentOneGame": "تجربة لعبة (إعلان)"
+  "rentOneGame": "تجربة لعبة (إعلان)",
+  "bs_rainbow": "قوس قزح",
+  "bs_syncglow": "توهج متزامن",
+  "outOfCharges": "نفدت المحاولات!",
+  "notNow": "ليس الآن",
+  "linesLabel": "صفوف",
+  "earnedGoldLabel": "المكتسب",
+  "continueOfferDesc": "شاهد إعلاناً لمسح 3 صفوف والمتابعة!",
+  "continuePackDesc": "امسح 4 صفوف + مطرقة، تدوير ومخلب!"
 }

@@ -145,5 +145,13 @@
   "bs_galaxy": "Galaxia",
   "bs_rune": "Runa Piedra",
   "voucherUnlock": "Desbloquear (3)",
-  "rentOneGame": "Probar 1 Partida (Ad)"
+  "rentOneGame": "Probar 1 Partida (Ad)",
+  "bs_rainbow": "Arcoíris",
+  "bs_syncglow": "Brillo Sinc.",
+  "outOfCharges": "¡Sin cargas!",
+  "notNow": "Ahora no",
+  "linesLabel": "Líneas",
+  "earnedGoldLabel": "Ganado",
+  "continueOfferDesc": "Mira un anuncio para limpiar 3 filas.",
+  "continuePackDesc": "Limpia 4 filas + Martillo, Girar y Garra."
 }

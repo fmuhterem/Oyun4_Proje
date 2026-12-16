@@ -334,8 +334,24 @@ export const sfx = {
   swap:         () => audioManager.play("pick", { duck: false }),
   hatch:        () => audioManager.play("ui_open", { duck: false }),
 
-  // 10 distinct line-clear explosion sounds + 6-step rising combo ladder
-  clearVariant: (sfxId) => audioManager.play(sfxId || "clear_voxel", { duckMs: 320 }),
+  // 20 distinct line-clear explosion sounds (clear_1..clear_20) + 6-step rising combo ladder
+  clearVariant: (sfxId) => {
+    const map20 = {
+      clear_11: ["clear_blackhole", 1.18],
+      clear_12: ["clear_bubble", 1.08],
+      clear_13: ["clear_voxel", 1.24],
+      clear_14: ["clear_firework", 0.94],
+      clear_15: ["clear_confetti", 1.15],
+      clear_16: ["clear_dust", 0.92],
+      clear_17: ["clear_electric", 1.16],
+      clear_18: ["clear_glass", 1.22],
+      clear_19: ["clear_lava", 0.88],
+      clear_20: ["clear_bubble", 0.86]
+    };
+    const m = map20[sfxId];
+    if (m) return audioManager.play(m[0], { pitch: m[1], duckMs: 320 });
+    return audioManager.play(sfxId || "clear_voxel", { duckMs: 320 });
+  },
   combo:        (step = 1) => {
     const idx = Math.max(0, Math.min(COMBO_PITCH_STEPS.length - 1, (step | 0) - 1));
     return audioManager.play("combo", { pitch: COMBO_PITCH_STEPS[idx], duckMs: 340 });

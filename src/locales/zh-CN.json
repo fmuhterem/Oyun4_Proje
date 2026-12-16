@@ -145,5 +145,13 @@
   "bs_galaxy": "星河",
   "bs_rune": "符文石",
   "voucherUnlock": "解锁（3券）",
-  "rentOneGame": "试玩1局（广告）"
+  "rentOneGame": "试玩1局（广告）",
+  "bs_rainbow": "彩虹",
+  "bs_syncglow": "同步微光",
+  "outOfCharges": "次数已用完！",
+  "notNow": "暂不需要",
+  "linesLabel": "消除行",
+  "earnedGoldLabel": "获得",
+  "continueOfferDesc": "观看广告清除3行并继续游戏！",
+  "continuePackDesc": "清除4行 + 锤子、旋转和龙爪！"
 }

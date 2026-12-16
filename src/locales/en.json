@@ -145,5 +145,13 @@
   "bs_galaxy": "Galaxy",
   "bs_rune": "Stone Rune",
   "voucherUnlock": "Unlock (3 Vouchers)",
-  "rentOneGame": "Try 1 Game (Ad)"
+  "rentOneGame": "Try 1 Game (Ad)",
+  "bs_rainbow": "Rainbow",
+  "bs_syncglow": "Sync Glow",
+  "outOfCharges": "Out of charges!",
+  "notNow": "Not now",
+  "linesLabel": "Lines",
+  "earnedGoldLabel": "Earned",
+  "continueOfferDesc": "Watch an ad to clear 3 rows & keep playing!",
+  "continuePackDesc": "Clear 4 rows + Hammer, Rotate & Claw!"
 }

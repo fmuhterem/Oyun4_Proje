@@ -145,5 +145,13 @@
   "bs_galaxy": "ギャラクシー",
   "bs_rune": "ルーン石",
   "voucherUnlock": "解放（券×3）",
-  "rentOneGame": "1回お試し（広告）"
+  "rentOneGame": "1回お試し（広告）",
+  "bs_rainbow": "レインボー",
+  "bs_syncglow": "シンクグロー",
+  "outOfCharges": "残り回数がありません",
+  "notNow": "今はしない",
+  "linesLabel": "ライン",
+  "earnedGoldLabel": "獲得",
+  "continueOfferDesc": "広告を見て3行消去して続行！",
+  "continuePackDesc": "4行消去＋ハンマー・回転・爪！"
 }

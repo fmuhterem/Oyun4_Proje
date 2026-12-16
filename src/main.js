@@ -9,7 +9,7 @@ import {
   CONTACT_SHADOW_GEO, CONTACT_SHADOW_MAT,
   INITIAL_PROFILE, getSavedQualityProfile, saveQualityProfile, profileMaxDpr,
   CELL, IS_MOBILE_GPU, clearBlockMatCache, applyStudioEnvironment, blockMat, blockTopMat,
-  getBreathTheme, getStudGeoForSkin, getGhostGeoForSkin, getSkinDef, makeBoardInstMat, tickAnimatedSkinMaterials
+  getBreathTheme, getStudGeoForSkin, getGhostGeoForSkin, getSkinDef, makeBoardInstMat, tickAnimatedSkinMaterials, triggerSyncGlowNow
 } from "./world.js";
 import { makePieceMesh, makeBlockMesh, makeRocketBlock, setRocketBlockSkin, getMergedPieceGeo, SKIN_LIST } from "./pieces.js";
 import { createVoxelDragon } from "./dragon_voxel.js";
@@ -44,17 +44,23 @@ import { analytics, ev } from "./analytics.js";
 import { t, setLang, getLang, LANGS, LOCALE_META, fmtNum, isRTL } from "./i18n.js";
 import { IAP_PRODUCTS } from "./iap_config.js";
 
-// ---------------- 2-Stage Boot: Big Glowing Icon (~1.3s) -> Crossfade to Loading / Game ----------------
-// Warm-up & pre-compilation run in the background during the icon splash (ZERO extra wait!)
+// ---------------- Item 4: Silky-Smooth Decode-Gated 2-Stage Boot (Zero Flash / Zero Jitter) ----------------
 const $ = id => document.getElementById(id);
 const bootIconSplash = $("bootIconSplash");
 const bootFill = $("bootFill"), bootLoader = $("bootLoader");
-const SPLASH_MIN_MS = 1200;
+const SPLASH_MIN_MS = 1050;
 const splashStartedAt = performance.now();
 let iconSplashDone = false;
 let bootWarmReady = false;
 let bootFinished = false;
 let bootP = 0;
+// Decode splash & loader icons BEFORE revealing them (zero partial-load flicker!)
+for (const img of document.querySelectorAll(".boot-big-icon, .boot-loader-icon")) {
+  const showDecoded = () => img.classList.add("decoded");
+  if (img.decode) img.decode().then(showDecoded).catch(showDecoded);
+  else if (img.complete) showDecoded();
+  else img.addEventListener("load", showDecoded, { once: true });
+}
 const bootTick = setInterval(() => {
   bootP = Math.min(82, bootP + 5 + Math.random() * 7);
   if (bootFill) bootFill.style.transform = `scaleX(${bootP / 100})`;
@@ -64,7 +70,7 @@ function dismissIconSplash(){
   iconSplashDone = true;
   if (bootIconSplash) {
     bootIconSplash.classList.add("done");
-    setTimeout(() => { if (bootIconSplash && bootIconSplash.parentNode) bootIconSplash.remove(); }, 360);
+    setTimeout(() => { if (bootIconSplash && bootIconSplash.parentNode) bootIconSplash.remove(); }, 300);
   }
   if (bootWarmReady) finishBootToMenu();
 }
@@ -75,13 +81,18 @@ function finishBootToMenu(){
   clearInterval(bootTick);
   bootP = 100;
   if (bootFill) bootFill.style.transform = "scaleX(1)";
-  setTimeout(() => {
-    if (bootLoader) {
-      bootLoader.classList.add("done");
-      setTimeout(() => { if (bootLoader && bootLoader.parentNode) bootLoader.remove(); }, 420);
-    }
+  // Reveal main WebGL canvas cleanly on the very first ready frame, then crossfade bootLoader out!
+  requestAnimationFrame(() => {
+    const appEl = $("app");
+    if (appEl) appEl.classList.add("ready");
     showMenu();
-  }, 120);
+    setTimeout(() => {
+      if (bootLoader) {
+        bootLoader.classList.add("done");
+        setTimeout(() => { if (bootLoader && bootLoader.parentNode) bootLoader.remove(); }, 340);
+      }
+    }, 90);
+  });
 }
 function bootDone(){
   bootWarmReady = true;
@@ -320,7 +331,7 @@ function buildTrayPiece(piece, i, fromHatch = false, staggerOrder = i){
   const g = new THREE.Group();
   const inner = makePieceMesh(piece, skinId);
   syncTraySlotMaterial(i, piece);
-  inner.material = traySlotMats[i];
+  inner.material = (skinId === "rainbow" || skinId === "syncglow") ? blockMat(skinId, piece.color) : traySlotMats[i];
   const { w, h } = dims(piece.cells);
   // Chunky, crisp scale fitting even 1x5 / 5x1 cleanly inside the tray slot without overflow!
   const fit = Math.min(0.84, 1.56 / Math.max(w, h, 1.5));
@@ -373,14 +384,22 @@ function refillTray(indices = [0, 1, 2], guaranteedFit = false){
   updateDangerState(false);
 }
 
-// ---------------- Instanced 8x8 Board Renderer (ENTIRE 8x8 board = ONLY 6 draw calls!) ----------------
+// ---------------- Instanced 8x8 Board Renderer (ENTIRE 8x8 board = ONLY 6 draw calls, + per-instance aPhase!) ----------------
 const _bDummy = new THREE.Object3D();
 const _bCol = new THREE.Color();
 function makeInstMat(skin, isStud){
   return makeBoardInstMat(skin, isStud);
 }
-function makeBoardInst(geo, mat, cap, shadow = true){
-  const im = new THREE.InstancedMesh(geo, mat, cap);
+function makeBoardInst(geo, mat, cap, shadow = true, withPhase = false){
+  const g = withPhase ? geo.clone() : geo;
+  let phaseAttr = null;
+  if (withPhase) {
+    phaseAttr = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1);
+    phaseAttr.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute("aPhase", phaseAttr);
+  }
+  const im = new THREE.InstancedMesh(g, mat, cap);
+  im.userData.phaseAttr = phaseAttr;
   im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   im.castShadow = !IS_MOBILE_GPU && shadow;
   im.receiveShadow = !IS_MOBILE_GPU && shadow;
@@ -392,25 +411,30 @@ function makeBoardInst(geo, mat, cap, shadow = true){
   BOARD_GRP.add(im);
   return im;
 }
-const boardBodiesInst  = makeBoardInst(BLOCK_GEO,       makeInstMat(skinId, false), 64, true);
-const boardStudsInst   = makeBoardInst(STUD_GEO,        makeInstMat(skinId, true),  64, true);
-const boardBridgeXInst = makeBoardInst(BRIDGE_X_GEO,    boardBodiesInst.material,   64, true);
-const boardBridgeZInst = makeBoardInst(BRIDGE_Z_GEO,    boardBodiesInst.material,   64, true);
-const boardBridgeDInst = makeBoardInst(BRIDGE_DIAG_GEO, boardBodiesInst.material,   64, true);
-const boardShadowInst  = makeBoardInst(CONTACT_SHADOW_GEO, CONTACT_SHADOW_MAT,      64, false);
+const boardBodiesInst  = makeBoardInst(BLOCK_GEO,       makeInstMat(skinId, false), 64, true, true);
+const boardStudsInst   = makeBoardInst(STUD_GEO,        makeInstMat(skinId, true),  64, true, true);
+const boardBridgeXInst = makeBoardInst(BRIDGE_X_GEO,    boardBodiesInst.material,   64, true, true);
+const boardBridgeZInst = makeBoardInst(BRIDGE_Z_GEO,    boardBodiesInst.material,   64, true, true);
+const boardBridgeDInst = makeBoardInst(BRIDGE_DIAG_GEO, boardBodiesInst.material,   64, true, true);
+const boardShadowInst  = makeBoardInst(CONTACT_SHADOW_GEO, CONTACT_SHADOW_MAT,      64, false, false);
 // All board InstancedMeshes sit at identity transform -> skip per-frame matrix recompute entirely
 for (const im of [boardBodiesInst, boardStudsInst, boardBridgeXInst, boardBridgeZInst, boardBridgeDInst, boardShadowInst]) {
   im.matrixAutoUpdate = false;
 }
 const cellAnimScale    = Array.from({ length: SIZE }, () => Float32Array.from({ length: SIZE }, () => 1));
 const cellSquashY      = Array.from({ length: SIZE }, () => Float32Array.from({ length: SIZE }, () => 1)); // "sit" settle: 1.16 -> 1.0
+const cellPhase        = Array.from({ length: SIZE }, (_, r) => Float32Array.from({ length: SIZE }, (__, c) => ((r * 0.137 + c * 0.219) % 1)));
 
 function applyBoardSkinMaterials(){
   const bm = makeInstMat(skinId, false);
   const sm = makeInstMat(skinId, true);
   boardBodiesInst.material = boardBridgeXInst.material = boardBridgeZInst.material = boardBridgeDInst.material = bm;
   boardStudsInst.material = sm;
-  boardStudsInst.geometry = getStudGeoForSkin(skinId);
+  const oldStudGeo = boardStudsInst.geometry;
+  const newStudGeo = getStudGeoForSkin(skinId).clone();
+  if (boardStudsInst.userData.phaseAttr) newStudGeo.setAttribute("aPhase", boardStudsInst.userData.phaseAttr);
+  boardStudsInst.geometry = newStudGeo;
+  if (oldStudGeo && oldStudGeo !== STUD_GEO) oldStudGeo.dispose();
   if (typeof ghostInst !== "undefined" && ghostInst) ghostInst.geometry = getGhostGeoForSkin(skinId);
   for (let i = 0; i < rocketPool.length; i++) setRocketBlockSkin(rocketPool[i], i % BLOCK_COLORS.length, skinId);
 }
@@ -418,11 +442,17 @@ function applyBoardSkinMaterials(){
 function syncBoardBridges(){
   let nCell = 0, nX = 0, nZ = 0, nD = 0;
   const useTint = !getSkinDef(skinId).tintOverride;
+  const pBody = boardBodiesInst.userData.phaseAttr;
+  const pStud = boardStudsInst.userData.phaseAttr;
+  const pBX = boardBridgeXInst.userData.phaseAttr;
+  const pBZ = boardBridgeZInst.userData.phaseAttr;
+  const pBD = boardBridgeDInst.userData.phaseAttr;
   for(let r = 0; r < SIZE; r++){
     for(let c = 0; c < SIZE; c++){
       const col = grid[r][c];
       if(col < 0) continue;
       const sc = cellAnimScale[r][c];
+      const ph = cellPhase[r][c];
       const wx = (c - (SIZE - 1) / 2) * CELL;
       const wy = BOARD_Y - 0.12; // block bottoms rest on the recessed pit floor (local y=-0.12)
       const wz = (r - (SIZE - 1) / 2) * CELL + BOARD_Z;
@@ -441,6 +471,8 @@ function syncBoardBridges(){
       boardBodiesInst.setColorAt(nCell, _bCol);
       boardStudsInst.setMatrixAt(nCell, _bDummy.matrix);
       boardStudsInst.setColorAt(nCell, _bCol);
+      if (pBody) pBody.setX(nCell, ph);
+      if (pStud) pStud.setX(nCell, ph);
 
       _bDummy.position.set(wx, wy + 0.01, wz);
       _bDummy.scale.setScalar(sc);
@@ -457,6 +489,7 @@ function syncBoardBridges(){
         _bDummy.updateMatrix();
         boardBridgeXInst.setMatrixAt(nX, _bDummy.matrix);
         boardBridgeXInst.setColorAt(nX, _bCol);
+        if (pBX) pBX.setX(nX, ph);
         nX++;
       }
       if(hasD){
@@ -465,6 +498,7 @@ function syncBoardBridges(){
         _bDummy.updateMatrix();
         boardBridgeZInst.setMatrixAt(nZ, _bDummy.matrix);
         boardBridgeZInst.setColorAt(nZ, _bCol);
+        if (pBZ) pBZ.setX(nZ, ph);
         nZ++;
       }
       if(hasRD){
@@ -473,6 +507,7 @@ function syncBoardBridges(){
         _bDummy.updateMatrix();
         boardBridgeDInst.setMatrixAt(nD, _bDummy.matrix);
         boardBridgeDInst.setColorAt(nD, _bCol);
+        if (pBD) pBD.setX(nD, ph);
         nD++;
       }
     }
@@ -484,6 +519,7 @@ function syncBoardBridges(){
   for (const im of [boardBodiesInst, boardStudsInst, boardBridgeXInst, boardBridgeZInst, boardBridgeDInst, boardShadowInst]) {
     im.instanceMatrix.needsUpdate = true;
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    if (im.userData.phaseAttr) im.userData.phaseAttr.needsUpdate = true;
   }
   // Static shadow map: re-bake ONLY when board blocks actually change!
   renderer.shadowMap.needsUpdate = true;
@@ -572,25 +608,28 @@ function worldYForNdcY(wx, wz, ndcY){
   return wy;
 }
 
-// ---------------- Item 1: 10 Truly Distinct Atlas + Billboard Line-Clear Explosions ----------------
-// Mix of IN-PLACE (1 Voxel, 2 Glass, 3 Dust, 5 Ice, 7 Black Hole, 8 Confetti, 10 Bubble)
-// and FLY-UP (4 Electric, 6 Firework, 9 Lava). Uses 256x256 3x3 sprite atlas (+2 draw calls total!).
-// Supports ?debug&clearfx=1..10 to force & benchmark any single variant!
+// ---------------- Item 8: 20 Truly Distinct Atlas + Billboard Line-Clear Explosions (0 Extra Draw Calls!) ----------------
+// Random across all 20 with NO repeat of the last 5 explosions!
+// Supports ?debug&clearfx=1..20 to force & benchmark any single variant!
 const CLEAR_FX_LIST = EXPLOSION_DEFS;
 const FORCED_CLEAR_FX = (() => {
   const n = parseInt(_urlParams.get("clearfx") || "0", 10);
-  return (n >= 1 && n <= 10) ? (n - 1) : -1;
+  return (n >= 1 && n <= CLEAR_FX_LIST.length) ? (n - 1) : -1;
 })();
-let lastClearStyle = -1;
+const recentClearStyles = [];
 let activeClearStyleIdx = -1;
 let hitStopT = 0; // 30-50ms game-feel micro hit-stop (never blocks drag!)
 const clearFxStats = CLEAR_FX_LIST.map(f => ({ id: f.id, name: f.name, frames: 0, totalMs: 0, maxMs: 0 }));
 
 function pickClearStyle(){
   if (FORCED_CLEAR_FX >= 0) return FORCED_CLEAR_FX;
-  let s = (Math.random() * CLEAR_FX_LIST.length) | 0;
-  if (s === lastClearStyle) s = (s + 1 + ((Math.random() * (CLEAR_FX_LIST.length - 1)) | 0)) % CLEAR_FX_LIST.length;
-  lastClearStyle = s;
+  const pool = [];
+  for (let i = 0; i < CLEAR_FX_LIST.length; i++) {
+    if (!recentClearStyles.includes(i)) pool.push(i);
+  }
+  const s = pool.length ? pool[(Math.random() * pool.length) | 0] : ((Math.random() * CLEAR_FX_LIST.length) | 0);
+  recentClearStyles.push(s);
+  if (recentClearStyles.length > 5) recentClearStyles.shift();
   return s;
 }
 
@@ -621,9 +660,9 @@ function spawnRocket(c, r, colorIdx, delay = 0, isCombo = false, popPts = 0, sty
   grp.rotation.set(0, 0, 0);
   grp.scale.setScalar(1);
   grp.visible = true;
-  const isLava = cfg.id === 9;
-  if (grp.userData.flameOuter) grp.userData.flameOuter.visible = isLava;
-  if (grp.userData.flameInner) grp.userData.flameInner.visible = isLava;
+  const hasThruster = cfg.id === 9 || cfg.id === 14;
+  if (grp.userData.flameOuter) grp.userData.flameOuter.visible = hasThruster;
+  if (grp.userData.flameInner) grp.userData.flameInner.visible = hasThruster;
   markDirty();
   // Strict HUD-safe ceiling (ndcY = 0.74 -> cleanly below top HUD bar & never clipped!)
   const safeApexY = worldYForNdcY(p.x, p.z, 0.74);
@@ -732,9 +771,55 @@ function updateActiveRockets(dt){
               atlasParticles.emitAdd(rk.baseX, rk.baseY + 0.25, rk.baseZ, 0, 0.35, 0, TILE.BUBBLE, 0xdff8ff, 0xffffff, 0.55, 1.15, 0.85, 0.15, 0.22, 0, 0.8, 0, 0, 0, rk.killY);
             }
             break;
+          case 11: // Sihirli Portal: vortex opens & spins block down into portal
+            g.rotation.y += 16.0 * dt;
+            g.scale.set(Math.max(0.08, 1.0 - p * 0.85), Math.max(0.08, 1.0 - p * 0.5), Math.max(0.08, 1.0 - p * 0.85));
+            g.position.set(rk.baseX, rk.baseY + Math.sin(p * Math.PI) * 0.22, rk.baseZ);
+            if (rk.emitAcc === 0) {
+              rk.emitAcc = 1;
+              atlasParticles.emitAdd(rk.baseX, rk.baseY + 0.16, rk.baseZ, 0, 0.05, 0, TILE.PORTAL, 0xb02be0, 0x00e5ff, 0.45, 1.3, 0.92, 0.1, 0.28, 0, 0.5, 5.5, 0, 0, rk.killY);
+            }
+            break;
+          case 12: // Domino Zinciri: tips cleanly forward like a falling domino!
+            g.rotation.x = p * 1.15;
+            g.position.set(rk.baseX, rk.baseY + Math.sin(p * Math.PI) * 0.14, rk.baseZ + p * 0.12);
+            break;
+          case 13: // Pixel Dağılma: snappy retro 8-bit pop swell
+            g.scale.setScalar(1.0 + Math.floor(p * 3) * 0.08);
+            break;
+          case 15: // Kalp / Sevgi: warm double-beat pulse + gentle float
+            g.scale.setScalar(1.0 + Math.abs(Math.sin(p * Math.PI * 2)) * 0.22);
+            g.position.set(rk.baseX, rk.baseY + p * 0.24, rk.baseZ);
+            break;
+          case 16: // Kum Fırtınası: golden wind twist & erosion
+            g.rotation.y += 12.0 * dt;
+            g.scale.set(Math.max(0.15, 1 - p * 0.65), Math.max(0.15, 1 - p * 0.55), Math.max(0.15, 1 - p * 0.65));
+            g.position.set(rk.baseX + p * 0.24, rk.baseY + p * 0.15, rk.baseZ - p * 0.10);
+            break;
+          case 17: // Şimşek Çakması: instant high-voltage sky bolt flash!
+            g.position.set(rk.baseX + Math.sin(p * 70) * 0.05, rk.baseY, rk.baseZ);
+            if (rk.emitAcc === 0) {
+              rk.emitAcc = 1;
+              atlasParticles.emitAdd(rk.baseX, rk.baseY + 0.9, rk.baseZ, 0, -2.5, 0, TILE.BOLT, 0xffffff, 0x38bdf8, 1.15, 0.4, 1.0, 0, 0.16, 0, 1, 0, 0, 0, rk.killY);
+            }
+            break;
+          case 18: // Müzik Notaları: groovy squash-and-bounce hop!
+            g.scale.set(1 + Math.sin(p * Math.PI) * 0.24, 1 - Math.sin(p * Math.PI) * 0.20, 1 + Math.sin(p * Math.PI) * 0.24);
+            g.position.set(rk.baseX, rk.baseY + Math.sin(p * Math.PI) * 0.26, rk.baseZ);
+            break;
+          case 19: // Meteor Yağmuru: incoming diagonal meteor flash before impact!
+            g.scale.setScalar(1.0 + p * 0.12);
+            if (rk.emitAcc === 0) {
+              rk.emitAcc = 1;
+              atlasParticles.emitAdd(rk.baseX - 1.1, rk.baseY + 2.2, rk.baseZ - 0.6, 5.2, -10.5, 2.8, TILE.METEOR, 0xfff59d, 0xff4500, 0.85, 0.45, 1.0, 0.2, 0.22, 0, 0.4, 0, 0, 0, rk.killY);
+            }
+            break;
+          case 20: // Sıvı Sıçrama: glossy gelatin squash-and-stretch
+            g.scale.set(1 + p * 0.34, Math.max(0.42, 1 - p * 0.52), 1 + p * 0.34);
+            break;
         }
       } else {
-        // Unique FLY-UP trajectories (4 Electric zig-zag, 6 Firework parabolic, 9 Lava rocket)!
+        // Unique FLY-UP trajectories (4 Electric, 6 Firework, 9 Lava, 14 Rocket)!
         if (cfg.id === 4) {
           // 4) Electric: jagged sharp lightning zig-zag upward!
           const ep = p * p;
@@ -759,6 +844,26 @@ function updateActiveRockets(dt){
             atlasParticles.emitAdd(g.position.x, g.position.y - 0.1, g.position.z,
               (Math.random() - 0.5) * 0.6, -1.2, (Math.random() - 0.5) * 0.6,
               TILE.STAR, 0xfff59d, rk.colorHex, 0.36, 0.06, 0.95, 0, 0.28, -1.5, 1.5, 4.0, 0, 0, rk.killY);
+          }
+        } else if (cfg.id === 14) {
+          // 14) Roket: high-speed straight vertical boost with cyan-gold plasma flame & thick white exhaust!
+          const ep = p * p * p;
+          g.position.set(rk.baseX + Math.sin(p * 30) * 0.025, rk.baseY + ep * (rk.flyY - rk.baseY), rk.baseZ);
+          g.rotation.y += rk.spin * 1.6 * dt;
+          const flick = 0.95 + Math.random() * 0.75;
+          if (fOut) fOut.scale.set(1.05, flick * 1.45, 1.05);
+          if (fIn) fIn.scale.set(0.92, flick * 1.15, 0.92);
+          rk.emitAcc += dt;
+          if (rk.emitAcc >= (isLow ? 0.055 : 0.024)) {
+            rk.emitAcc = 0;
+            atlasParticles.emitAdd(g.position.x, g.position.y - 0.18, g.position.z,
+              (Math.random() - 0.5) * 0.6, -2.0, (Math.random() - 0.5) * 0.6,
+              TILE.GLOW, 0xffffff, 0xff8a00, 0.50, 0.12, 0.98, 0, 0.24, 0, 1.4, 0, 0, 0, rk.killY);
+            if (!isLow) {
+              atlasParticles.emitNorm(g.position.x, g.position.y - 0.26, g.position.z,
+                (Math.random() - 0.5) * 0.9, -0.6, (Math.random() - 0.5) * 0.9,
+                TILE.SMOKE, 0xdbe4f5, 0x707b94, 0.36, 1.08, 0.68, 0, 0.44, 0.6, 1.1, 1.4, 0, 0, rk.killY);
+            }
           }
         } else {
           // 9) Lava / Fire: fiery thruster launch with blazing glow flame + dark rising smoke!
@@ -1206,6 +1311,7 @@ function tryPlace(piece, ox, oy){
   for(const [x, y] of piece.cells){
     const cx = ox + x, cy = oy + y;
     grid[cy][cx] = piece.color;
+    cellPhase[cy][cx] = ((cx * 0.217 + cy * 0.139 + Math.random() * 0.12) % 1);
     addCellMesh(cx, cy, piece.color);
     n++;
   }
@@ -1990,6 +2096,7 @@ function endDrag(){
 
 // ---------------- Item 2 & 9: 6 Vivid Colored Toy-Brick Boosters (Hammer, Undo, Rotate, Refresh, DragonFire, DragonClaw) ----------------
 const BOOSTER_NAMES = ["hammer", "undo", "rotate", "refresh", "dragonFire", "dragonClaw"];
+const BOOSTER_ICONS = ["🔨", "↩️", "🔄", "✨", "🔥", "🐾"];
 document.querySelectorAll("#boosterDock [data-boost-idx]").forEach(btn => {
   btn.addEventListener("pointerdown", e => {
     e.preventDefault();
@@ -2057,34 +2164,77 @@ function hideBoosterRibbon(){
   if (el) el.classList.remove("show");
 }
 
-// ---------------- Item 1: Strict No-Gold Booster Refill Modal (ONLY Ad + Pack + Dismiss!) ----------------
+// ---------------- Item 10: Redesigned Empty-Booster Refill Modal (Icon Hero + Big Ad + 3 Pack Cards + Clear Dismiss!) ----------------
 let refillTargetBooster = null;
+const REFILL_PACK_KEYS = ["boost_small", "boost_medium", "boost_large"];
+const REFILL_PACK_ICONS = ["⚡⚡", "⚡⚡⚡", "⚡⚡⚡⚡⚡"];
+function renderRefillPacks(){
+  const wrap = $("refillPacks");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  REFILL_PACK_KEYS.forEach((key, i) => {
+    const def = IAP_PRODUCTS[key];
+    if (!def) return;
+    const pSt = iap.getPriceState(key);
+    const card = document.createElement("button");
+    card.className = "refill-pack-card" + (def.badgeKey ? " best" : "");
+    card.type = "button";
+    card.disabled = !pSt.ready;
+    const bCount = def.boosters ? Object.values(def.boosters)[0] : 0;
+    card.innerHTML =
+      (def.badgeKey ? `<span class="rp-badge">${t(def.badgeKey === "badgeBestValue" ? "badgeBestValue" : def.badgeKey)}</span>` : "") +
+      `<span class="rp-ic">${REFILL_PACK_ICONS[i] || "⚡"}</span>` +
+      `<span class="rp-name">${t("boost" + ["Small", "Med", "Large"][i] + "Name")}</span>` +
+      `<span class="rp-desc">${t("boost" + ["Small", "Med", "Large"][i] + "Desc")}</span>` +
+      `<span class="rp-price">${pSt.ready ? pSt.text : "..."}</span>`;
+    card.addEventListener("pointerdown", e => { e.preventDefault(); e.stopPropagation(); card.classList.add("pressed"); });
+    const clearP = () => card.classList.remove("pressed");
+    card.addEventListener("pointerup", clearP);
+    card.addEventListener("pointercancel", clearP);
+    card.addEventListener("pointerleave", clearP);
+    card.addEventListener("click", async e => {
+      e.preventDefault(); e.stopPropagation();
+      if (card.disabled || ScreenMgr.isLocked()) return;
+      const target = refillTargetBooster;
+      const ok = await iap.buy(key);
+      if (ok) {
+        ev.offerAccepted("booster_refill_" + (target || "pack"), "iap");
+        closeRefillOffer(false);
+        updateHUD();
+        refreshBoosterStates();
+        toast("✅ " + t("owned"));
+      } else {
+        toast(iap._lastError || t("notReady"));
+      }
+    });
+    wrap.appendChild(card);
+  });
+}
 function openRefillOffer(name){
   refillTargetBooster = name;
+  const idx = BOOSTER_NAMES.indexOf(name);
+  if ($("refillIcon")) $("refillIcon").textContent = BOOSTER_ICONS[idx] || "⚡";
   if ($("refillTitle")) $("refillTitle").textContent = t(name);
+  if ($("refillOut")) $("refillOut").textContent = t("outOfCharges");
   const adSt = getBoosterAdState(name);
   const adReady = ads.isRewardedReady();
   const adBtn = $("btnRefillAd");
   if (adBtn) {
     if (!adSt.allowed) {
       adBtn.disabled = true;
-      adBtn.textContent = adSt.reason === "clock" ? t("clockError") : `${t("watchAd")} (${adSt.used}/${adSt.limit})`;
+      adBtn.textContent = `${t("watchAd")}: +1 ${t(name)} (${adSt.used}/${adSt.limit})`;
     } else if (!adReady) {
       adBtn.disabled = true;
-      adBtn.textContent = `${t("watchAd")} (${t("notReady")})`;
+      adBtn.textContent = `${t("watchAd")}: +1 ${t(name)} · ${t("notReady")}`;
     } else {
+      const left = Math.max(0, (adSt.limit || 0) - (adSt.used || 0));
       adBtn.disabled = false;
-      adBtn.textContent = `▶ ${t("watchAd")}: +1 (${adSt.used}/${adSt.limit})`;
+      adBtn.textContent = `▶ ${t("watchAd")}: +1 ${t(name)} (${left}/${adSt.limit})`;
     }
   }
-  const pSt = iap.getPriceState("boost_small");
-  const pBtn = $("btnRefillPack");
-  if (pBtn) {
-    pBtn.disabled = !pSt.ready;
-    pBtn.textContent = `💎 ${t("boostSmallName")} (${pSt.text})`;
-  }
+  renderRefillPacks();
   if ($("refillDesc")) $("refillDesc").textContent = t("refillDesc");
-  if ($("btnRefillNo")) $("btnRefillNo").textContent = t("noThanks");
+  if ($("btnRefillNo")) $("btnRefillNo").textContent = t("notNow");
   ev.offerShown("booster_refill_" + name);
   ScreenMgr.open("refillOfferOverlay");
 }
@@ -2738,19 +2888,14 @@ safeClick($("btnRefillAd"), async () => {
     toast(t("notReady"));
   }
 });
-safeClick($("btnRefillPack"), async () => {
-  const target = refillTargetBooster;
-  const ok = await iap.buy("boost_small");
-  if (ok) {
-    ev.offerAccepted("booster_refill_" + (target || "pack"), "iap");
-    closeRefillOffer(false);
-    updateHUD();
-    refreshBoosterStates();
-    toast("✅ " + t("owned"));
-  } else {
-    toast(iap._lastError || t("notReady"));
-  }
-});
+safeClick($("btnRefillX"), () => closeRefillOffer(true));
+// Item 10: Tapping the dimmed backdrop outside the panel dismisses the refill modal
+(() => {
+  const ov = $("refillOfferOverlay");
+  if (ov) ov.addEventListener("pointerdown", e => {
+    if (e.target === ov) closeRefillOffer(true);
+  });
+})();
 
 // Item 8: Optional non-blocking x2 Rewarded Ad button inside Perfect Clear banner
 safeClick($("btnPerfectClose"), () => hidePerfectBanner());
@@ -2942,18 +3087,25 @@ function gameOver(){
       evoEl.style.display = "none";
     }
   }
+  // Item 9: lines cleared + earned gold stats row
+  const linesEl = $("go_linesStat");
+  if (linesEl) linesEl.textContent = `🧱 ${t("linesLabel")}: ${runLinesCleared}`;
+  if ($("goAdTitle")) $("goAdTitle").textContent = t("continueOfferDesc");
+  if ($("goPackTitle")) $("goPackTitle").textContent = t("continuePack");
+  if ($("goPackSub")) $("goPackSub").textContent = t("continuePackDesc");
   const adReady = ads.isRewardedReady();
   const cAd = $("btnGoContinueAd");
+  const adCard = $("goOfferContinueAd");
+  if (adCard) adCard.style.display = continueAdUsed ? "none" : "";
   if (cAd) {
-    cAd.style.display = continueAdUsed ? "none" : "";
     cAd.disabled = !adReady;
-    cAd.textContent = adReady ? `▶ ${t("continueAd")}` : `▶ ${t("notReady")}`;
+    cAd.textContent = adReady ? `▶ ${t("watchAd")}` : `▶ ${t("notReady")}`;
   }
   const cpSt = iap.getPriceState("continue_pack");
   const cBuy = $("btnGoContinueBuy");
   if (cBuy) {
     cBuy.disabled = !cpSt.ready;
-    cBuy.textContent = `💎 ${t("continuePack")} (${cpSt.text})`;
+    cBuy.textContent = cpSt.ready ? `💎 ${cpSt.text}` : "💎 ...";
   }
   const dBtn = $("btnGoDoubleCoins");
   if (dBtn) {
@@ -2966,12 +3118,75 @@ function gameOver(){
   persist();
   ev.gameOver && setTimeout(() => ev.gameOver(score, best), 0);
   $("go_title").textContent = t("gameOver");
-  $("go_score").textContent = fmtNum(score);
   $("go_best").textContent = `${t("best")}: ${fmtNum(best)}`;
   $("go_new").textContent = `★ ${t("newRecord")} ★`;
   $("go_new").classList.toggle("show", isBest && score > 0);
+  drawGameOverSnap();
+  animateGoScore(score, isBest && score > 0);
   dailyUI.refreshAdFreeBadges();
   setTimeout(() => ScreenMgr.open("gameOverOverlay", { force: true }), 220);
+}
+
+// Item 9: 8x8 board snapshot on the "continue" offer card (bottom 3 rows highlighted = will be cleared)
+function drawGameOverSnap(){
+  const cv = $("goBoardSnap");
+  if (!cv || !cv.getContext) return;
+  const ctx = cv.getContext("2d");
+  const S = cv.width || 64;
+  const pad = 4;
+  const cell = (S - pad * 2) / SIZE;
+  ctx.clearRect(0, 0, S, S);
+  ctx.fillStyle = "#141838";
+  ctx.fillRect(0, 0, S, S);
+  for (let r = 0; r < SIZE; r++) {
+    for (let c = 0; c < SIZE; c++) {
+      const v = grid[r] ? grid[r][c] : -1;
+      const x = pad + c * cell, y = pad + r * cell;
+      ctx.fillStyle = (v === undefined || v < 0)
+        ? "#1d2150"
+        : "#" + BLOCK_COLORS[v % BLOCK_COLORS.length].toString(16).padStart(6, "0");
+      ctx.fillRect(x + 0.5, y + 0.5, Math.max(1, cell - 1), Math.max(1, cell - 1));
+    }
+  }
+  // Highlight the bottom 3 rows that the continue-ad will clear
+  ctx.fillStyle = "rgba(60,214,139,0.20)";
+  for (let r = SIZE - 3; r < SIZE; r++) ctx.fillRect(pad, pad + r * cell, S - pad * 2, cell);
+  ctx.strokeStyle = "#3CD68B";
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(pad - 0.5, pad + (SIZE - 3) * cell - 0.5, S - pad * 2 + 1, 3 * cell + 1);
+}
+
+// Item 9: Score counts up smoothly; confetti + sparkle burst on a new record
+let goScoreAnimT = null;
+function animateGoScore(target, isRecord){
+  const el = $("go_score");
+  if (!el) return;
+  if (goScoreAnimT) { clearInterval(goScoreAnimT); goScoreAnimT = null; }
+  const dur = 650, t0 = performance.now();
+  const step = () => {
+    const p = Math.min(1, (performance.now() - t0) / dur);
+    const ep = 1 - Math.pow(1 - p, 3);
+    el.textContent = fmtNum(Math.round(target * ep));
+    if (p < 1) goScoreAnimT = setTimeout(step, 16);
+    else goScoreAnimT = null;
+  };
+  step();
+  if (isRecord) {
+    // Reuse the pooled confetti burst (zero new draw calls)
+    const isLow = qualityProfile === "low";
+    const cols = [0xFFC800, 0xFF8A00, 0x1E6FFF, 0x17B26A, 0xE5252A, 0xB02BE0];
+    const n = isLow ? 8 : 16;
+    for (let k = 0; k < n; k++) {
+      const side = k % 2 === 0 ? -1 : 1;
+      atlasParticles.emitAdd(
+        side * (1.6 + Math.random() * 1.2), BOARD_Y + 1.6 + Math.random() * 1.4, BOARD_Z + (Math.random() - 0.5) * 2.4,
+        -side * (1.4 + Math.random() * 1.8), 2.0 + Math.random() * 2.0, (Math.random() - 0.5) * 1.4,
+        Math.random() < 0.5 ? TILE.STAR : TILE.GLOW, cols[k % cols.length], 0xFFF5B0,
+        0.42, 0.09, 0.95, 0, 0.95, -2.8, 0.8, 4.5, 0, 0, 9.5
+      );
+    }
+    markDirty();
+  }
 }
 
 // ---------------- Clean Honest 4-Tab Shop (Item 1: ZERO Gold-Booster Purchases! Item 5: Pre-built Fast Open!) ----------------
@@ -3314,7 +3529,10 @@ async function buyBgBundle(){
 function openPreview(kind, id){
   if (ScreenMgr.isLocked()) return;
   previewKind = kind; previewId = id;
-  if(!preview) preview = createShopPreview($("skinPreviewCanvas"));
+  if(!preview){
+    preview = createShopPreview(renderer, $("skinPreviewStage"), scene);
+    preview.warmUp();
+  }
   const isTr = getLang() === "tr";
   const statusEl = $("sp_status");
   const adReady = ads.isRewardedReady();
@@ -3768,7 +3986,6 @@ document.body.classList.toggle("low-profile", qualityProfile === "low");
 function isSceneOccluded(){
   return !!window.__adOpen || document.hidden || paused ||
     $("shopOverlay").classList.contains("show") ||
-    $("skinPreviewOverlay").classList.contains("show") ||
     $("bgPreviewOverlay").classList.contains("show") ||
     $("dailyOverlay").classList.contains("show") ||
     $("privacyOverlay").classList.contains("show") ||
@@ -4014,7 +4231,11 @@ function loop(){
     }
   }
 
-  const hasActivity = renderDirty || !!drag || dragGroup.visible || trayVisualAnimating || perfectFX.active || camZoomPulse > 0 ||
+  // Item 6: While a shop skin preview is open the main scene render is paused —
+  // the shared renderer only draws the tiny scissored preview stage (zero extra WebGL context).
+  const previewLive = !!(preview && preview.isActive() && $("skinPreviewOverlay")?.classList.contains("show"));
+
+  const hasActivity = renderDirty || !!drag || dragGroup.visible || trayVisualAnimating || perfectFX.active || camZoomPulse > 0 || previewLive ||
     activeRockets.length > 0 || lineBurst.isActive() || atlasParticles.isActive() || hammerSmash.isActive() ||
     dragonMelt.isActive() || rocketParticles.isActive() || voxelDragon.isActive() ||
     !!rotateState || rotateAnimating || trayBusy || shakeT > 0 || hitStopT > 0 || animCellCount > 0 || camMoving;
@@ -4024,7 +4245,7 @@ function loop(){
   if (!hasActivity && (Math.floor(t * 30) === Math.floor((t - dt) * 30))) return;
   renderDirty = false;
 
-  tickAnimatedSkinMaterials(t, qualityProfile === "low");
+  if (!previewLive) tickAnimatedSkinMaterials(dt, t, qualityProfile === "low", skinId); // preview ticks its own skin uniforms inside renderInScissor
   boardAPI.update(t);
   camera.position.copy(camRig.pos);
   if (camZoomPulse > 0) {
@@ -4042,7 +4263,15 @@ function loop(){
   if (!drag) layoutBoosters(); // keep buttons glued to 3D sockets while the camera eases (no DOM writes mid-drag)
   const _renT0 = drag ? performance.now() : 0;
   if (logPerfAfterRender) renderer.info.reset();
-  if (composer) composer.render(dt);
+  if (previewLive) {
+    // Pause the main game render; fill the canvas with the panel backdrop color,
+    // then scissor-render ONLY the preview stage region on the same renderer.
+    renderer.setScissorTest(false);
+    renderer.setClearColor(0x1b1544, 1);
+    renderer.clear(true, true, false);
+    renderer.setClearColor(0x000000, 0);
+    preview.renderInScissor(dt, t, qualityProfile === "low");
+  } else if (composer) composer.render(dt);
   else renderer.render(scene, camera);
   if (logPerfAfterRender) {
     const rinfo = renderer.info.render;
@@ -4117,7 +4346,7 @@ window.__rb = {
     const cells = [];
     for(let c = 0; c < SIZE; c++){ grid[r][c] = c % 7; addCellMesh(c, r, c % 7); cells.push({ x: c, y: r }); }
     syncBoardBridges();
-    const idx = (fxNum >= 1 && fxNum <= 10) ? (fxNum - 1) : -1;
+    const idx = (fxNum >= 1 && fxNum <= CLEAR_FX_LIST.length) ? (fxNum - 1) : -1;
     const used = rocketCells(cells, false, 320, idx);
     playClearFxHook(used, 1, false);
     return CLEAR_FX_LIST[used].name;
@@ -4299,7 +4528,7 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
       await new Promise(r => setTimeout(r, 350));
       startGame();
       await new Promise(r => setTimeout(r, 450));
-      for (let fx = 1; fx <= 10; fx++) {
+      for (let fx = 1; fx <= CLEAR_FX_LIST.length; fx++) {
         window.__rb.debugLaunchRow(4, fx);
         await new Promise(r => setTimeout(r, 1150));
       }

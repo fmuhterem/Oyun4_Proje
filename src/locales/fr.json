@@ -145,5 +145,13 @@
   "bs_galaxy": "Galaxie",
   "bs_rune": "Rune Pierre",
   "voucherUnlock": "Débloquer (3)",
-  "rentOneGame": "Essayer 1 Partie (Pub)"
+  "rentOneGame": "Essayer 1 Partie (Pub)",
+  "bs_rainbow": "Arc-en-ciel",
+  "bs_syncglow": "Éclat Sync.",
+  "outOfCharges": "Plus de charges !",
+  "notNow": "Pas maintenant",
+  "linesLabel": "Lignes",
+  "earnedGoldLabel": "Gagné",
+  "continueOfferDesc": "Regardez une pub pour effacer 3 lignes.",
+  "continuePackDesc": "Efface 4 lignes + Marteau, Pivoter, Griffe."
 }

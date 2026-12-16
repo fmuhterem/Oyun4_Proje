@@ -145,5 +145,13 @@
   "bs_galaxy": "Galáxia",
   "bs_rune": "Runa de Pedra",
   "voucherUnlock": "Abrir (3 Cupons)",
-  "rentOneGame": "Testar 1 Jogo (Ad)"
+  "rentOneGame": "Testar 1 Jogo (Ad)",
+  "bs_rainbow": "Arco-Íris",
+  "bs_syncglow": "Brilho Sinc.",
+  "outOfCharges": "Sem cargas!",
+  "notNow": "Agora não",
+  "linesLabel": "Linhas",
+  "earnedGoldLabel": "Ganho",
+  "continueOfferDesc": "Assista a um anúncio para limpar 3 linhas.",
+  "continuePackDesc": "Limpe 4 linhas + Martelo, Girar e Garra."
 }

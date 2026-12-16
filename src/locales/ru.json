@@ -145,5 +145,13 @@
   "bs_galaxy": "Галактика",
   "bs_rune": "Камни рун",
   "voucherUnlock": "Открыть (3 купона)",
-  "rentOneGame": "1 игра (Реклама)"
+  "rentOneGame": "1 игра (Реклама)",
+  "bs_rainbow": "Радуга",
+  "bs_syncglow": "Синхро-свет",
+  "outOfCharges": "Заряды закончились!",
+  "notNow": "Не сейчас",
+  "linesLabel": "Линии",
+  "earnedGoldLabel": "Получено",
+  "continueOfferDesc": "Посмотрите рекламу и очистите 3 ряда.",
+  "continuePackDesc": "Очистка 4 рядов + Молот, Поворот, Коготь."
 }

@@ -1391,7 +1391,31 @@ function pmat(color, opts={}){
 const SKIN_MATS = {};
 const SKIN_TOP_MATS = {};
 const SKIN_TEX_CACHE = {};
-const ANIMATED_SKIN_MATS = []; // shared list ticked in loop() when !isLow (zero allocations!)
+const ANIMATED_SKIN_MATS = [];
+
+// Item 7: Shared GPU Shader Uniforms for Rainbow hue-cycling + 3-pulse "Senkron Işıltı" (ZERO CPU per-block loop, ZERO extra draw calls!)
+export const SKIN_SHADER_UNIFORMS = {
+  uSkinTime: { value: 0 },
+  uHueSpeed: { value: 0.14 },
+  uSyncMix:  { value: 0 },
+  uSyncGlow: { value: 0 },
+  uSyncCol:  { value: new THREE.Color(0xFFC800) }
+};
+
+const _syncState = {
+  active: false,
+  age: 0,
+  dur: 2.55,
+  cooldown: 6.5, // triggers first time reasonably soon, then every 12-20s (or 4.5s in preview!)
+  colorIdx: 0
+};
+
+export function triggerSyncGlowNow(){
+  _syncState.active = true;
+  _syncState.age = 0;
+  _syncState.colorIdx = (_syncState.colorIdx + 1) % VB.length;
+  SKIN_SHADER_UNIFORMS.uSyncCol.value.setHex(VB[_syncState.colorIdx]);
+}
 
 export function getSkinPatternTex(skinId){
   const def = getSkinDef(skinId);
@@ -1402,89 +1426,91 @@ export function getSkinPatternTex(skinId){
   const c = document.createElement("canvas");
   c.width = c.height = sz;
   const x = c.getContext("2d");
-  // Base neutral white so block color & vertex shading multiply cleanly!
-  x.fillStyle = "#ffffff";
+  // Medium-bright neutral base (#dcdcdc) prevents white clipping when multiplied with vivid instance colors + lights!
+  x.fillStyle = "#dcdcdc";
   x.fillRect(0, 0, sz, sz);
   switch (pat) {
     case "candy": {
-      // Glossy diagonal candy stripes + soft inner highlight
-      x.fillStyle = "rgba(255,255,255,0.42)";
+      // Glossy diagonal candy stripes with crisp contrast so block hue stays deeply saturated!
+      x.fillStyle = "#d4d4d4"; x.fillRect(0, 0, sz, sz);
+      x.fillStyle = "rgba(255,255,255,0.48)";
       for (let i = -sz; i < sz * 2; i += 24) {
-        x.beginPath(); x.moveTo(i, 0); x.lineTo(i + 11, 0); x.lineTo(i - 40, sz); x.lineTo(i - 51, sz); x.closePath(); x.fill();
+        x.beginPath(); x.moveTo(i, 0); x.lineTo(i + 10, 0); x.lineTo(i - 40, sz); x.lineTo(i - 50, sz); x.closePath(); x.fill();
       }
-      x.strokeStyle = "rgba(255,255,255,0.70)"; x.lineWidth = 6; x.strokeRect(5, 5, sz - 10, sz - 10);
+      x.strokeStyle = "rgba(255,255,255,0.65)"; x.lineWidth = 5; x.strokeRect(5, 5, sz - 10, sz - 10);
       break;
     }
     case "wood": {
-      // Warm organic wood grain lines & subtle knots
-      x.fillStyle = "#e8d2b4"; x.fillRect(0, 0, sz, sz);
+      // Rich organic wood grain lines & knots (multiplies warmly with block color)
+      x.fillStyle = "#cfa87e"; x.fillRect(0, 0, sz, sz);
       for (let y = 0; y < sz; y += 6) {
-        x.strokeStyle = y % 12 === 0 ? "rgba(110,62,22,0.34)" : "rgba(155,95,42,0.22)";
-        x.lineWidth = 2.4;
+        x.strokeStyle = y % 12 === 0 ? "rgba(85,42,10,0.46)" : "rgba(128,72,26,0.28)";
+        x.lineWidth = 2.6;
         x.beginPath();
         x.moveTo(0, y);
         x.bezierCurveTo(sz * 0.33, y + Math.sin(y * 0.14) * 5, sz * 0.66, y - Math.cos(y * 0.12) * 5, sz, y);
         x.stroke();
       }
-      x.strokeStyle = "rgba(92,48,16,0.38)"; x.lineWidth = 5; x.strokeRect(4, 4, sz - 8, sz - 8);
+      x.strokeStyle = "rgba(72,34,8,0.48)"; x.lineWidth = 6; x.strokeRect(4, 4, sz - 8, sz - 8);
       break;
     }
     case "crystal": {
-      // Sharp faceted crystal triangles + white specular glints
-      x.fillStyle = "#f2fcff"; x.fillRect(0, 0, sz, sz);
-      x.strokeStyle = "rgba(255,255,255,0.92)"; x.lineWidth = 3;
+      // Faceted crystal planes with crisp dark & bright prism contrast (NEVER washed white!)
+      x.fillStyle = "#c8dce8"; x.fillRect(0, 0, sz, sz);
+      x.fillStyle = "rgba(35,75,115,0.24)";
+      x.beginPath(); x.moveTo(0, 0); x.lineTo(sz / 2, sz / 2); x.lineTo(0, sz); x.closePath(); x.fill();
+      x.beginPath(); x.moveTo(sz, 0); x.lineTo(sz / 2, sz / 2); x.lineTo(sz, sz); x.closePath(); x.fill();
+      x.strokeStyle = "rgba(255,255,255,0.85)"; x.lineWidth = 3;
       x.beginPath();
       x.moveTo(0, 0); x.lineTo(sz, sz); x.moveTo(sz, 0); x.lineTo(0, sz);
       x.moveTo(sz / 2, 0); x.lineTo(sz, sz / 2); x.lineTo(sz / 2, sz); x.lineTo(0, sz / 2); x.closePath();
       x.stroke();
-      x.fillStyle = "rgba(120,210,255,0.26)";
-      x.beginPath(); x.moveTo(0, 0); x.lineTo(sz / 2, sz / 2); x.lineTo(0, sz); x.closePath(); x.fill();
-      x.strokeStyle = "#ffffff"; x.lineWidth = 6; x.strokeRect(4, 4, sz - 8, sz - 8);
+      x.strokeStyle = "rgba(255,255,255,0.75)"; x.lineWidth = 5; x.strokeRect(4, 4, sz - 8, sz - 8);
       break;
     }
     case "engraved": {
-      // Royal gold engraved double border & corner diamonds
-      x.fillStyle = "#fff4cc"; x.fillRect(0, 0, sz, sz);
-      x.strokeStyle = "rgba(155,96,0,0.52)"; x.lineWidth = 5; x.strokeRect(10, 10, sz - 20, sz - 20);
-      x.strokeStyle = "rgba(255,255,255,0.88)"; x.lineWidth = 3; x.strokeRect(18, 18, sz - 36, sz - 36);
-      x.fillStyle = "rgba(255,255,255,0.75)";
+      // Royal gold engraved double border & center diamond
+      x.fillStyle = "#e8cf86"; x.fillRect(0, 0, sz, sz);
+      x.strokeStyle = "rgba(128,74,0,0.68)"; x.lineWidth = 6; x.strokeRect(10, 10, sz - 20, sz - 20);
+      x.strokeStyle = "rgba(255,244,196,0.85)"; x.lineWidth = 3; x.strokeRect(18, 18, sz - 36, sz - 36);
+      x.fillStyle = "rgba(160,96,0,0.34)";
       x.beginPath(); x.moveTo(sz / 2, 26); x.lineTo(sz - 26, sz / 2); x.lineTo(sz / 2, sz - 26); x.lineTo(26, sz / 2); x.closePath(); x.fill();
       break;
     }
     case "neon": {
-      // Dark obsidian core with ultra-bright glowing neon rim!
-      x.fillStyle = "#262b42"; x.fillRect(0, 0, sz, sz);
-      x.strokeStyle = "#ffffff"; x.lineWidth = 10; x.strokeRect(8, 8, sz - 16, sz - 16);
-      x.strokeStyle = "rgba(255,255,255,0.55)"; x.lineWidth = 3; x.strokeRect(22, 22, sz - 44, sz - 44);
+      // Deep dark obsidian center + luminous crisp neon rim (tinted by block's OWN color!)
+      x.fillStyle = "#1d2236"; x.fillRect(0, 0, sz, sz);
+      x.strokeStyle = "#ffffff"; x.lineWidth = 12; x.strokeRect(9, 9, sz - 18, sz - 18);
+      x.strokeStyle = "rgba(255,255,255,0.52)"; x.lineWidth = 3; x.strokeRect(24, 24, sz - 48, sz - 48);
       break;
     }
     case "ice": {
-      // Frosty crack veins + icy crystalline sheen
-      x.fillStyle = "#e8faff"; x.fillRect(0, 0, sz, sz);
-      x.strokeStyle = "rgba(70,175,230,0.52)"; x.lineWidth = 2.6;
+      // Cool frosty ice with clear blue-teal crack lines
+      x.fillStyle = "#bedeed"; x.fillRect(0, 0, sz, sz);
+      x.strokeStyle = "rgba(22,102,158,0.55)"; x.lineWidth = 3.2;
       x.beginPath();
       x.moveTo(14, 18); x.lineTo(54, 46); x.lineTo(42, 92); x.moveTo(54, 46); x.lineTo(106, 36);
       x.moveTo(82, 58); x.lineTo(112, 108); x.moveTo(22, 104); x.lineTo(68, 76);
       x.stroke();
-      x.strokeStyle = "rgba(255,255,255,0.92)"; x.lineWidth = 5; x.strokeRect(4, 4, sz - 8, sz - 8);
+      x.strokeStyle = "rgba(255,255,255,0.85)"; x.lineWidth = 5; x.strokeRect(4, 4, sz - 8, sz - 8);
       break;
     }
     case "magma": {
-      // Dark volcanic basalt stone with glowing orange-yellow lava cracks!
-      x.fillStyle = "#483634"; x.fillRect(0, 0, sz, sz);
-      x.strokeStyle = "#ff5500"; x.lineWidth = 7;
+      // Dark volcanic basalt stone with vibrant molten lava cracks!
+      x.fillStyle = "#362422"; x.fillRect(0, 0, sz, sz);
+      x.strokeStyle = "#ff4500"; x.lineWidth = 8;
       x.beginPath();
       x.moveTo(0, 32); x.lineTo(46, 52); x.lineTo(88, 22); x.lineTo(sz, 44);
       x.moveTo(46, 52); x.lineTo(64, 96); x.lineTo(24, sz);
       x.moveTo(64, 96); x.lineTo(112, 104);
       x.stroke();
-      x.strokeStyle = "#ffe066"; x.lineWidth = 2.6; x.stroke();
+      x.strokeStyle = "#ffd54f"; x.lineWidth = 2.8; x.stroke();
       break;
     }
     case "galaxy": {
-      // Deep cosmic nebula + bright twinkling stars
+      // Deep cosmic indigo-violet nebula + crisp white stars
       const gr = x.createRadialGradient(sz * 0.45, sz * 0.45, 8, sz * 0.5, sz * 0.5, sz * 0.72);
-      gr.addColorStop(0, "#d4b0ff"); gr.addColorStop(0.55, "#6b4cb8"); gr.addColorStop(1, "#2a1e5c");
+      gr.addColorStop(0, "#9d72e0"); gr.addColorStop(0.55, "#4c2f96"); gr.addColorStop(1, "#1e1248");
       x.fillStyle = gr; x.fillRect(0, 0, sz, sz);
       const stars = [[22,26,3],[52,18,2],[96,28,3.2],[34,64,2.2],[78,56,3.4],[108,82,2.4],[28,104,3],[66,98,2],[92,110,2.6]];
       x.fillStyle = "#ffffff";
@@ -1492,15 +1518,22 @@ export function getSkinPatternTex(skinId){
       break;
     }
     case "rune": {
-      // Carved ancient gray stone with glowing cyan-teal rune glyphs!
-      x.fillStyle = "#8a94a6"; x.fillRect(0, 0, sz, sz);
-      x.strokeStyle = "rgba(40,48,62,0.55)"; x.lineWidth = 5; x.strokeRect(6, 6, sz - 12, sz - 12);
-      x.strokeStyle = "#64ffea"; x.lineWidth = 4.5; x.lineCap = "round";
+      // Carved ancient dark slate stone with glowing cyan-teal rune glyphs!
+      x.fillStyle = "#6c7686"; x.fillRect(0, 0, sz, sz);
+      x.strokeStyle = "rgba(28,34,46,0.68)"; x.lineWidth = 6; x.strokeRect(6, 6, sz - 12, sz - 12);
+      x.strokeStyle = "#3ce8d8"; x.lineWidth = 5; x.lineCap = "round";
       x.beginPath();
       x.moveTo(sz / 2, 22); x.lineTo(sz / 2, sz - 22);
       x.moveTo(sz / 2, 30); x.lineTo(86, 54); x.lineTo(sz / 2, 74);
       x.moveTo(sz / 2, 52); x.lineTo(42, 74); x.lineTo(sz / 2, 98);
       x.stroke();
+      break;
+    }
+    case "prism": {
+      // Clean luminous beveled prism sheen for Rainbow & Sync Glow!
+      x.fillStyle = "#d8d8d8"; x.fillRect(0, 0, sz, sz);
+      x.strokeStyle = "rgba(255,255,255,0.68)"; x.lineWidth = 5; x.strokeRect(6, 6, sz - 12, sz - 12);
+      x.strokeStyle = "rgba(0,0,0,0.16)"; x.lineWidth = 2; x.strokeRect(14, 14, sz - 28, sz - 28);
       break;
     }
   }
@@ -1528,20 +1561,75 @@ function buildSkinPhongMat(skinId, baseColorHex, isStud){
   const def = getSkinDef(skinId);
   const tex = getSkinPatternTex(skinId);
   const colHex = def.tintOverride ? parseInt(def.tintOverride.slice(1), 16) : baseColorHex;
-  const emHex = def.id === "neon" ? baseColorHex : parseInt((def.emissive || "#141824").slice(1), 16);
-  const baseEI = (def.emissiveIntensity ?? 0.14) + (isStud ? 0.08 : 0);
+  // NEVER set emissive = 0xffffff on InstancedMesh (that was the primary cause of white Neon/skinned blocks!)
+  const emHex = parseInt((def.emissive || "#0d1220").slice(1), 16);
+  const baseEI = (def.emissiveIntensity ?? 0.10) + (isStud ? 0.04 : 0);
   const m = new THREE.MeshPhongMaterial({
     color: colHex,
     map: tex || null,
     vertexColors: true,
-    shininess: (def.shininess ?? 145) + (isStud ? 25 : 0),
-    specular: new THREE.Color(def.specular || "#b8c8e2"),
+    shininess: (def.shininess ?? 135) + (isStud ? 20 : 0),
+    specular: new THREE.Color(def.specular || "#8ea2c2"),
     emissive: new THREE.Color(emHex),
     emissiveIntensity: baseEI,
     transparent: (def.opacity ?? 1.0) < 0.99,
     opacity: def.opacity ?? 1.0
   });
-  m.userData = { skinId: def.id, baseEI, pulse: !!def.animatePulse, speed: def.pulseSpeed || 2.5, amp: def.pulseAmp || 0.12 };
+
+  // Item 1 & Item 7: Color-accurate GPU shader hooks (Neon self-color glow + Rainbow/SyncGlow GPU hue cycling & 3-pulse Sync Flash!)
+  if (def.hueCycle) {
+    m.onBeforeCompile = (shader) => {
+      shader.uniforms.uSkinTime = SKIN_SHADER_UNIFORMS.uSkinTime;
+      shader.uniforms.uHueSpeed = SKIN_SHADER_UNIFORMS.uHueSpeed;
+      shader.uniforms.uSyncMix  = SKIN_SHADER_UNIFORMS.uSyncMix;
+      shader.uniforms.uSyncGlow = SKIN_SHADER_UNIFORMS.uSyncGlow;
+      shader.uniforms.uSyncCol  = SKIN_SHADER_UNIFORMS.uSyncCol;
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", `#include <common>
+          #ifdef USE_INSTANCING
+            attribute float aPhase;
+          #endif
+          varying float vSkinPhase;`)
+        .replace("#include <begin_vertex>", `#include <begin_vertex>
+          #ifdef USE_INSTANCING
+            vSkinPhase = aPhase;
+          #else
+            vSkinPhase = fract(position.x * 0.27 + position.z * 0.31 + 0.13);
+          #endif`);
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", `#include <common>
+          uniform float uSkinTime;
+          uniform float uHueSpeed;
+          uniform float uSyncMix;
+          uniform float uSyncGlow;
+          uniform vec3 uSyncCol;
+          varying float vSkinPhase;
+          vec3 rbHueShift(vec3 col, float ang) {
+            const vec3 k = vec3(0.57735, 0.57735, 0.57735);
+            float cs = cos(ang);
+            return col * cs + cross(k, col) * sin(ang) + k * dot(k, col) * (1.0 - cs);
+          }`)
+        .replace("#include <color_fragment>", `#include <color_fragment>
+          float hAng = fract(uSkinTime * uHueSpeed + vSkinPhase) * 6.2831853;
+          vec3 shifted = clamp(rbHueShift(diffuseColor.rgb, hAng), 0.0, 1.0);
+          diffuseColor.rgb = mix(shifted, uSyncCol, uSyncMix);`)
+        .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+          totalEmissiveRadiance += uSyncCol * (uSyncGlow * 0.38);`);
+    };
+    m.customProgramCacheKey = () => "ember_rainbow_" + (isStud ? "s" : "b");
+  } else if (def.neonSelfGlow) {
+    const glowAmt = def.neonSelfGlow;
+    m.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <emissivemap_fragment>",
+        `#include <emissivemap_fragment>
+        totalEmissiveRadiance += diffuseColor.rgb * ${glowAmt.toFixed(2)};`
+      );
+    };
+    m.customProgramCacheKey = () => "ember_neon_" + (isStud ? "s" : "b");
+  }
+
+  m.userData = { skinId: def.id, baseEI, pulse: !!def.animatePulse, speed: def.pulseSpeed || 2.5, amp: def.pulseAmp || 0.08 };
   if (def.animatePulse) ANIMATED_SKIN_MATS.push(m);
   return m;
 }
@@ -1550,13 +1638,54 @@ export function makeBoardInstMat(skinId, isStud){
   return buildSkinPhongMat(skinId, 0xffffff, isStud);
 }
 
-export function tickAnimatedSkinMaterials(t, isLow = false){
-  if (isLow || !ANIMATED_SKIN_MATS.length) return;
-  for (let i = 0; i < ANIMATED_SKIN_MATS.length; i++) {
-    const m = ANIMATED_SKIN_MATS[i];
-    const u = m.userData;
-    if (!u || !u.pulse) continue;
-    m.emissiveIntensity = u.baseEI + Math.sin(t * u.speed) * u.amp;
+export function tickAnimatedSkinMaterials(dt, t, isLow = false, activeSkinId = "classic", isPreview = false){
+  const def = getSkinDef(activeSkinId);
+  // 1) Gentle breathing emissive for animated skins (disabled on low profile)
+  if (!isLow && ANIMATED_SKIN_MATS.length) {
+    for (let i = 0; i < ANIMATED_SKIN_MATS.length; i++) {
+      const m = ANIMATED_SKIN_MATS[i];
+      const u = m.userData;
+      if (!u || !u.pulse) continue;
+      m.emissiveIntensity = u.baseEI + Math.sin(t * u.speed) * u.amp;
+    }
+  }
+  // 2) Item 7: Rainbow / Sync Glow GPU shader uniforms (zero CPU per-block loop!)
+  if (def.hueCycle) {
+    const spd = (def.hueSpeed || 0.14) * (isLow ? 0.42 : 1.0);
+    SKIN_SHADER_UNIFORMS.uHueSpeed.value = spd;
+    SKIN_SHADER_UNIFORMS.uSkinTime.value += dt;
+    if (def.syncEvent) {
+      if (_syncState.active) {
+        _syncState.age += dt;
+        const a = _syncState.age;
+        const d = _syncState.dur;
+        if (a >= d) {
+          _syncState.active = false;
+          SKIN_SHADER_UNIFORMS.uSyncMix.value = 0;
+          SKIN_SHADER_UNIFORMS.uSyncGlow.value = 0;
+          const mn = isPreview ? 3.8 : (def.syncIntervalMin || 12);
+          const mx = isPreview ? 5.2 : (def.syncIntervalMax || 20);
+          _syncState.cooldown = mn + Math.random() * (mx - mn);
+        } else {
+          // Smooth blend in (0..0.28s) -> 3 crisp bright-dim pulses (0.28..2.20s) -> smooth return (2.20..2.55s)
+          const envIn  = Math.min(1, a / 0.28);
+          const envOut = Math.min(1, (d - a) / 0.35);
+          const env = Math.min(envIn, envOut);
+          const pMid = Math.max(0, Math.min(1, (a - 0.20) / (d - 0.45)));
+          const pulse3 = Math.pow(Math.abs(Math.sin(pMid * Math.PI * 3.0)), 1.4);
+          SKIN_SHADER_UNIFORMS.uSyncMix.value = env * 0.92;
+          SKIN_SHADER_UNIFORMS.uSyncGlow.value = env * pulse3;
+        }
+      } else {
+        SKIN_SHADER_UNIFORMS.uSyncMix.value = 0;
+        SKIN_SHADER_UNIFORMS.uSyncGlow.value = 0;
+        _syncState.cooldown -= dt;
+        if (_syncState.cooldown <= 0) triggerSyncGlowNow();
+      }
+    }
+  } else {
+    SKIN_SHADER_UNIFORMS.uSyncMix.value = 0;
+    SKIN_SHADER_UNIFORMS.uSyncGlow.value = 0;
   }
 }
 
@@ -2787,56 +2916,71 @@ export function buildGameBackdrop(scene){
   return { group: null, update(){} };
 }
 
-// ---------- Items 1d & 1e: Studio-Lit Auto-Fit Shop Preview (near/far tight, <=85% viewport fit, real mouthAnchor breath!) ----------
-export function createShopPreview(canvas){
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "high-performance" });
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
-  renderer.shadowMap.enabled = false; // zero shadow acne in preview!
-
+// ---------- Items 1, 2, 6: Single-Renderer Pooled 55+ FPS Shop Preview (ZERO second WebGL context, identical lighting/toneMapping/SRGB!) ----------
+export function createShopPreview(mainRenderer, stageEl, mainScene){
   const scene = new THREE.Scene();
-  // Studio PMREM reflections so metallic/crystal/neon/stone skins look sharp & authentic!
-  try {
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environmentIntensity = 0.65;
-    pmrem.dispose();
-  } catch (_) {}
+  // Exact same environment & lights as main game -> ZERO washed-out colors (Item 2)!
+  if (mainScene && mainScene.environment) {
+    scene.environment = mainScene.environment;
+    scene.environmentIntensity = mainScene.environmentIntensity ?? 0.55;
+  }
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x2b3e72, 0.78));
+  const key = new THREE.DirectionalLight(0xfffdf8, 1.55); key.position.set(7.5, 14.5, 6.5); scene.add(key);
+  const fill = new THREE.DirectionalLight(0xd4ebff, 0.52); fill.position.set(-7.5, 9.5, 5.5); scene.add(fill);
 
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x2a3566, 0.85));
-  const key = new THREE.DirectionalLight(0xfffdf6, 1.75); key.position.set(3.5, 6.5, 5.5); scene.add(key);
-  const fill = new THREE.DirectionalLight(0xc8e4ff, 0.62); fill.position.set(-4.5, 4.5, -3.5); scene.add(fill);
-  // Tight near/far (0.25 .. 25) eliminates any depth z-fighting!
-  const cam = new THREE.PerspectiveCamera(38, 1.25, 0.25, 25);
+  // Tight near/far (0.25 .. 25) -> zero z-fighting!
+  const cam = new THREE.PerspectiveCamera(38, 1.0, 0.25, 25);
   const _box = new THREE.Box3();
   const _sph = new THREE.Sphere();
   const _mPos = new THREE.Vector3();
   const _mDir = new THREE.Vector3();
 
-  // Reusable mini 3D board pedestal for Block Skin previews
+  // Pre-allocated POOLED Dragon + Breath Pool (ZERO reallocation when switching dragon cards!)
+  const pooledDragon = createVoxelDragon(scene, VB[0]);
+  pooledDragon.group.position.set(0, -0.42, 0);
+  pooledDragon.group.scale.setScalar(0.92);
+  pooledDragon.setBaseY(-0.42);
+  pooledDragon.group.visible = false;
+  const previewPool = new RocketParticlePool(scene);
+
+  // Pre-allocated POOLED Mini 4x3 Board + 9 Block Cells (ZERO reallocation when switching block skins!)
+  const blockGroup = new THREE.Group();
+  const pedW = CELL * 4.45, pedD = CELL * 3.45;
   const miniBoardBaseMat = new THREE.MeshPhongMaterial({ color: 0x263b7a, shininess: 95, specular: 0x8eb8ff });
   const miniBoardPitMat = new THREE.MeshPhongMaterial({ color: 0x8ea4cc, shininess: 40 });
+  const frame = new THREE.Mesh(new RoundedBoxGeometry(pedW, 0.22, pedD, 1, 0.06), miniBoardBaseMat);
+  frame.position.set(0, -0.14, 0);
+  const pit = new THREE.Mesh(new THREE.BoxGeometry(pedW - 0.24, 0.05, pedD - 0.24), miniBoardPitMat);
+  pit.position.set(0, -0.02, 0);
+  blockGroup.add(frame, pit);
 
-  let current = null, voxelPreview = null, previewPool = null, previewTheme = null, activeSkinId = "classic";
-  let breathAcc = 0, breathCycleT = 0, mode = "dragon", raf = 0, lastT = performance.now();
+  const previewLayout = [
+    [-1.5, -0.5, 0], [-0.5, -0.5, 0], [-1.5, 0.5, 0], [-0.5, 0.5, 0],
+    [ 0.5, -0.5, 1], [ 1.5, -0.5, 1], [ 1.5, 0.5, 1],
+    [ 0.5,  0.5, 2], [-0.5, -1.0, 3]
+  ];
+  const pooledCells = previewLayout.map(([gx, gz, cIdx]) => {
+    const b = new THREE.Mesh(BLOCK_GEO, blockMat("classic", cIdx));
+    const s = new THREE.Mesh(STUD_GEO, blockTopMat("classic", cIdx));
+    const cell = new THREE.Group();
+    cell.add(b, s);
+    cell.position.set(gx * CELL * 1.01, 0.01, gz * CELL * 1.01);
+    blockGroup.add(cell);
+    return { b, s, cIdx };
+  });
+  blockGroup.visible = false;
+  scene.add(blockGroup);
 
-  function clearCurrent(){
-    if (voxelPreview) {
-      voxelPreview.removeFromScene();
-      voxelPreview = null;
-    }
-    if (current) {
-      scene.remove(current);
-      current = null;
-    }
-    if (previewPool) {
-      previewPool.sCount = 0; previewPool.fCount = 0;
-      previewPool.smokeMesh.count = 0; previewPool.flameMesh.count = 0;
-    }
-  }
+  let active = false;
+  let mode = "dragon";
+  let activeSkinId = "classic";
+  let previewTheme = getBreathTheme("ruby");
+  let breathAcc = 0, breathCycleT = 0;
+  let cachedRect = null;
+  // Live [PERF-PREVIEW] telemetry
+  let perfFrames = 0, perfAcc = 0, perfMax = 0, perfLogged = false;
 
-  function fitCameraToObject(obj, fillRatio = 0.80){
+  function fitCameraToObject(obj, fillRatio = 0.78){
     if (!obj) return;
     obj.updateMatrixWorld(true);
     _box.setFromObject(obj);
@@ -2845,115 +2989,142 @@ export function createShopPreview(canvas){
     const vFov = THREE.MathUtils.degToRad(cam.fov);
     const hFov = 2 * Math.atan(Math.tan(vFov / 2) * Math.max(0.45, cam.aspect));
     const minHalfFov = Math.min(vFov, hFov) * 0.5;
-    // Strictly fits object within <=85% of viewport (default 80%) with generous headroom
     const dist = Math.max(2.2, _sph.radius / (Math.max(0.18, Math.sin(minHalfFov)) * fillRatio));
     cam.position.set(_sph.center.x, _sph.center.y + dist * 0.34, _sph.center.z + dist * 0.94);
     cam.lookAt(_sph.center);
   }
 
   function resize(){
-    const wrap = canvas.parentElement;
-    const w = Math.max(200, Math.round((wrap && wrap.clientWidth) || canvas.clientWidth || 300));
-    const h = Math.max(180, Math.round((wrap && wrap.clientHeight) || canvas.clientHeight || 260));
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(w, h, false);
-    cam.aspect = w / Math.max(1, h);
+    if (!stageEl) return;
+    const r = stageEl.getBoundingClientRect();
+    if (r.width < 40 || r.height < 40) return;
+    cachedRect = r;
+    cam.aspect = r.width / Math.max(1, r.height);
     cam.updateProjectionMatrix();
-    if (current) fitCameraToObject(current, mode === "dragon" ? 0.74 : 0.80);
+    fitCameraToObject(mode === "dragon" ? pooledDragon.group : blockGroup, mode === "dragon" ? 0.74 : 0.80);
   }
 
-  function tick(){
-    raf = requestAnimationFrame(tick);
-    const now = performance.now();
-    const dt = Math.min(0.05, (now - lastT) * 0.001);
-    lastT = now;
-    const t = now * 0.001;
-    if (current) {
-      if (mode === "dragon" && voxelPreview) {
-        voxelPreview.update(dt, t);
-        current.rotation.y = -0.34 + Math.sin(t * 0.85) * 0.22;
-        breathAcc += dt;
-        breathCycleT += dt;
-        if (previewPool && previewTheme) {
-          // Item 1e: Emit volumetric breath strictly from mouthAnchor along head's exact world forward vector!
-          if (breathAcc >= 0.045 && (breathCycleT % 2.4) < 1.15) {
-            breathAcc = 0;
-            voxelPreview.getMouthPose(_mPos, _mDir);
-            const tx = _mPos.x + _mDir.x * 1.95;
-            const ty = _mPos.y + _mDir.y * 1.95;
-            const tz = _mPos.z + _mDir.z * 1.95;
-            previewPool.emitDragonFire(_mPos.x, _mPos.y, _mPos.z, tx, ty, tz, 4, previewTheme);
-          }
-          previewPool.update(dt);
-        }
-      } else {
-        tickAnimatedSkinMaterials(t, false);
-        current.rotation.y = Math.sin(t * 0.75) * 0.55;
-        current.rotation.x = 0.24 + Math.sin(t * 1.1) * 0.06;
+  function warmUp(){
+    pooledDragon.group.visible = true;
+    blockGroup.visible = true;
+    try { mainRenderer.compile(scene, cam); } catch (_) {}
+    pooledDragon.group.visible = false;
+    blockGroup.visible = false;
+  }
+
+  function renderInScissor(dt, t, isLow = false){
+    if (!active) return false;
+    if (!cachedRect || cachedRect.width < 40) resize();
+    if (!cachedRect || cachedRect.width < 40) return false;
+
+    const r = cachedRect;
+    const cvRect = mainRenderer.domElement.getBoundingClientRect();
+    const cw = Math.max(1, cvRect.width);
+    const ch = Math.max(1, cvRect.height);
+    const vx = Math.max(0, Math.round(r.left - cvRect.left + 3));
+    const vyBottom = Math.max(0, Math.round(ch - (r.bottom - cvRect.top) + 3));
+    const vw = Math.max(16, Math.round(r.width - 6));
+    const vh = Math.max(16, Math.round(r.height - 6));
+
+    // Step preview animation inside the single shared rAF loop (zero separate rAF!)
+    if (mode === "dragon") {
+      pooledDragon.update(dt, t);
+      pooledDragon.group.rotation.y = -0.34 + Math.sin(t * 0.85) * 0.22;
+      breathAcc += dt;
+      breathCycleT += dt;
+      const step = isLow ? 0.085 : 0.045;
+      if (breathAcc >= step && (breathCycleT % 2.4) < 1.15) {
+        breathAcc = 0;
+        pooledDragon.getMouthPose(_mPos, _mDir);
+        previewPool.emitDragonFire(
+          _mPos.x, _mPos.y, _mPos.z,
+          _mPos.x + _mDir.x * 1.95, _mPos.y + _mDir.y * 1.95, _mPos.z + _mDir.z * 1.95,
+          isLow ? 2 : 4, previewTheme
+        );
       }
+      previewPool.update(dt);
+    } else {
+      tickAnimatedSkinMaterials(dt, t, isLow, activeSkinId, true);
+      blockGroup.rotation.y = Math.sin(t * 0.75) * 0.55;
+      blockGroup.rotation.x = 0.24 + Math.sin(t * 1.1) * 0.06;
     }
-    renderer.render(scene, cam);
+
+    // Strict Scissor render onto mainRenderer (no second WebGL context, DPR<=1.75, shadows off!)
+    const prevShadow = mainRenderer.shadowMap.enabled;
+    mainRenderer.shadowMap.enabled = false;
+    mainRenderer.setScissorTest(true);
+    mainRenderer.setViewport(vx, vyBottom, vw, vh);
+    mainRenderer.setScissor(vx, vyBottom, vw, vh);
+    mainRenderer.setClearColor(0x1b1544, 1);
+    mainRenderer.clear(true, true, false);
+    mainRenderer.render(scene, cam);
+    mainRenderer.setScissorTest(false);
+    mainRenderer.setViewport(0, 0, cw, ch);
+    mainRenderer.setClearColor(0x000000, 0);
+    mainRenderer.shadowMap.enabled = prevShadow;
+
+    // Measure live preview FPS
+    perfFrames++; perfAcc += dt;
+    if (dt > perfMax) perfMax = dt;
+    if (perfAcc >= 1.2 && !perfLogged) {
+      perfLogged = true;
+      const fps = perfFrames / Math.max(0.01, perfAcc);
+      console.log(`[PERF-PREVIEW] mode=${mode} skin=${activeSkinId} fps=${fps.toFixed(0)} avg=${(perfAcc / perfFrames * 1000).toFixed(1)}ms max=${(perfMax * 1000).toFixed(1)}ms dpr=${mainRenderer.getPixelRatio().toFixed(2)}`);
+    }
+    return true;
   }
 
   return {
+    scene,
+    warmUp,
     resize,
+    renderInScissor,
+    isActive: () => active,
+    perfStats: () => ({ fps: perfAcc > 0 ? +(perfFrames / perfAcc).toFixed(0) : 0, maxMs: +(perfMax * 1000).toFixed(1) }),
     showDragon(colorHex, skinId = "ruby"){
-      cancelAnimationFrame(raf);
-      clearCurrent();
-      if (!previewPool) previewPool = new RocketParticlePool(scene);
-      previewTheme = getBreathTheme(skinId);
-      breathAcc = 0;
-      breathCycleT = 0;
-      voxelPreview = createVoxelDragon(scene, colorHex);
-      voxelPreview.setBreathTheme(previewTheme);
-      current = voxelPreview.group;
-      current.position.set(0, -0.42, 0);
-      current.scale.setScalar(0.92);
-      voxelPreview.setBaseY(-0.42);
       mode = "dragon";
+      activeSkinId = skinId;
+      active = true;
+      perfFrames = 0; perfAcc = 0; perfMax = 0; perfLogged = false;
+      previewPool.sCount = 0; previewPool.fCount = 0;
+      previewPool.smokeMesh.count = 0; previewPool.flameMesh.count = 0;
+      previewTheme = getBreathTheme(skinId);
+      breathAcc = 0; breathCycleT = 0;
+      pooledDragon.setTint(skinId === "ruby" ? 0xffffff : colorHex);
+      pooledDragon.setBreathTheme(previewTheme);
+      pooledDragon.group.visible = true;
+      blockGroup.visible = false;
+      cachedRect = null;
       resize();
-      lastT = performance.now();
-      tick();
     },
     showBlockSkin(skinId){
-      cancelAnimationFrame(raf);
-      clearCurrent();
       mode = "block";
       activeSkinId = skinId || "classic";
-      const grp = new THREE.Group();
-      // Mini 4x3 glossy board pedestal so players see how the skin pops on the real board!
-      const pedW = CELL * 4.45, pedD = CELL * 3.45;
-      const frame = new THREE.Mesh(new RoundedBoxGeometry(pedW, 0.22, pedD, 1, 0.06), miniBoardBaseMat);
-      frame.position.set(0, -0.14, 0);
-      const pit = new THREE.Mesh(new THREE.BoxGeometry(pedW - 0.24, 0.05, pedD - 0.24), miniBoardPitMat);
-      pit.position.set(0, -0.02, 0);
-      grp.add(frame, pit);
-
-      // Show 3 distinct colorful shapes (2x2 Red, L Blue, I3 Green + 1x1 Yellow) with exact skin stud geometry & pattern!
+      active = true;
+      perfFrames = 0; perfAcc = 0; perfMax = 0; perfLogged = false;
+      previewPool.sCount = 0; previewPool.fCount = 0;
+      previewPool.smokeMesh.count = 0; previewPool.flameMesh.count = 0;
+      pooledDragon.group.visible = false;
+      blockGroup.visible = true;
       const studGeo = getStudGeoForSkin(activeSkinId);
-      const layout = [
-        // 2x2 Red
-        [-1.5, -0.5, 0], [-0.5, -0.5, 0], [-1.5, 0.5, 0], [-0.5, 0.5, 0],
-        // L Blue
-        [0.5, -0.5, 1], [1.5, -0.5, 1], [1.5, 0.5, 1],
-        // Accent Green & Yellow
-        [0.5, 0.5, 2], [-0.5, -1.0, 3]
-      ];
-      for (const [gx, gz, cIdx] of layout) {
-        const b = new THREE.Mesh(BLOCK_GEO, blockMat(activeSkinId, cIdx));
-        const s = new THREE.Mesh(studGeo, blockTopMat(activeSkinId, cIdx));
-        const cell = new THREE.Group();
-        cell.add(b, s);
-        cell.position.set(gx * CELL * 1.01, 0.01, gz * CELL * 1.01);
-        grp.add(cell);
+      for (let i = 0; i < pooledCells.length; i++) {
+        const c = pooledCells[i];
+        c.b.material = blockMat(activeSkinId, c.cIdx);
+        c.s.geometry = studGeo;
+        c.s.material = blockTopMat(activeSkinId, c.cIdx);
       }
-      current = grp;
-      scene.add(current);
+      if (getSkinDef(activeSkinId).syncEvent) _syncState.cooldown = 1.6;
+      cachedRect = null;
       resize();
-      lastT = performance.now();
-      tick();
     },
-    stop(){ cancelAnimationFrame(raf); }
+    stop(){
+      active = false;
+      pooledDragon.group.visible = false;
+      blockGroup.visible = false;
+      previewPool.sCount = 0; previewPool.fCount = 0;
+      previewPool.smokeMesh.count = 0; previewPool.flameMesh.count = 0;
+      mainRenderer.setScissorTest(false);
+    }
   };
 }
 export const createDragonPreview = createShopPreview;

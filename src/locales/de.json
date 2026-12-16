@@ -145,5 +145,13 @@
   "bs_galaxy": "Galaxie",
   "bs_rune": "Stein-Rune",
   "voucherUnlock": "Freischalten (3)",
-  "rentOneGame": "1 Spiel testen (Ad)"
+  "rentOneGame": "1 Spiel testen (Ad)",
+  "bs_rainbow": "Regenbogen",
+  "bs_syncglow": "Sync-Glanz",
+  "outOfCharges": "Keine Ladungen!",
+  "notNow": "Nicht jetzt",
+  "linesLabel": "Reihen",
+  "earnedGoldLabel": "Erhalten",
+  "continueOfferDesc": "Werbung ansehen, 3 Reihen leeren & weiterspielen!",
+  "continuePackDesc": "4 Reihen + Hammer, Drehen & Klaue!"
 }

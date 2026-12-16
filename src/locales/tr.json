@@ -145,5 +145,13 @@
   "bs_galaxy": "Galaksi",
   "bs_rune": "Taş Rune",
   "voucherUnlock": "Aç (3 Kupon)",
-  "rentOneGame": "1 Oyun Dene (Reklam)"
+  "rentOneGame": "1 Oyun Dene (Reklam)",
+  "bs_rainbow": "Gökkuşağı",
+  "bs_syncglow": "Senkron Işıltı",
+  "outOfCharges": "Hakkın bitti!",
+  "notNow": "Şimdi değil",
+  "linesLabel": "Satır",
+  "earnedGoldLabel": "Kazanılan",
+  "continueOfferDesc": "Reklam izle, 3 satır temizlensin ve devam et!",
+  "continuePackDesc": "4 satır aç + Çekiç, Döndür ve Pençe!"
 }

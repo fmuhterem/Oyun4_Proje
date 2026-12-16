@@ -145,5 +145,13 @@
   "bs_galaxy": "갤럭시",
   "bs_rune": "룬 스톤",
   "voucherUnlock": "해제 (쿠폰 3)",
-  "rentOneGame": "1판 체험 (광고)"
+  "rentOneGame": "1판 체험 (광고)",
+  "bs_rainbow": "무지개",
+  "bs_syncglow": "싱크 글로우",
+  "outOfCharges": "횟수가 부족해요!",
+  "notNow": "나중에",
+  "linesLabel": "줄",
+  "earnedGoldLabel": "획득",
+  "continueOfferDesc": "광고를 보고 3줄을 비우고 계속하세요!",
+  "continuePackDesc": "4줄 제거 + 망치, 회전, 발톱!"
 }
