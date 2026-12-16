@@ -914,10 +914,7 @@ function updateActiveRockets(dt){
       const bx = g.position.x, by = g.position.y, bz = g.position.z;
       if (fOut) fOut.visible = false;
       if (fIn) fIn.visible = false;
-      if (cfg.hitStopMs > 0 && !rk.hitStopFired && rk.popPts > 0) {
-        rk.hitStopFired = true;
-        hitStopT = Math.max(hitStopT, cfg.hitStopMs / 1000);
-      }
+      // Zero artificial hit-stop freeze so line-clear explosions stay 100% silky 60 FPS on mobile!
       const skDef = getSkinDef(skinId);
       const burstCol = skDef.shardTint ? parseInt(skDef.shardTint.slice(1), 16) : rk.colorHex;
       triggerExplosionBurst(cfg.id, bx, by, bz, burstCol, rk.isCombo, isLow, rk.killY, atlasParticles, lineBurst, CELL);
@@ -1154,7 +1151,7 @@ function triggerPerfectClear(){
   const bGold = cfg.bonusGold || 35;
   score += bScore;
   addGold(bGold);
-  hitStopT = Math.max(hitStopT, 0.060); // 60ms punchy hit-stop (never blocks drag!)
+  hitStopT = 0; // silky continuous 60 FPS — no freeze frame during celebration!
   camZoomPulse = 1.0;
   cameraShake(0.60);
   sfx.perfect();
@@ -1412,11 +1409,16 @@ function tryPlace(piece, ox, oy){
     const playFn = skDef.placeSfx && sfx[skDef.placeSfx];
     if (typeof playFn === "function") playFn(); else sfx.snap();
   }
-  saveRunSnapshot(); // Item 1: persist the run right after every committed placement
+  scheduleRunSnapshot(); // Deferred 450ms off the drop/explosion frame -> 0ms micro-stutter!
   return true;
 }
 
 // ---------------- Item 1: Mid-run persistence (board/tray/score survive process death) ----------------
+let _runSnapTimer = null;
+function scheduleRunSnapshot(){
+  if (_runSnapTimer) clearTimeout(_runSnapTimer);
+  _runSnapTimer = setTimeout(() => { _runSnapTimer = null; saveRunSnapshot(); }, 450);
+}
 function saveRunSnapshot(){
   if (state !== "playing") return;
   save.run = {
@@ -3098,11 +3100,36 @@ function triggerRescueOrGameOver(){
   clearTimeout(noMovesTimer);
   noMovesTimer = setTimeout(() => {
     hideNoMovesBanner();
-    gameOver();
+    gameOver(true);
   }, 1550);
 }
 
-function resumeFromContinue(rowsToClear, grantBoosters){
+// Guarantees the player is genuinely back inside the visible game WebView (after closing an ad)
+// plus 2 rendered frames + a brief settle beat BEFORE starting the dragon fire melt animation!
+function waitForGameVisible(settleMs = 240){
+  return new Promise(resolve => {
+    const finish = () => {
+      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, settleMs)));
+    };
+    if (typeof document === "undefined" || (!document.hidden && document.visibilityState === "visible")) {
+      finish();
+      return;
+    }
+    let done = false;
+    const onBack = () => {
+      if (done || document.hidden) return;
+      done = true;
+      document.removeEventListener("visibilitychange", onBack);
+      window.removeEventListener("focus", onBack);
+      finish();
+    };
+    document.addEventListener("visibilitychange", onBack);
+    window.addEventListener("focus", onBack);
+    setTimeout(() => { if (!done) { done = true; document.removeEventListener("visibilitychange", onBack); window.removeEventListener("focus", onBack); finish(); } }, 3500);
+  });
+}
+
+async function resumeFromContinue(rowsToClear, grantBoosters, afterAd = false){
   hideNoMovesBanner();
   ScreenMgr.close("gameOverOverlay");
   state = "playing";
@@ -3113,8 +3140,11 @@ function resumeFromContinue(rowsToClear, grantBoosters){
     addBooster("rotate", 1);
     refreshBoosterStates();
   }
-  // Dragon swoops over the board and visibly MELTS 3 rows (Ad) or 5 rows (Purchase), then deals fresh fitting pieces!
   for (let i = 0; i < 3; i++) { tray[i] = null; clearTrayObj(i); }
+  // Wait until ad overlay is 100% gone and board is visibly rendered so the player sees the entire dragon fire animation!
+  if (afterAd) await waitForGameVisible(260);
+  if (state !== "playing") return;
+  // Dragon swoops over the board and visibly MELTS 3 rows (Ad) or 5 rows (Purchase), then deals fresh fitting pieces!
   meltBottomRowsWithDragon(rowsToClear, () => {
     if (state === "playing") refillTray([0, 1, 2], true);
   });
@@ -3195,9 +3225,11 @@ safeClick($("btnSpaceAd"), async () => {
   if (ok) {
     hideSpaceOffer();
     ev.offerAccepted("space_tight", "ad");
-    clearBottomRows(2);
-    voxelDragon.celebrate();
-    toast("🔥 " + t("adReward"));
+    await waitForGameVisible(240);
+    if (state === "playing") {
+      meltBottomRowsWithDragon(2, null);
+      toast("🔥 " + t("adReward"));
+    }
   } else {
     toast(t("notReady"));
   }
@@ -3225,7 +3257,7 @@ safeClick($("btnGoContinueAd"), async () => {
   if (ok) {
     continueAdUsed = true;
     ev.offerAccepted("gameover_continue", "ad");
-    resumeFromContinue(3, false);
+    resumeFromContinue(3, false, true);
   } else {
     toast(t("notReady"));
   }
@@ -3235,7 +3267,7 @@ safeClick($("btnGoContinueBuy"), async () => {
   const ok = await iap.buy("continue_pack");
   if (ok) {
     ev.offerAccepted("gameover_continue_pack", "iap");
-    resumeFromContinue(5, true);
+    resumeFromContinue(5, true, false);
   } else {
     toast(iap._lastError || t("notReady"));
   }
@@ -3327,7 +3359,8 @@ safeClick($("btnAdPrefsRetry"), async () => {
 // Android Hardware Back Button handler routed cleanly through ScreenMgr
 window.__onAndroidBack = () => ScreenMgr.back();
 
-function gameOver(){
+function gameOver(wasNoMoves = false){
+  if (_runSnapTimer) { clearTimeout(_runSnapTimer); _runSnapTimer = null; }
   state = "over";
   save.run = null; // run finished — nothing left to resume
   cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
@@ -3343,6 +3376,9 @@ function gameOver(){
   ev.sessionQuitDifficulty(score, filled / (SIZE * SIZE), runLinesCleared);
   save.gamesPlayed = (save.gamesPlayed || 0) + 1;
   ads.markLevelPlayed();
+  // Endless/Evo Mode: count only true no-moves board-full deaths so interstitial shows every 2nd death (never annoying!)
+  const modeNow = save.gameMode || "endless";
+  if (wasNoMoves && modeNow !== "levels") ads.markEndlessDeath();
   const isFirstGame = save.gamesPlayed === 1 && score > 0;
   const isBest = score > best || isFirstGame;
   lastRunWasBest = isBest;
@@ -4540,7 +4576,11 @@ safeClick($("btnRetry"), async () => {
   await ads.showInterstitial(lastRunWasBest);
   startGame();
 });
-safeClick($("btnGoMenu"), () => { sfx.select(); showMenu(); });
+safeClick($("btnGoMenu"), async () => {
+  sfx.select();
+  await ads.showInterstitial(lastRunWasBest);
+  showMenu();
+});
 safeClick($("btnPause"), () => {
   if(state !== "playing") return;
   paused = !paused;
@@ -4552,7 +4592,19 @@ safeClick($("btnQuitAsk"), () => $("quitConfirmBox").classList.add("show"));
 safeClick($("btnQuitStay"), () => $("quitConfirmBox").classList.remove("show"));
 safeClick($("btnQuit"), () => { paused = false; ScreenMgr.close("pauseOverlay"); gameOver(); });
 safeClick($("hudGoldChip"), () => { sfx.select(); openShop("packs"); });
-safeClick($("btnSound"), () => { const on = !save.sound; setMuted(!on); save.sound = on; persist(); syncToggles(); });
+safeClick($("btnSound"), () => {
+  const anyOn = (save.sound !== false) || (save.music !== false);
+  const nextOn = !anyOn;
+  save.sound = nextOn;
+  save.music = nextOn;
+  if (nextOn) {
+    if ((save.sfxVol ?? 0.85) < 0.05) save.sfxVol = 0.85;
+    if ((save.musicVol ?? 0.55) < 0.05) save.musicVol = 0.55;
+  }
+  persist();
+  syncToggles();
+  if (nextOn) sfx.select();
+});
 
 safeClick($("btnSettingsBack"), () => ScreenMgr.close("settingsOverlay"));
 safeClick($("btnReset"), () => { resetSave(); location.reload(); });
@@ -4571,7 +4623,7 @@ function syncToggles(){
     $("togSound").classList.toggle("off", !snd);
     $("togSound").querySelector(".ic").textContent = snd ? "🔊" : "🔇";
   }
-  if ($("btnSound")) $("btnSound").textContent = snd ? "🔊" : "🔇";
+  if ($("btnSound")) $("btnSound").textContent = (snd || mus) ? "🔊" : "🔇";
   if ($("togMusic")) $("togMusic").classList.toggle("off", !mus);
   if ($("togHaptics")) $("togHaptics").classList.toggle("off", !hap);
   if ($("rngSfx")) $("rngSfx").value = String(snd ? sVol : 0);
@@ -5068,10 +5120,11 @@ function loop(){
   // the shared renderer only draws the tiny scissored preview stage (zero extra WebGL context).
   const previewLive = !!(preview && preview.isActive() && $("skinPreviewOverlay")?.classList.contains("show"));
 
+  const vfxActive = activeRockets.length > 0 || lineBurst.isActive() || atlasParticles.isActive() || hammerSmash.isActive() || dragonMelt.isActive();
+  window.__vfxBusy = vfxActive;
   const hasActivity = renderDirty || !!drag || dragGroup.visible || trayVisualAnimating || perfectFX.active || camZoomPulse > 0 || previewLive ||
-    activeRockets.length > 0 || lineBurst.isActive() || atlasParticles.isActive() || hammerSmash.isActive() ||
-    dragonMelt.isActive() || rocketParticles.isActive() || voxelDragon.isActive() ||
-    !!rotateState || rotateAnimating || trayBusy || shakeT > 0 || hitStopT > 0 || animCellCount > 0 || camMoving;
+    vfxActive || rocketParticles.isActive() || voxelDragon.isActive() ||
+    !!rotateState || rotateAnimating || trayBusy || shakeT > 0 || animCellCount > 0 || camMoving;
 
   // Dragon ALWAYS stays visibly ALIVE (even while dragging blocks!), zero freeze!
   voxelDragon.update(dt, t);

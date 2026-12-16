@@ -1,6 +1,6 @@
 {
   "appId": "com.rocketblock.game",
-  "appName": "EmberBrick 3D",
+  "appName": "DracoSnap",
   "webDir": "dist",
   "android": {
     "allowMixedContent": false,

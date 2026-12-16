@@ -140,10 +140,8 @@
     "spaceTightCooldownMs": 90000
   },
   "interstitial": {
-    "minSessions": 4,
-    "minPlayMs": 600000,
-    "gamesBetween": 3,
-    "cooldownMs": 180000
+    "endlessDeathsBetween": 2,
+    "cooldownMs": 90000
   },
   "earlyGenerous": {
     "maxGames": 3,

@@ -506,13 +506,26 @@ class AudioManager {
 
   setSfxEnabled(on){
     this.sfxEnabled = !!on;
-    this._syncGains();
+    if (!this.sfxEnabled && this.ctx && this.sfxGain) {
+      this.sfxGain.gain.cancelScheduledValues(this.ctx.currentTime);
+      this.sfxGain.gain.setValueAtTime(0, this.ctx.currentTime);
+    } else {
+      this._syncGains();
+    }
   }
 
   setMusicEnabled(on){
     this.musicEnabled = !!on;
-    this._syncGains();
-    if (this.musicEnabled && !this.musicStarted) this.startMusic();
+    if (!this.musicEnabled) {
+      this.stopMusic();
+      if (this.ctx && this.musicGain) {
+        this.musicGain.gain.cancelScheduledValues(this.ctx.currentTime);
+        this.musicGain.gain.setValueAtTime(0, this.ctx.currentTime);
+      }
+    } else {
+      this._syncGains();
+      if (!this.musicStarted) this.startMusic();
+    }
   }
 
   _getOrBake(id){

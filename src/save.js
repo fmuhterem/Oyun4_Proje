@@ -50,6 +50,7 @@ export const save = {
   lang: GAME_CONFIG.defaultLang || "tr",
   lastInterstitialAt: 0,
   levelsSinceAd: 0,
+  endlessDeathsSinceAd: 0,
   adImmunityUntil: 0,
   rewardedShield: false,
   winStreak: 0,
@@ -215,6 +216,11 @@ let _lastGoodRaw = null;
 // a kill mid-write can never lose the last good snapshot.
 function flushPersist(){
   if (_persistTimer){ clearTimeout(_persistTimer); _persistTimer = null; }
+  // Never run heavy JSON serialization + Android Preferences bridge mid-explosion!
+  if (typeof window !== "undefined" && window.__vfxBusy && !document.hidden) {
+    _persistTimer = setTimeout(flushPersist, 450);
+    return;
+  }
   save.lang = getLang();
   let raw = null;
   try{ raw = _pack(save); }catch(_){ return; }
@@ -297,7 +303,7 @@ export function resetSave(){
     piggyGold:0, vip:false, starterBought:false, unlimitedUntil:0, lastVipGiftDay:"",
     bestScore:0, blockSkin:"classic", rentedBlockSkin:null, ownedBlockSkins:["classic"], skinVouchers:0,
     receipts:[], sound:true, music:true, sfxVol:0.85, musicVol:0.55, haptics:true, lives:5, nextLifeAt:0, lang:GAME_CONFIG.defaultLang || "tr",
-    lastInterstitialAt:0, levelsSinceAd:0, adImmunityUntil:0, rewardedShield:false, winStreak:0,
+    lastInterstitialAt:0, levelsSinceAd:0, endlessDeathsSinceAd:0, adImmunityUntil:0, rewardedShield:false, winStreak:0,
     ownedSkins:["ruby"], activeSkin:"ruby", rentedSkin:null,
     bgTheme:{selected:"ejderha_dagi_magarasi",owned:["ejderha_dagi_magarasi","varsayilan_acik_mavi"],bgAll:false,rent:{},_clockFloor:0},
     dragonPass:false, dragonPassClaims:[], wheelDay:"", noAds:false, consecLoss:{level:0,count:0},
@@ -1176,17 +1182,17 @@ export const ads = {
     }
     return { ok: false, mode: "fallback", reason: "non_native_web" };
   },
-  // Ethical Interstitial Rules + Item 2c 24h Grand Prize Ad-Free check!
+  // Player-Friendly Endless Interstitial Rules:
+  // Show 1 interstitial every 2nd true no-moves death in Endless/Evo mode (never back-to-back, never after rewarded ad immunity, never if VIP/NoAds/AdFree!)
   shouldShowInterstitial(brokeRecord = false){
-    const ic = ECONOMY.interstitial || { minSessions: 4, minPlayMs: 600000, gamesBetween: 3, cooldownMs: 180000 };
-    if(save.vip || save.noAds || save.hasPurchased || brokeRecord) return false;
-    if(isAdFreeActive()) return false; // Item 2c: 24h Ad-Free Grand Prize blocks interstitials (rewarded ads stay active!)
-    if((save.sessionsCount || 1) < ic.minSessions) return false;
+    const ic = ECONOMY.interstitial || { endlessDeathsBetween: 2, cooldownMs: 90000 };
+    if(save.vip || save.noAds || brokeRecord) return false;
+    if(isAdFreeActive()) return false; // 24h Ad-Free Grand Prize blocks interstitials (rewarded ads stay active!)
     const now = nowSecure();
-    if(save.sessionStartAt && (now - save.sessionStartAt) < ic.minPlayMs) return false;
     if(now < save.adImmunityUntil) return false;
-    if(now - (save.lastInterstitialAt || 0) < ic.cooldownMs) return false;
-    return (save.levelsSinceAd || 0) >= ic.gamesBetween;
+    if(now - (save.lastInterstitialAt || 0) < (ic.cooldownMs || 90000)) return false;
+    const deathsNeeded = ic.endlessDeathsBetween || 2;
+    return (save.endlessDeathsSinceAd || 0) >= deathsNeeded;
   },
   _interstitialReady: false,
   async preloadInterstitial(){
@@ -1194,6 +1200,7 @@ export const ads = {
     try{ await c.prepareInterstitial({ adId: getAdUnitId("interstitial"), npa: !this._canPersonalize }); this._interstitialReady = true; }catch(e){}
   },
   markLevelPlayed(){ save.levelsSinceAd++; persist(); },
+  markEndlessDeath(){ save.endlessDeathsSinceAd = (save.endlessDeathsSinceAd || 0) + 1; persist(); },
   async showLevelInterstitial(completedCount){
     const every = ECONOMY.levelMode?.interstitialEvery || 4;
     if (completedCount <= 0 || completedCount % every !== 0) return false;
@@ -1233,6 +1240,8 @@ export const ads = {
     }
     save.lastInterstitialAt = Date.now();
     save.levelsSinceAd = 0;
+    save.endlessDeathsSinceAd = 0;
+    this.preloadInterstitial();
     persist();
     ev.interstitialShown(level);
     return true;
@@ -1323,12 +1332,34 @@ export const ads = {
         }
         this._rewardedState = "showing";
         this._emitAdState();
-        // Wait until the rewarded ad is BOTH rewarded AND completely DISMISSED so animations start the moment the game resumes!
-        let earned = false, resolved = false;
+        // Wait until the rewarded ad is BOTH rewarded AND completely DISMISSED (player back in game!)
+        // CRITICAL: showRewardVideoAd() resolves when reward is granted (while the end-card is STILL on screen!),
+        // so we MUST NOT resolve early there — wait for onRewardedVideoAdDismissed (or WebView visibility return)!
+        let earned = false, resolved = false, sawHidden = false;
+        let visFallbackTimer = null, safetyTimer = null;
         const listeners = [];
-        const cleanup = () => { listeners.forEach(h => { try{ h && h.remove && h.remove(); }catch(_){} }); };
+        const onVis = () => {
+          if (document.hidden) { sawHidden = true; return; }
+          if (sawHidden && earned && !resolved) {
+            // Activity just returned to foreground after ad closed — give Dismissed listener 320ms to fire first
+            clearTimeout(visFallbackTimer);
+            visFallbackTimer = setTimeout(done, 320);
+          }
+        };
+        const cleanup = () => {
+          clearTimeout(visFallbackTimer);
+          clearTimeout(safetyTimer);
+          document.removeEventListener("visibilitychange", onVis);
+          window.removeEventListener("focus", onVis);
+          listeners.forEach(h => { try{ h && h.remove && h.remove(); }catch(_){} });
+        };
+        const done = () => { if(!resolved){ resolved = true; cleanup(); _resolveWait(); } };
+        let _resolveWait = () => {};
         const waitDismiss = new Promise(resolve => {
-          const done = () => { if(!resolved){ resolved = true; cleanup(); resolve(); } };
+          _resolveWait = resolve;
+          document.addEventListener("visibilitychange", onVis);
+          window.addEventListener("focus", onVis);
+          safetyTimer = setTimeout(done, 90000);
           try{
             const l1 = c.addListener && c.addListener("onRewardedVideoAdReward", () => { earned = true; });
             const l2 = c.addListener && c.addListener("onRewardedVideoAdDismissed", () => { done(); });
@@ -1337,10 +1368,25 @@ export const ads = {
             Promise.resolve(l2).then(h => listeners.push(h));
             Promise.resolve(l3).then(h => listeners.push(h));
           }catch(_){}
-          // Safety fallback in case plugin resolves showRewardVideoAd after dismiss without firing listener
-          c.showRewardVideoAd().then(() => { earned = true; setTimeout(done, 180); }).catch(() => done());
+          // DO NOT call done() inside .then() — AdMob fires reward while ad end-card is STILL visible!
+          c.showRewardVideoAd().then(() => {
+            earned = true;
+            // If WebView already came back visible (some OEMs skip Dismissed event), resolve cleanly after a short beat
+            if (sawHidden && !document.hidden) {
+              clearTimeout(visFallbackTimer);
+              visFallbackTimer = setTimeout(done, 320);
+            }
+          }).catch(() => done());
         });
         await waitDismiss;
+        // Also ensure WebView is genuinely foreground-visible before returning control to caller animations
+        if (typeof document !== "undefined" && document.hidden) {
+          await new Promise(res => {
+            const onBack = () => { if (!document.hidden) { document.removeEventListener("visibilitychange", onBack); res(); } };
+            document.addEventListener("visibilitychange", onBack);
+            setTimeout(() => { document.removeEventListener("visibilitychange", onBack); res(); }, 3000);
+          });
+        }
         ok = earned;
         // Immediately queue the next rewarded ad (dismiss listener also schedules one — deduped by state)
         this._scheduleRewardedReload(300);

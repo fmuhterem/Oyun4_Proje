@@ -470,13 +470,16 @@ const LOVE_COLS     = [0xFF3377, 0xFF66AA, 0xFF99CC, 0xFFC800, 0xFFFFFF];
 const SAND_COLS     = [0xF5C26B, 0xE09F3E, 0xFFE29A, 0xC67D24];
 const NOTE_COLS     = [0x1E6FFF, 0xFF8A00, 0xB02BE0, 0x17B26A, 0xFFC800, 0xFF3B7F];
 
+const _IS_MOBILE_VFX = typeof window !== "undefined" &&
+  ((window.matchMedia && window.matchMedia("(pointer:coarse)").matches) || (window.devicePixelRatio || 1) > 2);
+
 export function triggerExplosionBurst(id, x, y, z, colorHex, isCombo, isLow, maxY, atlas, lineBurst, CELL){
-  const kScale = isLow ? 0.50 : (isCombo ? 1.25 : 1.0);
+  const kScale = isLow ? 0.45 : (_IS_MOBILE_VFX ? (isCombo ? 0.78 : 0.62) : (isCombo ? 1.25 : 1.0));
   const N = base => Math.max(2, Math.round(base * kScale));
 
   switch (id) {
     case 1: { // Voxel Shatter
-      const cnt = isLow ? 8 : (isCombo ? 18 : 14);
+      const cnt = isLow ? 6 : (_IS_MOBILE_VFX ? (isCombo ? 10 : 8) : (isCombo ? 18 : 14));
       for (let i = 0; i < cnt && lineBurst.cCount < lineBurst.C_MAX; i++) {
         const idx = lineBurst.cCount++;
         const gx = (i % 3) - 1, gy = Math.floor(i / 9) - 0.5, gz = (Math.floor(i / 3) % 3) - 1;

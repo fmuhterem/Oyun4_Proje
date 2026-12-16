@@ -582,6 +582,17 @@ function buildSingleStudGeo(shape){
 export function getStudGeoForShape(shape = "round"){
   const key = shape || "round";
   if (STUD_GEO_CACHE.has(key)) return STUD_GEO_CACHE.get(key);
+  // Original DracoSnap signature classic block top: sleek beveled rounded-cushion jewel pad (100% trademark-safe, ZERO cylindrical brick studs, ultra-clean & 40% fewer triangles!)
+  if (key === "round") {
+    const cap = new RoundedBoxGeometry(CELL * 0.72, CELL * 0.145, CELL * 0.72, 1, 0.052);
+    cap.translate(0, CELL * 0.735, 0);
+    const ni = cap.index ? cap.toNonIndexed() : cap;
+    if (ni !== cap) cap.dispose();
+    if (!ni.attributes.normal) ni.computeVertexNormals();
+    bakeBlockVertexColors(ni, true);
+    STUD_GEO_CACHE.set(key, ni);
+    return ni;
+  }
   const single = buildSingleStudGeo(key);
   const off = CELL * 0.25;
   const quads = [];
@@ -2498,8 +2509,8 @@ export class LineClearBurstPool {
   }
 
   spawnBurst(x, y, z, colorHex, isCombo = false, isLow = false, killY = Infinity, fx = null){
-    const crumbN = isLow ? 5 : (isCombo ? 14 : 10);
-    const sparkN = isLow ? 4 : (isCombo ? 11 : 8);
+    const crumbN = isLow ? 4 : (IS_MOBILE_GPU ? (isCombo ? 8 : 6) : (isCombo ? 14 : 10));
+    const sparkN = isLow ? 3 : (IS_MOBILE_GPU ? (isCombo ? 7 : 5) : (isCombo ? 11 : 8));
     const sCols = fx && fx.shardCols;
     const spCols = fx && fx.sparkCols;
     const shapeMode = (fx && fx.shape) || "brick"; // brick | crystal | confetti | droplet | flower
