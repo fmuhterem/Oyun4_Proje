@@ -1020,36 +1020,36 @@ export function buildBoard(scene){
   }
   // Clean soft drop-shadow apron directly under the casing (grounds board onto sky-blue backdrop!)
   addPart(darkParts, RB(outerW + 0.42, 0.05, outerW + 0.42, 0.16), 0, -0.73, 0.06, { tint: 0x142654, ao: 0 });
-  // --- Unified sleek royal-sapphire 3-slot tray dock ---
-  addPart(darkParts, RB(outerW - 0.24, 0.24, 1.68, 0.10), 0, -0.39, padZ - 0.04, { tint: 0x16244d, ao: 0.32 });
-  addPart(goldParts, RB(outerW - 0.10, 0.30, 1.78, 0.11), 0, -0.19, padZ - 0.04, { tint: 0x2c468c, topK: 1.24, sideK: 0.78, ao: 0.18 });
-  // --- 3 crisp luminous pad rims + bright-trimmed shafts (blocks stand out cleanly!) ---
+  // --- Unified sleek royal-sapphire 3-slot tray dock + booster console (in dockGroup so Menu hides empty slots!) ---
+  const dockGroup = new THREE.Group();
+  g.add(dockGroup);
+  const dockGoldParts = [], dockAccentParts = [], dockDarkParts = [];
+  addPart(dockDarkParts, RB(outerW - 0.24, 0.24, 1.68, 0.10), 0, -0.39, padZ - 0.04, { tint: 0x16244d, ao: 0.32 });
+  addPart(dockGoldParts, RB(outerW - 0.10, 0.30, 1.78, 0.11), 0, -0.19, padZ - 0.04, { tint: 0x2c468c, topK: 1.24, sideK: 0.78, ao: 0.18 });
   const _noRay = () => {};
   for (let i = 0; i < 3; i++) {
     const px = (i - 1) * padSpacing;
-    addPart(accentParts, RB(1.50, 0.07, 1.50, 0.055), px, -0.055, padZ, { tint: 0x9ac6ff, topK: 1.24, sideK: 0.84, ao: 0.10 });
-    addPart(darkParts, BG(1.32, 0.20, 1.32), px, -0.18, padZ, { tint: 0x16244d, ao: 0.22 });
+    addPart(dockAccentParts, RB(1.50, 0.07, 1.50, 0.055), px, -0.055, padZ, { tint: 0x9ac6ff, topK: 1.24, sideK: 0.84, ao: 0.10 });
+    addPart(dockDarkParts, BG(1.32, 0.20, 1.32), px, -0.18, padZ, { tint: 0x16244d, ao: 0.22 });
   }
-  // --- Sleek integrated booster console continuing the royal-sapphire body ---
-  addPart(goldParts, RB(outerW - 0.42, 0.52, consoleD, 0.11), 0, -0.44, consoleZ, { tint: 0x243a78, topK: 1.22, sideK: 0.76, ao: 0.24 });
-  addPart(accentParts, RB(outerW - 0.60, 0.06, consoleD - 0.12, 0.04), 0, -0.155, consoleZ, { tint: 0x7cb0ff, topK: 1.20, ao: 0.08 });
-  // 5 recessed socket pits with crisp pearl-gold rims (HTML buttons sit inside via projection)
+  addPart(dockGoldParts, RB(outerW - 0.42, 0.52, consoleD, 0.11), 0, -0.44, consoleZ, { tint: 0x243a78, topK: 1.22, sideK: 0.76, ao: 0.24 });
+  addPart(dockAccentParts, RB(outerW - 0.60, 0.06, consoleD - 0.12, 0.04), 0, -0.155, consoleZ, { tint: 0x7cb0ff, topK: 1.20, ao: 0.08 });
   const sockets = [];
   const sockSpacing = 1.04;
   for (let i = 0; i < 5; i++) {
     const sx = (i - 2) * sockSpacing;
-    addPart(accentParts, RB(1.10, 0.07, 1.10, 0.055), sx, -0.145, consoleZ, { tint: 0xffdf78, topK: 1.22, ao: 0.10 });
-    addPart(darkParts, BG(0.92, 0.40, 0.92), sx, -0.44, consoleZ, { tint: 0x0e1836, ao: 0.18, sideK: 0.85 });
+    addPart(dockAccentParts, RB(1.10, 0.07, 1.10, 0.055), sx, -0.145, consoleZ, { tint: 0xffdf78, topK: 1.22, ao: 0.10 });
+    addPart(dockDarkParts, BG(0.92, 0.40, 0.92), sx, -0.44, consoleZ, { tint: 0x0e1836, ao: 0.18, sideK: 0.85 });
     sockets.push({ x: sx, y: -0.235, z: consoleZ });
   }
 
-  // Merge static frame meshes (only 3 clean draw calls total, ZERO noisy textures, ultra-fast glossy Phong!)
-  const goldGeo = mergeGeometries(goldParts, false);
-  goldParts.forEach(p => p.dispose());
-  const accentGeo = mergeGeometries(accentParts, false);
-  accentParts.forEach(p => p.dispose());
-  const darkGeo = mergeGeometries(darkParts, false);
-  darkParts.forEach(p => p.dispose());
+  // Merge static frame meshes (board + separate toggleable dockGroup)
+  const goldGeo = mergeGeometries(goldParts, false); goldParts.forEach(p => p.dispose());
+  const accentGeo = mergeGeometries(accentParts, false); accentParts.forEach(p => p.dispose());
+  const darkGeo = mergeGeometries(darkParts, false); darkParts.forEach(p => p.dispose());
+  const dockGoldGeo = mergeGeometries(dockGoldParts, false); dockGoldParts.forEach(p => p.dispose());
+  const dockAccentGeo = mergeGeometries(dockAccentParts, false); dockAccentParts.forEach(p => p.dispose());
+  const dockDarkGeo = mergeGeometries(dockDarkParts, false); dockDarkParts.forEach(p => p.dispose());
 
   const frameMat = new THREE.MeshPhongMaterial({
     color: 0xffffff, vertexColors: true, shininess: 95,
@@ -1070,6 +1070,10 @@ export function buildBoard(scene){
   accentMesh.castShadow = accentMesh.receiveShadow = false;
   darkMesh.castShadow = darkMesh.receiveShadow = !IS_MOBILE_GPU;
   g.add(goldMesh, accentMesh, darkMesh);
+  const dGoldM = new THREE.Mesh(dockGoldGeo, frameMat);
+  const dAccM = new THREE.Mesh(dockAccentGeo, accentMat);
+  const dDarkM = new THREE.Mesh(dockDarkGeo, darkMat);
+  dockGroup.add(dGoldM, dAccM, dDarkM);
 
   // 4 faceted ice-diamond corner ornaments (gems stay dynamic for gentle shimmer)
   const crystalMat = new THREE.MeshPhongMaterial({
@@ -1191,7 +1195,7 @@ export function buildBoard(scene){
 
     pad.add(doorL, doorR, hit);
     pad.userData = { index: i, doorL, doorR, hit };
-    g.add(pad); pads.push(pad);
+    dockGroup.add(pad); pads.push(pad);
   }
 
   // Freeze static board & tray meshes so Three.js never recomputes ~35 static matrices per frame!
@@ -1222,8 +1226,12 @@ export function buildBoard(scene){
         crystals[i].position.y = 0.35 + Math.sin(t * 2.4 + i * 1.5) * 0.025;
       }
     },
-    setBoardHighlight(){}, // Board brightness stays 100% steady while dragging (no sudden flash/brighten!)
-    setPadGlow(){}, // White/cyan pad glow removed per design
+    setBoardHighlight(){},
+    setPadGlow(){},
+    // Item 2: Hide empty 3-slot tray & booster dock on Home Menu (clean board silhouette + dragon only!)
+    setMenuMode(isMenu){
+      dockGroup.visible = !isMenu;
+    },
     // Clean mechanical sliding doors (220ms open -> 380ms staggered piece rise -> 200ms close, ZERO spotlight/white effects!)
     animatePadsOpen(onOpen, onClosed, indices = [0, 1, 2]){
       const count = indices.length;
@@ -2288,6 +2296,216 @@ export class LineClearBurstPool {
     }
     this.ringMesh.count = this.rCount;
     if (this.rCount > 0) this.ringMesh.instanceMatrix.needsUpdate = true;
+  }
+}
+
+// ---------- Item 7: Dragon Claw Booster (Single merged vertex-color Toy-Brick Claw mesh ~700 tris, +1 draw call!) ----------
+// Swoops down -> grabs block/cluster (squeeze + tremble) -> yanks up & flings off-screen in a spinning arc with dust/sparks!
+function buildDragonClawGeo(){
+  const parts = [];
+  const cTmp = new THREE.Color();
+  const addBox = (w, h, d, x, y, z, rx, ry, rz, hex) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    const ni = g.index ? g.toNonIndexed() : g;
+    if (ni !== g) g.dispose();
+    const m = new THREE.Matrix4().compose(
+      new THREE.Vector3(x, y, z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)),
+      new THREE.Vector3(1, 1, 1)
+    );
+    ni.applyMatrix4(m);
+    const pos = ni.attributes.position, norm = ni.attributes.normal;
+    const cols = new Float32Array(pos.count * 3);
+    cTmp.setHex(hex);
+    for (let i = 0; i < pos.count; i++) {
+      const ny = norm ? norm.getY(i) : 0.5;
+      const shade = ny > 0.5 ? 1.12 : (ny < -0.5 ? 0.62 : 0.88);
+      cols[i * 3] = Math.min(1, cTmp.r * shade);
+      cols[i * 3 + 1] = Math.min(1, cTmp.g * shade);
+      cols[i * 3 + 2] = Math.min(1, cTmp.b * shade);
+    }
+    ni.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+    parts.push(ni);
+  };
+  const addStud = (r, h, x, y, z, hex) => {
+    const g = new THREE.CylinderGeometry(r, r, h, 8);
+    const ni = g.index ? g.toNonIndexed() : g;
+    if (ni !== g) g.dispose();
+    ni.translate(x, y, z);
+    const pos = ni.attributes.position;
+    const cols = new Float32Array(pos.count * 3);
+    cTmp.setHex(hex);
+    for (let i = 0; i < pos.count; i++) {
+      cols[i * 3] = cTmp.r; cols[i * 3 + 1] = cTmp.g; cols[i * 3 + 2] = cTmp.b;
+    }
+    ni.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+    parts.push(ni);
+  };
+  // Wrist forearm + cuff (tinted white so material.color applies exact dragon skin color!)
+  addBox(0.68, 1.35, 0.68, 0, 1.35, 0, 0, 0, 0, 0xffffff);
+  addBox(0.84, 0.24, 0.84, 0, 0.72, 0, 0, 0, 0, 0xffd24a); // gold wrist cuff
+  // Brick palm + 4 top studs
+  addBox(1.12, 0.44, 0.96, 0, 0.38, 0, 0, 0, 0, 0xffffff);
+  for (const sx of [-0.30, 0.30]) for (const sz of [-0.24, 0.24]) addStud(0.11, 0.10, sx, 0.64, sz, 0xffffff);
+  // 3 curved brick dragon fingers + cream claw tips (2 front-side, 1 opposing thumb)
+  const fingerDefs = [
+    { x: -0.46, z:  0.34, rz: -0.22, rx:  0.22 },
+    { x:  0.46, z:  0.34, rz:  0.22, rx:  0.22 },
+    { x:  0.00, z: -0.44, rz:  0.00, rx: -0.28 }
+  ];
+  for (const f of fingerDefs) {
+    // Upper phalanx
+    addBox(0.30, 0.56, 0.30, f.x, -0.04, f.z, f.rx, 0, f.rz, 0xf2f2f2);
+    // Lower curved phalanx
+    addBox(0.24, 0.46, 0.24, f.x * 0.82, -0.46, f.z * 0.82, -f.rx * 0.85, 0, -f.rz * 0.85, 0xe8e8e8);
+    // Sharp cream brick talon tip
+    addBox(0.16, 0.30, 0.16, f.x * 0.58, -0.78, f.z * 0.58, -f.rx * 1.4, 0, -f.rz * 1.4, 0xfff3d1);
+  }
+  const merged = mergeGeometries(parts, false);
+  parts.forEach(p => p.dispose());
+  return merged;
+}
+
+export class DragonClawSmash {
+  constructor(scene, pools = {}){
+    this.burst = pools.burst || null;
+    this.smoke = pools.smoke || null;
+    this.active = false;
+    this.age = 0;
+    this.dur = 1.08;
+    this.tx = 0; this.ty = 0; this.tz = 0;
+    this.colorHex = 0xff4a2b;
+    this.flingDirX = 1; this.flingDirZ = -1;
+    this.isLow = false;
+    this.grabFired = false;
+    this.onDone = null;
+
+    this.clawMat = new THREE.MeshPhongMaterial({
+      color: 0xff4a2b, vertexColors: true, shininess: 120,
+      specular: new THREE.Color(0xfff0cc), emissive: new THREE.Color(0x220800), emissiveIntensity: 0.16
+    });
+    this.claw = new THREE.Mesh(buildDragonClawGeo(), this.clawMat);
+    this.claw.visible = false;
+    this.claw.frustumCulled = false;
+    this.claw.castShadow = this.claw.receiveShadow = false;
+    scene.add(this.claw);
+
+    // Pre-allocated single grabbed block visual (reuses cached merged piece geometry -> ZERO allocations!)
+    this.grabMat = new THREE.MeshPhongMaterial({
+      color: 0xffffff, vertexColors: true, shininess: 145,
+      specular: new THREE.Color(0xb8c8e8), emissive: new THREE.Color(0x141824), emissiveIntensity: 0.14
+    });
+    this.grabMesh = new THREE.Mesh(BLOCK_GEO, this.grabMat);
+    this.grabMesh.visible = false;
+    this.grabMesh.frustumCulled = false;
+    scene.add(this.grabMesh);
+  }
+
+  setSkinHex(hex){
+    this.clawMat.color.setHex(hex || 0xff4a2b);
+  }
+
+  trigger(x, y, z, pieceGeo, blockColorHex, onGrab, onDone, isLow = false){
+    this.tx = x; this.ty = y; this.tz = z;
+    this.colorHex = blockColorHex || 0xff4a2b;
+    this.isLow = !!isLow;
+    this.age = 0;
+    this.active = true;
+    this.grabFired = false;
+    this.onGrab = onGrab || null;
+    this.onDone = onDone || null;
+    this.flingDirX = x >= 0 ? 1 : -1;
+    this.flingDirZ = -0.85;
+    this.grabMesh.geometry = pieceGeo || BLOCK_GEO;
+    this.grabMat.color.setHex(this.colorHex);
+    this.grabMesh.position.set(x, y, z);
+    this.grabMesh.rotation.set(0, 0, 0);
+    this.grabMesh.scale.setScalar(1);
+    this.grabMesh.visible = true;
+
+    this.claw.position.set(x, y + 6.5, z);
+    this.claw.rotation.set(0.15, 0, 0);
+    this.claw.scale.set(1.35, 1.35, 1.35);
+    this.claw.visible = true;
+  }
+
+  isActive(){ return this.active; }
+
+  update(dt){
+    if (!this.active) return;
+    this.age += dt;
+    const t = this.age;
+    // Phase 1 (0.00 - 0.24s): Giant brick claw swoops down from above!
+    if (t < 0.24) {
+      const p = t / 0.24;
+      const ep = p * p;
+      this.claw.position.set(this.tx, this.ty + 6.5 * (1 - ep) + 0.65, this.tz);
+      this.claw.scale.set(1.45 - ep * 0.15, 1.32, 1.45 - ep * 0.15);
+      this.claw.rotation.set(0.12 * (1 - ep), 0, 0);
+      return;
+    }
+    // Phase 2 (0.24 - 0.46s): Grip & squeeze (fingers clamp + micro-tremble + dust ring + haptic)
+    if (t < 0.46) {
+      if (!this.grabFired) {
+        this.grabFired = true;
+        if (this.onGrab) this.onGrab();
+        if (this.burst) this.burst.spawnImpactEffects(this.tx, this.ty + 0.05, this.tz, this.isLow);
+        if (this.smoke) {
+          const n = this.isLow ? 3 : 6;
+          for (let k = 0; k < n; k++) {
+            const a = (k / n) * 6.283;
+            this.smoke.emitSmoke(this.tx + Math.cos(a) * 0.28, this.ty + 0.1, this.tz + Math.sin(a) * 0.28,
+              Math.cos(a) * 1.4, 0.5, Math.sin(a) * 1.4, 0.68, 0.36, 0x9aa6c4);
+          }
+        }
+      }
+      const p = (t - 0.24) / 0.22;
+      const tremble = Math.sin(p * 42) * 0.05 * (1 - p * 0.3);
+      const clamp = 1.28 - Math.sin(p * Math.PI * 0.5) * 0.24; // narrows horizontally to grip!
+      this.claw.position.set(this.tx + tremble, this.ty + 0.62 - p * 0.06, this.tz + tremble * 0.6);
+      this.claw.scale.set(clamp, 1.32, clamp);
+      this.grabMesh.position.set(this.tx + tremble * 0.7, this.ty + p * 0.08, this.tz);
+      this.grabMesh.scale.set(1 - p * 0.08, 1 + p * 0.06, 1 - p * 0.08);
+      return;
+    }
+    // Phase 3 (0.46 - 1.08s): Yank upward & FLING block off-screen in a spinning parabolic arc + dust/spark trail!
+    const p = Math.min(1, (t - 0.46) / 0.62);
+    const ep = p * p;
+    // Claw pulls up rapidly and releases at p ~ 0.30, then exits smoothly upward
+    const clawLift = p < 0.35 ? (p / 0.35) * 2.4 : 2.4 + ((p - 0.35) / 0.65) * 5.5;
+    this.claw.position.set(
+      this.tx + this.flingDirX * Math.min(0.9, p * 2.0),
+      this.ty + 0.60 + clawLift,
+      this.tz + this.flingDirZ * Math.min(0.6, p * 1.4)
+    );
+    this.claw.rotation.z = -this.flingDirX * Math.min(0.65, p * 1.6);
+    const openScale = 1.05 + Math.min(0.35, p * 0.8);
+    this.claw.scale.set(openScale, 1.30, openScale);
+
+    // Grabbed block flies far off-screen in a fast spinning arc!
+    const bx = this.tx + this.flingDirX * (ep * 10.5 + p * 2.2);
+    const by = this.ty + 0.1 + p * 7.8 + ep * 4.5;
+    const bz = this.tz + this.flingDirZ * (ep * 8.5 + p * 1.8);
+    this.grabMesh.position.set(bx, by, bz);
+    this.grabMesh.rotation.x = p * 11.5;
+    this.grabMesh.rotation.y = p * 9.0 * this.flingDirX;
+    this.grabMesh.rotation.z = p * 7.5;
+    this.grabMesh.scale.setScalar(Math.max(0.25, 1.0 - p * 0.45));
+
+    // Motion-blur spark & dust streak behind the flung block (reuses rocketParticles -> 0 extra draw calls!)
+    if (this.smoke && p < 0.78 && Math.random() < (this.isLow ? 0.45 : 0.85)) {
+      this.smoke.emitFlame(bx, by, bz, -this.flingDirX * 1.4, -0.6, 0.6, 0.78, 0.18, this.colorHex);
+      if (!this.isLow) {
+        this.smoke.emitSmoke(bx, by, bz, -this.flingDirX * 0.7, -0.4, 0.4, 0.65, 0.28, 0xd4dcf0);
+      }
+    }
+
+    if (t >= this.dur) {
+      this.active = false;
+      this.claw.visible = false;
+      this.grabMesh.visible = false;
+      if (this.onDone) this.onDone();
+    }
   }
 }
 

@@ -1,0 +1,60 @@
+{
+  "goldPerGame": {
+    "min": 20,
+    "max": 60,
+    "scoreDivisor": 140,
+    "perLine": 3,
+    "comboBonus": 4
+  },
+  "dailyLoginBoosters": {
+    "hammer": 1,
+    "rotate": 1,
+    "refresh": 1,
+    "dragonFire": 1,
+    "dragonClaw": 1
+  },
+  "boosterStartCharges": {
+    "hammer": 2,
+    "rotate": 2,
+    "refresh": 2,
+    "dragonFire": 2,
+    "dragonClaw": 2
+  },
+  "boosterAdDailyLimitPerType": 5,
+  "boosterGoldDailyTotalLimit": 3,
+  "boosterGoldEscalatingPrices": [150, 300, 600],
+  "comboBoosterReward": {
+    "minLinesOrCombo": 5,
+    "chance": 0.35
+  },
+  "premiumSkinsGoldAllowed": false,
+  "goldSinks": {
+    "dragonFeedCost": 120,
+    "dragonFeedXp": 30,
+    "mysteryChestCost": 250,
+    "blockSkins": {
+      "classic": 0,
+      "neon": 400,
+      "sugar": 500,
+      "diamond": 650,
+      "gold": 800,
+      "lava": 950
+    }
+  },
+  "offers": {
+    "spaceTightFillRatio": 0.8,
+    "spaceTightMaxPerGame": 2,
+    "spaceTightCooldownMs": 90000,
+    "continueMaxPerGame": 1
+  },
+  "interstitial": {
+    "minSessions": 4,
+    "minPlayMs": 600000,
+    "gamesBetween": 3,
+    "cooldownMs": 180000
+  },
+  "earlyGenerous": {
+    "maxGames": 3,
+    "maxPlayMs": 300000
+  }
+}

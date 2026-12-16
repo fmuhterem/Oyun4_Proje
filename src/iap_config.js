@@ -1,214 +1,116 @@
-// Centralized Google Play Billing IAP configuration & signed receipt helpers.
-// No third-party IAP service: purchases go straight through Google Play Billing
-// (cordova-plugin-purchase / CdvPurchase.store). All products/prices are defined below.
+// Centralized Google Play Billing IAP configuration.
+// Honest badges ONLY: "badgeOneTime", "badgeBestValue", "badgeNew" (ZERO fake % OFF badges!).
+// Live prices always come from Play Billing (CdvPurchase.store); fallbackPrices are used ONLY in debug sandbox mode.
 export const IAP_LIVE = typeof window !== "undefined" && !!(window.CdvPurchase && window.CdvPurchase.store);
 
 export const IAP_PRODUCTS = {
-  first_spark: {
-    sku: "com.rocketblock.first_spark",
-    entitlement: "first_spark",
-    price: "$0.99",
-    gold: 1200,
-    boosters: { hammer: 2, dragonFire: 1 },
-    badgeKey: "badge75"
-  },
   starter: {
     sku: "com.rocketblock.starter_rescue",
     entitlement: "starter_pack",
-    price: "$1.99",
     nonConsumable: true,
-    gold: 2500,
-    boosters: { hammer: 3, refresh: 3, rotate: 2, dragonFire: 2 },
-    bgTheme: "zumrut_ova",
     oneTime: true,
-    badgeKey: "badge80"
+    gold: 2500,
+    boosters: { hammer: 2, rotate: 2, refresh: 2, dragonFire: 2, dragonClaw: 2 },
+    bgTheme: "zumrut_ova",
+    badgeKey: "badgeOneTime",
+    debugPrice: "₺59,99"
   },
   remove_ads: {
     sku: "com.rocketblock.remove_ads",
     entitlement: "remove_ads",
-    price: "$2.99",
     nonConsumable: true,
     noAds: true,
-    gold: 500
+    gold: 500,
+    debugPrice: "₺89,99"
   },
   boost_small: {
     sku: "com.rocketblock.boost_small",
     entitlement: "boost_small",
-    price: "$0.99",
-    boosters: { hammer: 2, undo: 2, rotate: 2, refresh: 2, dragonFire: 1 }
+    boosters: { hammer: 2, rotate: 2, refresh: 2, dragonFire: 2, dragonClaw: 2 },
+    debugPrice: "₺29,99"
   },
   boost_medium: {
     sku: "com.rocketblock.boost_medium",
     entitlement: "boost_medium",
-    price: "$2.49",
-    boosters: { hammer: 6, undo: 6, rotate: 6, refresh: 6, dragonFire: 3 },
-    anchorBadge: "⭐ En İyi Değer · %40 Fazla"
+    boosters: { hammer: 6, rotate: 6, refresh: 6, dragonFire: 6, dragonClaw: 6 },
+    debugPrice: "₺74,99"
   },
   boost_large: {
     sku: "com.rocketblock.boost_large",
     entitlement: "boost_large",
-    price: "$4.99",
-    boosters: { hammer: 14, undo: 14, rotate: 14, refresh: 14, dragonFire: 8 },
-    anchorBadge: "%60 Fazla Değer"
+    boosters: { hammer: 14, rotate: 14, refresh: 14, dragonFire: 14, dragonClaw: 14 },
+    badgeKey: "badgeBestValue",
+    debugPrice: "₺149,99"
   },
   space_clear_pack: {
     sku: "com.rocketblock.space_clear_pack",
     entitlement: "space_clear_pack",
-    price: "$0.99",
-    boosters: { hammer: 2, dragonFire: 1 },
-    clearRows: 4
+    boosters: { hammer: 1, dragonClaw: 1, dragonFire: 1 },
+    clearRows: 4,
+    debugPrice: "₺29,99"
   },
   continue_pack: {
     sku: "com.rocketblock.continue_pack",
     entitlement: "continue_pack",
-    price: "$0.99",
-    boosters: { hammer: 1, rotate: 1, dragonFire: 1 },
-    clearRows: 4
+    boosters: { hammer: 1, rotate: 1, dragonClaw: 1 },
+    clearRows: 4,
+    debugPrice: "₺29,99"
   },
   vip: {
     sku: "com.rocketblock.vip_dragon_kingdom",
     entitlement: "vip_dragon",
-    price: "$4.99",
     nonConsumable: true,
     gold: 2500,
-    boosters: { hammer: 3, refresh: 3, dragonFire: 1 },
+    boosters: { hammer: 3, rotate: 3, refresh: 3, dragonFire: 2, dragonClaw: 2 },
     vip: true,
     noAds: true,
     goldDragon: true,
-    dailyGiftGold: 300,
-    badgeKey: "badgePopular"
-  },
-  weekend: {
-    sku: "com.rocketblock.weekend_feast",
-    entitlement: "weekend_feast",
-    price: "$2.99",
-    gold: 1800,
-    boosters: { hammer: 2, refresh: 2 },
-    unlimitedEnergyHrs: 48,
-    badgeKey: "badgeBest"
-  },
-  piggy: {
-    sku: "com.rocketblock.piggy_3000",
-    entitlement: "piggy_bank",
-    price: "$1.99",
-    gold: 3000,
-    piggy: true,
-    badgeKey: "badgeBest"
-  },
-  master_chest: {
-    sku: "com.rocketblock.master_dragon_chest",
-    entitlement: "master_chest",
-    price: "$4.99",
-    gold: 4000,
-    boosters: { hammer: 4, refresh: 4, dragonFire: 2 },
-    badgeKey: "badgePopular"
-  },
-  legend_treasure: {
-    sku: "com.rocketblock.legendary_royal_treasure",
-    entitlement: "legend_treasure",
-    price: "$9.99",
-    gold: 12000,
-    boosters: { hammer: 8, refresh: 8, dragonFire: 5 },
-    badgeKey: "badgeBest"
+    debugPrice: "₺149,99"
   },
   chest_gold: {
     sku: "com.rocketblock.gold_pouch_1000",
     entitlement: "gold_1000",
-    price: "$0.99",
-    gold: 1000
+    gold: 1000,
+    debugPrice: "₺29,99"
   },
   chest_royal: {
     sku: "com.rocketblock.royal_chest",
-    entitlement: "royal_chest",
-    price: "$6.99",
+    entitlement: "chest_royal",
     gold: 5500,
-    boosters: { hammer: 5, refresh: 5, dragonFire: 2 },
-    badgeKey: "badgeBest"
-  },
-  dragon_fire: {
-    sku: "com.rocketblock.dragon_fire_3",
-    entitlement: "dragon_fire",
-    price: "$1.99",
-    boosters: { dragonFire: 3 },
-    badgeKey: "badgePopular"
+    boosters: { hammer: 5, rotate: 5, refresh: 5, dragonFire: 5, dragonClaw: 5 },
+    badgeKey: "badgeBestValue",
+    debugPrice: "₺199,99"
   },
   skin_unlock: {
     sku: "com.rocketblock.dragon_skin_unlock",
     entitlement: "dragon_skin",
-    price: "$1.99"
+    nonConsumable: false,
+    debugPrice: "₺59,99"
   },
-  rescue: {
-    sku: "com.rocketblock.emergency_rescue",
-    entitlement: "emergency_rescue",
-    price: "$1.99",
-    moves: 5,
-    rainbow: true
+  bg_bundle_all: {
+    sku: "com.rocketblock.bg_bundle_all",
+    entitlement: "bg_bundle_all",
+    nonConsumable: true,
+    bgBundle: true,
+    badgeKey: "badgeBestValue",
+    debugPrice: "₺149,99"
   },
-  // ---- High-LTV monetization layer ----
-  dragon_pass: {
-    sku: "com.rocketblock.dragon_pass",
-    entitlement: "dragon_pass",
-    price: "$4.99",
-    nonConsumable: true
-  },
-  endless_energy_2h: {
-    sku: "com.rocketblock.endless_energy_2h",
-    entitlement: "endless_energy_2h",
-    price: "$0.99",
-    gold: 600,
-    unlimitedEnergyHrs: 2
-  },
-  rescue_shield_pack: {
-    sku: "com.rocketblock.rescue_shield_pack",
-    entitlement: "rescue_shield_pack",
-    price: "$1.49",
-    gold: 1000,
-    boosters: { dragonFire: 2, hammer: 2 },
-    badgeKey: "badge70"
-  },
-  weekly_super_chest: {
-    sku: "com.rocketblock.weekly_super_chest",
-    entitlement: "weekly_super_chest",
-    price: "$3.99",
-    gold: 6000,
-    boosters: { hammer: 4, shuffle: 4, hline: 2, vline: 2 },
-    badgeKey: "badgePopular"
-  },
-  mega_pack: {
-    sku: "com.rocketblock.mega_pack",
-    entitlement: "mega_pack",
-    price: "$7.99",
-    gold: 8000,
-    boosters: { hammer: 5, shuffle: 5, dragonFire: 3 },
-    unlimitedEnergyHrs: 168,
-    noAds: true,
-    badgeKey: "badgeBest"
-  },
-  royal_treasury_25k: {
-    sku: "com.rocketblock.royal_treasury_25k",
-    entitlement: "royal_treasury_25k",
-    price: "$19.99",
-    gold: 25000,
-    boosters: { hammer: 8, shuffle: 8, hline: 4, vline: 4, dragonFire: 5 },
-    badgeKey: "badgeBest"
-  },
-  // ---- Background themes (non-consumable; SKUs must be created in Play Console) ----
-  bg_dragon_cave:   { sku: "com.rocketblock.bg_dragon_cave",   entitlement: "bg_dragon_cave",   price: "$1.99", nonConsumable: true, bgTheme: "ejderha_dagi_magarasi" },
-  bg_emerald_meadow:{ sku: "com.rocketblock.bg_emerald_meadow",entitlement: "bg_emerald_meadow",price: "$1.99", nonConsumable: true, bgTheme: "zumrut_ova" },
-  bg_volcano_heart: { sku: "com.rocketblock.bg_volcano_heart", entitlement: "bg_volcano_heart", price: "$1.99", nonConsumable: true, bgTheme: "volkan_kalbi" },
-  bg_snowy_summit:  { sku: "com.rocketblock.bg_snowy_summit",  entitlement: "bg_snowy_summit",  price: "$1.99", nonConsumable: true, bgTheme: "karli_zirve" },
-  bg_cloud_isles:   { sku: "com.rocketblock.bg_cloud_isles",   entitlement: "bg_cloud_isles",   price: "$1.99", nonConsumable: true, bgTheme: "bulut_adalari" },
-  bg_bundle_all:    { sku: "com.rocketblock.bg_bundle_all",    entitlement: "bg_bundle_all",    price: "$4.99", nonConsumable: true, bgBundle: true }
+  bg_gunbatimi:     { sku: "com.rocketblock.bg_gunbatimi",     entitlement: "bg_gunbatimi",     nonConsumable: true, bgTheme: "gunbatimi_vadi",       debugPrice: "₺49,99" },
+  bg_gece:          { sku: "com.rocketblock.bg_gece",          entitlement: "bg_gece",          nonConsumable: true, bgTheme: "gece_yildizli",        debugPrice: "₺49,99" },
+  bg_kristal:       { sku: "com.rocketblock.bg_kristal",       entitlement: "bg_kristal",       nonConsumable: true, bgTheme: "kristal_buzul",        debugPrice: "₺49,99" },
+  bg_bulut:         { sku: "com.rocketblock.bg_bulut",         entitlement: "bg_bulut",         nonConsumable: true, bgTheme: "bulut_kralligi",       debugPrice: "₺49,99" },
+  bg_zumrut:        { sku: "com.rocketblock.bg_zumrut",        entitlement: "bg_zumrut",        nonConsumable: true, bgTheme: "zumrut_ova",           debugPrice: "₺49,99" },
+  bg_altin_tapinak: { sku: "com.rocketblock.bg_altin_tapinak", entitlement: "bg_altin_tapinak", nonConsumable: true, bgTheme: "altin_tapinak",        debugPrice: "₺49,99" },
+  bg_kozmik:        { sku: "com.rocketblock.bg_kozmik",        entitlement: "bg_kozmik",        nonConsumable: true, bgTheme: "kozmik_nebula",        debugPrice: "₺49,99" },
+  bg_lav:           { sku: "com.rocketblock.bg_lav",           entitlement: "bg_lav",           nonConsumable: true, bgTheme: "lav_kalesi",           debugPrice: "₺49,99" },
+  bg_ejderha_dagi:  { sku: "com.rocketblock.bg_ejderha_dagi",  entitlement: "bg_ejderha_dagi",  nonConsumable: true, bgTheme: "ejderha_dagi_magarasi",debugPrice: "₺49,99" }
 };
 
-export const PURCHASE_STATE_PURCHASED = 1;
-
-// Lightweight deterministic signature for local receipt integrity (tamper-evident client record)
 export function signReceipt(sku, ts, token){
-  const s = `${sku}|${ts}|${token || "local"}|GF_PLAY_V2`;
+  const str = `${sku}|${ts}|${token}|RB3D_SALT_v1`;
   let h = 2166136261;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
     h = Math.imul(h, 16777619);
   }
   return (h >>> 0).toString(16).padStart(8, "0");

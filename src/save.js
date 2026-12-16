@@ -1,76 +1,84 @@
-// Persistent save state + Google Play Billing (IAP) & D1-Protected AdMob service layer.
+// Persistent save state + Economy Engine (economy.json) + Google Play Billing (IAP) & AdMob.
 import { LANGS, setLang, getLang } from "./i18n.js";
 import { IAP_PRODUCTS, signReceipt } from "./iap_config.js";
 import { ADMOB_CONFIG, getAdUnitId } from "./admob_config.js";
 import { analytics, ev, RC } from "./analytics.js";
-export { IAP_PRODUCTS };
+import { GAME_CONFIG } from "./game_config.js";
+import ECONOMY from "./economy.json";
+export { IAP_PRODUCTS, ECONOMY };
 
 const KEY = "rocketblock_save_v1";
 const LEGACY_KEY = "gumballfarm_save_legacy";
-// Economy: ONLY Hammer & Refresh can be bought with Gold; Undo, Rotate & Dragon Fire are Rewarded Ad / IAP ONLY!
-export const BOOSTER_PRICES = { hammer: 150, undo: 0, rotate: 0, refresh: 120, dragonFire: 0 };
+export const BOOSTER_IDS = ["hammer", "rotate", "refresh", "dragonFire", "dragonClaw"];
+export const BOOSTER_PRICES = { hammer: 150, rotate: 150, refresh: 150, dragonFire: 150, dragonClaw: 150 };
 
 export const DRAGON_SKINS = [
-  { id: "ruby",     nameTr: "Yakut Ateş Ejderhası",      nameEn: "Ruby Fire Dragon",       descTr: "Klasik parlak ateş kırmızısı",        descEn: "Classic glossy fire ruby",        swatch: "#e6192e", goldCost: 0,    price: "FREE" },
-  { id: "sapphire", nameTr: "Safir Buz Ejderhası",        nameEn: "Sapphire Ice Dragon",    descTr: "Parlak elektrik kobalt mavisi",       descEn: "Electric cobalt blue dragon",     swatch: "#0066ff", goldCost: 2500, price: "$1.99" },
-  { id: "emerald",  nameTr: "Zümrüt Orman Ejderhası",     nameEn: "Emerald Forest Dragon",  descTr: "Canlı zümrüt yeşili + altın boynuz",  descEn: "Vivid emerald + golden horns",    swatch: "#00b84d", goldCost: 2500, price: "$1.99" },
-  { id: "gold",     nameTr: "İmparatorluk Altın Ejderha", nameEn: "Imperial Gold Dragon",   descTr: "Saf 24 ayar metalik altın parlaklığı", descEn: "Pure 24K metallic gold sheen",    swatch: "#ffb800", goldCost: 3500, price: "$1.99" },
-  { id: "cosmic",   nameTr: "Kozmik Galaksi Ejderhası",   nameEn: "Cosmic Galaxy Dragon",   descTr: "Kraliyet moru + yıldız ışıltısı",     descEn: "Royal violet + starlight shimmer",swatch: "#9d17eb", goldCost: 4000, price: "$1.99" }
+  { id: "ruby",     nameTr: "Yakut Ejderha",    nameEn: "Ruby Dragon",     swatch: "#e6192e", free: true },
+  { id: "sapphire", nameTr: "Safir Buz",        nameEn: "Sapphire Ice",    swatch: "#0066ff", free: false },
+  { id: "emerald",  nameTr: "Zümrüt Orman",     nameEn: "Emerald Forest",  swatch: "#00b84d", free: false },
+  { id: "gold",     nameTr: "Altın Ejderha",    nameEn: "Golden Dragon",   swatch: "#ffb800", free: false },
+  { id: "cosmic",   nameTr: "Kozmik Ejderha",   nameEn: "Cosmic Dragon",   swatch: "#9d17eb", free: false }
 ];
 
 export const save = {
   unlockedLevel: 1,
-  stars: {},          // level -> 1..3
-  claimedChests: {},  // milestone (10,20,...) -> true
-  gold: 250,
-  boosters: { hammer: 2, undo: 2, rotate: 2, refresh: 2, dragonFire: 2 },
-  village: [],        // built structure ids
+  stars: {},
+  claimedChests: {},
+  gold: 200,
+  boosters: { ...ECONOMY.boosterStartCharges },
+  village: [],
   piggyFilled: false,
-  piggyGold: 0,       // 0..3000 progress from play
-  bestScore: 0,       // endless mode high score
+  piggyGold: 0,
+  bestScore: 0,
   blockSkin: "classic",
   ownedBlockSkins: ["classic"],
   vip: false,
   starterBought: false,
-  unlimitedUntil: 0,  // ms timestamp for Unlimited Energy & Weekend Feast
-  lastVipGiftDay: "", // YYYY-MM-DD
-  receipts: [],       // signed local purchase records
+  unlimitedUntil: 0,
+  lastVipGiftDay: "",
+  receipts: [],
   sound: true,
   music: true,
   haptics: true,
   lives: 5,
-  nextLifeAt: 0,      // timestamp ms when next life refills (20 min per life)
-  lang: "en",
+  nextLifeAt: 0,
+  lang: GAME_CONFIG.defaultLang || "tr",
   lastInterstitialAt: 0,
   levelsSinceAd: 0,
-  adImmunityUntil: 0, // 2.5 min immunity after voluntary rewarded ad
+  adImmunityUntil: 0,
   rewardedShield: false,
-  winStreak: 0,       // Royal Match Dragon Streak (0..3): 1=Rocket, 2=+Bomb, 3=+Super Rainbow
+  winStreak: 0,
   ownedSkins: ["ruby"],
   activeSkin: "ruby",
-  rentedSkin: null,   // temporary 1-level rented skin via Rewarded Ad
-  bgTheme: {                       // background theme system (Default: Royal Violet; existing saved selections preserved!)
+  rentedSkin: null,
+  bgTheme: {
     selected: "ejderha_dagi_magarasi",
     owned: ["ejderha_dagi_magarasi", "varsayilan_acik_mavi"],
     bgAll: false,
     rent: {},
     _clockFloor: 0
   },
-  sessionStartAt: 0,  // ms timestamp — first 90s of session is ad-free
-  dragonPass: false,          // $4.99 season pass ownership
-  dragonPassClaims: [],       // claimed tier numbers 1..20
-  wheelDay: "",               // YYYY-MM-DD of last free wheel spin
-  noAds: false,               // mega pack: no forced ads (rewarded still allowed)
-  consecLoss: { level: 0, count: 0 }, // consecutive losses on same level (rescue shield trigger)
+  sessionStartAt: 0,
+  dragonPass: false,
+  dragonPassClaims: [],
+  wheelDay: "",
+  noAds: false,
+  consecLoss: { level: 0, count: 0 },
   gamesPlayed: 0,
   sessionsCount: 0,
   hasPurchased: false,
+  // Economy daily tracking (anti-clock-rollback protected via _clockFloor + _econDay)
+  _clockFloor: 0,
+  _econDay: "",
+  dailyLoginDay: "",
+  goldBoosterBuysToday: 0,
+  adBoosterCountsToday: {},
   dailyBonusDay: "",
   dailyChestDay: "",
   showHints: true,
-  guideCounts: { hammer: 0, undo: 0, rotate: 0, refresh: 0, dragonFire: 0 },
+  guideCounts: { hammer: 0, rotate: 0, refresh: 0, dragonFire: 0, dragonClaw: 0 },
   tutDone: false,
-  gameMode: "endless",        // "endless" (main) | "evo" (Dragon Evolution Mode)
+  gameMode: "endless",
   evo: { stage: 0, xp: 0, totalLines: 0 }
 };
 
@@ -107,17 +115,21 @@ export function load(){
     const raw = localStorage.getItem(KEY) || localStorage.getItem(LEGACY_KEY);
     if(raw){ const d = JSON.parse(raw); Object.assign(save, d); }
   }catch(e){}
-  setLang(save.lang && LANGS.includes(save.lang) ? save.lang : "en");
-  save.sessionStartAt = Date.now(); // fresh session — ethical 10-min grace window starts now
+  // Default Turkish ("tr"), switchable to English ("en")
+  setLang(save.lang && LANGS.includes(save.lang) ? save.lang : (GAME_CONFIG.defaultLang || "tr"));
+  save.sessionStartAt = Date.now();
   save.sessionsCount = (save.sessionsCount || 0) + 1;
-  if (!save.guideCounts) save.guideCounts = { hammer: 0, undo: 0, rotate: 0, refresh: 0, dragonFire: 0 };
+  if (!save.guideCounts) save.guideCounts = { hammer: 0, rotate: 0, refresh: 0, dragonFire: 0, dragonClaw: 0 };
   if (save.showHints === undefined) save.showHints = true;
-  // Ensure every player starts with at least 2 Dragon Fire charges!
+  if (!save.boosters) save.boosters = { ...ECONOMY.boosterStartCharges };
+  if (save.boosters.dragonClaw === undefined) save.boosters.dragonClaw = ECONOMY.boosterStartCharges.dragonClaw;
+  if (!save.adBoosterCountsToday || typeof save.adBoosterCountsToday !== "object") save.adBoosterCountsToday = {};
   if (!save._dfireStartV2) {
     save._dfireStartV2 = true;
     save.boosters.dragonFire = Math.max(save.boosters.dragonFire || 0, 2);
-    persist();
   }
+  syncEconomyDay();
+  persist();
 }
 // Debounced async persistence: prevents synchronous localStorage disk I/O from stalling UI thread during active match/explosions!
 let _persistTimer = null;
@@ -139,17 +151,19 @@ export function persist(immediate = false){
 export function resetSave(){
   localStorage.removeItem(KEY); localStorage.removeItem(LEGACY_KEY);
   Object.assign(save, {
-    unlockedLevel:1, stars:{}, claimedChests:{}, gold:250,
-    boosters:{hammer:2,undo:2,rotate:2,refresh:2,dragonFire:2}, village:[], piggyFilled:false,
+    unlockedLevel:1, stars:{}, claimedChests:{}, gold:200,
+    boosters:{ ...ECONOMY.boosterStartCharges }, village:[], piggyFilled:false,
     piggyGold:0, vip:false, starterBought:false, unlimitedUntil:0, lastVipGiftDay:"",
     bestScore:0, blockSkin:"classic", ownedBlockSkins:["classic"],
-    receipts:[], sound:true, music:true, haptics:true, lives:5, nextLifeAt:0, lang:"en", lastInterstitialAt:0,
-    levelsSinceAd:0, adImmunityUntil:0, rewardedShield:false, winStreak:0,
+    receipts:[], sound:true, music:true, haptics:true, lives:5, nextLifeAt:0, lang:GAME_CONFIG.defaultLang || "tr",
+    lastInterstitialAt:0, levelsSinceAd:0, adImmunityUntil:0, rewardedShield:false, winStreak:0,
     ownedSkins:["ruby"], activeSkin:"ruby", rentedSkin:null,
     bgTheme:{selected:"ejderha_dagi_magarasi",owned:["ejderha_dagi_magarasi","varsayilan_acik_mavi"],bgAll:false,rent:{},_clockFloor:0},
-    dragonPass:false, dragonPassClaims:[], wheelDay:"", noAds:false, consecLoss:{level:0,count:0}
+    dragonPass:false, dragonPassClaims:[], wheelDay:"", noAds:false, consecLoss:{level:0,count:0},
+    _clockFloor:0, _econDay:"", dailyLoginDay:"", goldBoosterBuysToday:0, adBoosterCountsToday:{},
+    dailyBonusDay:"", dailyChestDay:"", hasPurchased:false, gamesPlayed:0, sessionsCount:1, tutDone:false
   });
-  setLang("en"); persist();
+  setLang(GAME_CONFIG.defaultLang || "tr"); persist(true);
 }
 export function getActiveSkin(){
   if(save.rentedSkin) return save.rentedSkin;
@@ -184,14 +198,139 @@ export function clearRentedSkin(){
   if(save.rentedSkin){ save.rentedSkin = null; persist(); }
 }
 
-// ---------- Background themes (data-driven, free/rent/IAP) ----------
-// Anti-rollback clock: _clockFloor only ever moves forward; if the user sets the
-// device clock back, effective "now" stays at the floor so rentals can't be extended.
+// ---------- Anti-Clock-Rollback + Daily Economy Reset (Item 4) ----------
+function localDayKey(ms){
+  const d = new Date(ms);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+export function isClockTampered(){
+  const floor = Math.max(save._clockFloor || 0, (save.bgTheme && save.bgTheme._clockFloor) || 0);
+  // Allow up to 2 minutes of normal NTP drift; rollback > 2 min triggers anti-tamper guard!
+  return floor > 0 && Date.now() < floor - 120_000;
+}
 export function nowSecure(){
   if(!save.bgTheme) save.bgTheme = { selected:"ejderha_dagi_magarasi", owned:["ejderha_dagi_magarasi","varsayilan_acik_mavi"], bgAll:false, rent:{}, _clockFloor:0 };
   const n = Date.now();
-  if(n > (save.bgTheme._clockFloor || 0)) save.bgTheme._clockFloor = n;
-  return Math.max(n, save.bgTheme._clockFloor || 0);
+  const floor = Math.max(save._clockFloor || 0, save.bgTheme._clockFloor || 0);
+  if(n > floor){
+    save._clockFloor = n;
+    save.bgTheme._clockFloor = n;
+  }
+  return Math.max(n, floor);
+}
+export function secureLocalDay(){
+  return localDayKey(nowSecure());
+}
+export function syncEconomyDay(){
+  if (isClockTampered()) return false;
+  const today = secureLocalDay();
+  if (save._econDay !== today && today > (save._econDay || "")) {
+    save._econDay = today;
+    save.goldBoosterBuysToday = 0;
+    save.adBoosterCountsToday = {};
+    persist();
+  }
+  return true;
+}
+export function canClaimDailyLogin(){
+  if (isClockTampered()) return false;
+  const today = secureLocalDay();
+  return save.dailyLoginDay !== today && today > (save.dailyLoginDay || "");
+}
+export function claimDailyLoginReward(){
+  if (isClockTampered()) return { ok: false, reason: "clock" };
+  syncEconomyDay();
+  const today = secureLocalDay();
+  if (save.dailyLoginDay === today) return { ok: false, reason: "already" };
+  save.dailyLoginDay = today;
+  const grants = ECONOMY.dailyLoginBoosters || {};
+  for (const k in grants) addBooster(k, grants[k]);
+  persist(true);
+  return { ok: true, grants };
+}
+// Escalating Gold Booster Cap: max 3/day TOTAL across all boosters -> 150 -> 300 -> 600
+export function getGoldBoosterBuyState(){
+  if (isClockTampered()) return { allowed: false, reason: "clock", used: save.goldBoosterBuysToday || 0, limit: ECONOMY.boosterGoldDailyTotalLimit, price: 0 };
+  syncEconomyDay();
+  const used = save.goldBoosterBuysToday || 0;
+  const limit = ECONOMY.boosterGoldDailyTotalLimit || 3;
+  const prices = ECONOMY.boosterGoldEscalatingPrices || [150, 300, 600];
+  const price = prices[Math.min(used, prices.length - 1)];
+  return { allowed: used < limit, reason: used < limit ? "" : "limit", used, limit, price };
+}
+export function buyBoosterWithGold(name){
+  const st = getGoldBoosterBuyState();
+  if (!st.allowed) return { ok: false, reason: st.reason, price: st.price };
+  if (save.gold < st.price) return { ok: false, reason: "gold", price: st.price };
+  save.gold -= st.price;
+  save.goldBoosterBuysToday = (save.goldBoosterBuysToday || 0) + 1;
+  addBooster(name, 1);
+  persist(true);
+  return { ok: true, price: st.price, remaining: st.limit - save.goldBoosterBuysToday };
+}
+// Rewarded Ad Cap per Booster Type: max 5/day per booster
+export function getBoosterAdState(name){
+  if (isClockTampered()) return { allowed: false, reason: "clock", used: 0, limit: ECONOMY.boosterAdDailyLimitPerType || 5 };
+  syncEconomyDay();
+  const used = (save.adBoosterCountsToday && save.adBoosterCountsToday[name]) || 0;
+  const limit = ECONOMY.boosterAdDailyLimitPerType || 5;
+  return { allowed: used < limit, reason: used < limit ? "" : "limit", used, limit };
+}
+export function recordBoosterAdUse(name){
+  if (isClockTampered()) return false;
+  syncEconomyDay();
+  if (!save.adBoosterCountsToday) save.adBoosterCountsToday = {};
+  save.adBoosterCountsToday[name] = (save.adBoosterCountsToday[name] || 0) + 1;
+  persist();
+  return true;
+}
+// Slow, balanced Run Gold calculation (~20..60 gold/run)
+export function calcRunGold(scoreNow, linesNow, maxComboNow = 0){
+  const cfg = ECONOMY.goldPerGame || { min: 20, max: 60, scoreDivisor: 140, perLine: 3, comboBonus: 4 };
+  if (scoreNow <= 0 && linesNow <= 0) return 0;
+  const raw = Math.floor(scoreNow / cfg.scoreDivisor) + linesNow * cfg.perLine + Math.max(0, maxComboNow - 1) * cfg.comboBonus;
+  return Math.max(cfg.min, Math.min(cfg.max, cfg.min + Math.floor(raw * 0.45)));
+}
+// Gold Sinks: Dragon Feed (Evo XP) & Mystery Chest (Cosmetic / Evo / Random Booster)
+export function buyDragonFeedWithGold(){
+  const cost = ECONOMY.goldSinks?.dragonFeedCost || 120;
+  const xp = ECONOMY.goldSinks?.dragonFeedXp || 30;
+  if (save.gold < cost) return { ok: false, reason: "gold", cost };
+  save.gold -= cost;
+  const res = feedDragonEvo(Math.max(1, Math.round(xp / 10)), false);
+  persist(true);
+  return { ok: true, cost, xp, leveledUp: res.leveledUp, info: res.info };
+}
+export function openMysteryChestWithGold(){
+  const cost = ECONOMY.goldSinks?.mysteryChestCost || 250;
+  if (save.gold < cost) return { ok: false, reason: "gold", cost };
+  save.gold -= cost;
+  const r = Math.random();
+  let reward;
+  if (r < 0.55) {
+    const b = BOOSTER_IDS[(Math.random() * BOOSTER_IDS.length) | 0];
+    addBooster(b, 1);
+    reward = { kind: "booster", id: b, count: 1 };
+  } else if (r < 0.85) {
+    const res = feedDragonEvo(4, true);
+    reward = { kind: "evo", xp: res.xpGained, leveledUp: res.leveledUp };
+  } else {
+    const locked = ["neon", "sugar", "diamond", "gold", "lava"].filter(id => !isBlockSkinOwned(id));
+    if (locked.length) {
+      const sk = locked[(Math.random() * locked.length) | 0];
+      unlockBlockSkin(sk);
+      reward = { kind: "blockSkin", id: sk };
+    } else {
+      const b = BOOSTER_IDS[(Math.random() * BOOSTER_IDS.length) | 0];
+      addBooster(b, 2);
+      reward = { kind: "booster", id: b, count: 2 };
+    }
+  }
+  persist(true);
+  return { ok: true, cost, reward };
 }
 export function bgThemeOwned(id, access){
   if(!save.bgTheme) return false;
@@ -208,6 +347,7 @@ export function bgThemeRentInfo(id){
 }
 // +3h per rewarded ad, hard cap 24h accumulated per theme. Returns false when capped.
 export function rentBgTheme(id, hoursToAdd = 3, capHours = 24){
+  if(isClockTampered()) return false;
   if(!save.bgTheme) save.bgTheme = { selected:"ejderha_dagi_magarasi", owned:["ejderha_dagi_magarasi","varsayilan_acik_mavi"], bgAll:false, rent:{}, _clockFloor:0 };
   const now = nowSecure();
   const r = save.bgTheme.rent[id];
@@ -440,13 +580,14 @@ export const ads = {
   // - NEVER if player just broke their personal record
   // - At most once every 3 games AND >= 3 minutes (180,000ms) between interstitials!
   shouldShowInterstitial(brokeRecord = false){
+    const ic = ECONOMY.interstitial || { minSessions: 4, minPlayMs: 600000, gamesBetween: 3, cooldownMs: 180000 };
     if(save.vip || save.noAds || save.hasPurchased || brokeRecord) return false;
-    if((save.sessionsCount || 1) <= 3) return false;
-    const now = Date.now();
-    if(save.sessionStartAt && (now - save.sessionStartAt) < 600_000) return false; // 10 min grace
+    if((save.sessionsCount || 1) < ic.minSessions) return false;
+    const now = nowSecure();
+    if(save.sessionStartAt && (now - save.sessionStartAt) < ic.minPlayMs) return false;
     if(now < save.adImmunityUntil) return false;
-    if(now - (save.lastInterstitialAt || 0) < 180_000) return false; // >= 3 min cooldown
-    return (save.levelsSinceAd || 0) >= 3;
+    if(now - (save.lastInterstitialAt || 0) < ic.cooldownMs) return false;
+    return (save.levelsSinceAd || 0) >= ic.gamesBetween;
   },
   isRewardedReady(){
     const c = this._cap();
@@ -552,11 +693,18 @@ const DEBUG_SANDBOX_FALLBACK = true;
 export const iap = {
   _store(){ return typeof window !== "undefined" && window.CdvPurchase && window.CdvPurchase.store; },
   _storeReady: false,
+  _initDone: false,
   _lastError: "",
   _isNonConsumable(p){ return !!IAP_PRODUCTS[p]?.nonConsumable; },
+  async init(){
+    await this._ensureStore();
+    this._initDone = true;
+    return this._storeReady;
+  },
   async _ensureStore(){
     const C = typeof window !== "undefined" && window.CdvPurchase;
     if(!C || !C.store){
+      this._initDone = true;
       console.log("[IAP] CdvPurchase.store not found (web/browser mode)");
       return false;
     }
@@ -569,7 +717,6 @@ export const iap = {
       }));
       console.log(`[IAP] Registering ${items.length} Google Play Billing SKUs...`);
       C.store.register(items);
-      // Global listener to acknowledge/finish approved non-consumables on boot/restore
       C.store.when().approved(tx => {
         console.log("[IAP] tx approved:", tx.transactionId, tx.products?.map(x => x.id));
         if(tx.verify) tx.verify();
@@ -578,6 +725,7 @@ export const iap = {
         if(tx.finish) tx.finish();
       });
       const errs = await C.store.initialize([C.Platform.GOOGLE_PLAY]);
+      this._initDone = true;
       if(errs && errs.length){
         console.warn("[IAP] store.initialize returned errors:", errs);
         return false;
@@ -587,13 +735,16 @@ export const iap = {
       console.log("[IAP] Google Play Billing initialized & products updated!");
       return true;
     }catch(e){
+      this._initDone = true;
       console.warn("[IAP] _ensureStore exception:", e);
       return false;
     }
   },
   productId(p){ return IAP_PRODUCTS[p]?.sku || `com.rocketblock.${p}`; },
-  // Always read live localized Play Billing price first; fall back to catalog default
-  getLocalPrice(p){
+  // Item 3: Honest Play Billing live price state!
+  // Returns { text, ready }. While Play Billing has not loaded prices yet -> { text: "...", ready: false }.
+  // Never hardcodes "$" in UI!
+  getPriceState(p){
     try{
       const C = typeof window !== "undefined" && window.CdvPurchase;
       const sku = this.productId(p);
@@ -601,11 +752,17 @@ export const iap = {
         const prod = C.store.get(sku, C.Platform.GOOGLE_PLAY);
         const offer = prod && prod.getOffer && prod.getOffer();
         const phase = offer && offer.pricingPhase;
-        if(phase && phase.price) return phase.price;
+        if(phase && phase.price) return { text: phase.price, ready: true, live: true };
+        if(!this._initDone) return { text: "...", ready: false, live: false };
       }
     }catch(_){}
-    return IAP_PRODUCTS[p]?.price || "$1.99";
+    if (DEBUG_SANDBOX_FALLBACK && this._initDone) {
+      return { text: IAP_PRODUCTS[p]?.debugPrice || "...", ready: !!IAP_PRODUCTS[p]?.debugPrice, live: false };
+    }
+    return { text: "...", ready: false, live: false };
   },
+  getLocalPrice(p){ return this.getPriceState(p).text; },
+  isPriceReady(p){ return this.getPriceState(p).ready; },
   _recordReceipt(p, token){
     const sku = this.productId(p), ts = Date.now();
     const sig = signReceipt(sku, ts, token);

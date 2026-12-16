@@ -123,12 +123,14 @@ export function setRocketBlockSkin(grp, colorIdx, skinId){
   }
 }
 
+import ECONOMY from "./economy.json";
+const _bsPrices = ECONOMY.goldSinks?.blockSkins || {};
 export const SKIN_LIST = [
-  { id:"classic",  name:"Classic Plastic",  price: 0,    desc:"Default glossy Lego blocks" },
-  { id:"neon",     name:"Neon Glow",        price: 800,  desc:"Radiant glowing edges" },
-  { id:"diamond",  name:"Diamond Crystal",  price: 1500, desc:"Faceted crystal shine" },
-  { id:"gold",     name:"Gold Bar",         price: 2000, desc:"Solid gold ingots" },
-  { id:"lava",     name:"Lava",             price: 1500, desc:"Molten ember blocks" },
-  { id:"sugar",    name:"Sugar Cube",       price: 800,  desc:"Soft pastel cubes" },
+  { id:"classic",  price: _bsPrices.classic ?? 0 },
+  { id:"neon",     price: _bsPrices.neon    ?? 400 },
+  { id:"sugar",    price: _bsPrices.sugar   ?? 500 },
+  { id:"diamond",  price: _bsPrices.diamond ?? 650 },
+  { id:"gold",     price: _bsPrices.gold    ?? 800 },
+  { id:"lava",     price: _bsPrices.lava    ?? 950 }
 ];
 export { BLOCK_COLORS };
