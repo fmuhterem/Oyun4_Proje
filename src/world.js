@@ -1027,10 +1027,79 @@ function makeChatBubbleSprite(){
 }
 
 // ---------- Game Board ----------
+// ---------- Board Themes (Item 2): 8 designs via shared materials + boards.json params, ZERO extra draw calls ----------
+export const DEFAULT_BOARD_THEME = {
+  id: "gold_classic",
+  frame: "#ffffff", accent: "#ffffff", dark: "#ffffff", crystal: "#7ae8ff",
+  cellBg: "#1c2852",
+  cellA: ["#2d3e72", "#364982", "#384c87", "#425899"],
+  cellB: ["#33467d", "#3e5391", "#405696", "#4a62a8"],
+  lip: "rgba(120,156,245,0.34)", inner: "rgba(12,18,46,0.48)", ao: "rgba(10,16,44,0.55)",
+  glow: "#263875", spec: "#3a528f"
+};
+function _parseRgba(str, fb = "10,16,44"){
+  const m = /rgba?\(([^)]+)\)/.exec(str || "");
+  return m ? m[1].split(",").slice(0, 3).map(s => parseFloat(s)).join(",") : fb;
+}
+const _gridTexCache = {};
+export function makeBoardGridTexture(t){
+  t = t || DEFAULT_BOARD_THEME;
+  if (_gridTexCache[t.id]) return _gridTexCache[t.id];
+  const sz = 1024;
+  const cv = document.createElement("canvas"); cv.width = cv.height = sz;
+  const x = cv.getContext("2d");
+  x.fillStyle = t.cellBg || DEFAULT_BOARD_THEME.cellBg;
+  x.fillRect(0, 0, sz, sz);
+  const step = sz / SIZE;
+  const pad = 4;
+  const cA = t.cellA || DEFAULT_BOARD_THEME.cellA, cB = t.cellB || DEFAULT_BOARD_THEME.cellB;
+  for (let r = 0; r < SIZE; r++) {
+    for (let c = 0; c < SIZE; c++) {
+      const px = c * step + pad, py = r * step + pad, w = step - pad * 2;
+      const stops = (r + c) % 2 === 1 ? cB : cA;
+      const cg = x.createLinearGradient(px, py, px, py + w);
+      cg.addColorStop(0, stops[0]); cg.addColorStop(0.18, stops[1]);
+      cg.addColorStop(0.86, stops[2]); cg.addColorStop(1, stops[3]);
+      x.fillStyle = cg;
+      x.beginPath();
+      if (x.roundRect) x.roundRect(px, py, w, w, 14); else x.rect(px, py, w, w);
+      x.fill();
+      x.strokeStyle = t.inner || DEFAULT_BOARD_THEME.inner;
+      x.lineWidth = 3.5;
+      x.stroke();
+      x.strokeStyle = t.lip || DEFAULT_BOARD_THEME.lip;
+      x.lineWidth = 2;
+      x.stroke();
+    }
+  }
+  const aoRGB = _parseRgba(t.ao);
+  const mkAO = (g, a0, a1, vertical, flip) => {
+    const grd = vertical
+      ? (flip ? x.createLinearGradient(0, sz, 0, sz - 92) : x.createLinearGradient(0, 0, 0, 92))
+      : (flip ? x.createLinearGradient(sz, 0, sz - 92, 0) : x.createLinearGradient(0, 0, 92, 0));
+    grd.addColorStop(0, `rgba(${aoRGB},${a0})`); grd.addColorStop(1, `rgba(${aoRGB},${a1})`);
+    x.fillStyle = grd;
+    if (vertical) x.fillRect(0, flip ? sz - 92 : 0, sz, 92);
+    else x.fillRect(flip ? sz - 92 : 0, 0, 92, sz);
+  };
+  mkAO(null, 0.62, 0, true, false);
+  mkAO(null, 0.50, 0, true, true);
+  mkAO(null, 0.50, 0, false, false);
+  mkAO(null, 0.50, 0, false, true);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 8;
+  _gridTexCache[t.id] = tex;
+  return tex;
+}
 // Local space: board lies in XZ plane, play surface at y=0, centered at origin.
 // Smooth gold-bronze top wall (no jelly chute), 8x8 dark blue-slate (#242d42) wells,
 // 3 mechanical hatch pads below, and 5 carved booster buttons on front rail.
-export function buildBoard(scene){
+export function buildBoard(scene, boardTheme){
+  const theme = boardTheme || DEFAULT_BOARD_THEME;
   const g = new THREE.Group();
   scene.add(g);
 
@@ -1161,15 +1230,15 @@ export function buildBoard(scene){
   const dockDarkGeo = mergeGeometries(dockDarkParts, false); dockDarkParts.forEach(p => p.dispose());
 
   const frameMat = new THREE.MeshPhongMaterial({
-    color: 0xffffff, vertexColors: true, shininess: 95,
+    color: new THREE.Color(theme.frame || "#ffffff"), vertexColors: true, shininess: 95,
     specular: new THREE.Color(0x88b4ff), emissive: new THREE.Color(0x0c193d), emissiveIntensity: 0.22
   });
   const accentMat = new THREE.MeshPhongMaterial({
-    color: 0xffffff, vertexColors: true, shininess: 145,
+    color: new THREE.Color(theme.accent || "#ffffff"), vertexColors: true, shininess: 145,
     specular: new THREE.Color(0xffffff), emissive: new THREE.Color(0x2e2408), emissiveIntensity: 0.24
   });
   const darkMat = new THREE.MeshPhongMaterial({
-    color: 0xffffff, vertexColors: true, shininess: 35,
+    color: new THREE.Color(theme.dark || "#ffffff"), vertexColors: true, shininess: 35,
     specular: new THREE.Color(0x3a528a)
   });
   const goldMesh = new THREE.Mesh(goldGeo, frameMat);
@@ -1186,8 +1255,8 @@ export function buildBoard(scene){
 
   // 4 faceted ice-diamond corner ornaments (gems stay dynamic for gentle shimmer)
   const crystalMat = new THREE.MeshPhongMaterial({
-    color: 0x7ae8ff, shininess: 180, specular: 0xffffff,
-    emissive: 0x26b4ff, emissiveIntensity: 0.45
+    color: new THREE.Color(theme.crystal || "#7ae8ff"), shininess: 180, specular: 0xffffff,
+    emissive: new THREE.Color(theme.crystal || "#7ae8ff"), emissiveIntensity: 0.45
   });
   const crystals = [];
   [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([sx,sz])=>{
@@ -1200,68 +1269,10 @@ export function buildBoard(scene){
   });
 
   // Single razor-sharp 1024px CanvasTexture 8x8 grid plane: modern crisp slate-indigo recessed cushions (high contrast for vivid LEGO blocks!)
-  const gridTex = (() => {
-    const sz = 1024;
-    const cv = document.createElement("canvas"); cv.width = cv.height = sz;
-    const x = cv.getContext("2d");
-    x.fillStyle = "#1c2852";
-    x.fillRect(0, 0, sz, sz);
-    const step = sz / SIZE;
-    const pad = 4;
-    for (let r = 0; r < SIZE; r++) {
-      for (let c = 0; c < SIZE; c++) {
-        const px = c * step + pad, py = r * step + pad, w = step - pad * 2;
-        const alt = (r + c) % 2 === 1;
-        const cg = x.createLinearGradient(px, py, px, py + w);
-        if (alt) {
-          cg.addColorStop(0, "#33467d");
-          cg.addColorStop(0.18, "#3e5391");
-          cg.addColorStop(0.86, "#405696");
-          cg.addColorStop(1, "#4a62a8");
-        } else {
-          cg.addColorStop(0, "#2d3e72");
-          cg.addColorStop(0.18, "#364982");
-          cg.addColorStop(0.86, "#384c87");
-          cg.addColorStop(1, "#425899");
-        }
-        x.fillStyle = cg;
-        x.beginPath();
-        if (x.roundRect) x.roundRect(px, py, w, w, 14); else x.rect(px, py, w, w);
-        x.fill();
-        // Clean recessed inner shadow & bright lower catch-light lip
-        x.strokeStyle = "rgba(12,18,46,0.48)";
-        x.lineWidth = 3.5;
-        x.stroke();
-        x.strokeStyle = "rgba(120,156,245,0.34)";
-        x.lineWidth = 2;
-        x.stroke();
-      }
-    }
-    // Crisp soft edge AO from the 4 frame walls (adds deep 3D recessed pit feel!)
-    const shN = x.createLinearGradient(0, 0, 0, 92);
-    shN.addColorStop(0, "rgba(10,16,44,0.62)"); shN.addColorStop(1, "rgba(10,16,44,0)");
-    x.fillStyle = shN; x.fillRect(0, 0, sz, 92);
-    const shS = x.createLinearGradient(0, sz, 0, sz - 92);
-    shS.addColorStop(0, "rgba(10,16,44,0.50)"); shS.addColorStop(1, "rgba(10,16,44,0)");
-    x.fillStyle = shS; x.fillRect(0, sz - 92, sz, 92);
-    const shW = x.createLinearGradient(0, 0, 92, 0);
-    shW.addColorStop(0, "rgba(10,16,44,0.50)"); shW.addColorStop(1, "rgba(10,16,44,0)");
-    x.fillStyle = shW; x.fillRect(0, 0, 92, sz);
-    const shE = x.createLinearGradient(sz, 0, sz - 92, 0);
-    shE.addColorStop(0, "rgba(10,16,44,0.50)"); shE.addColorStop(1, "rgba(10,16,44,0)");
-    x.fillStyle = shE; x.fillRect(sz - 92, 0, 92, sz);
-
-    const t = new THREE.CanvasTexture(cv);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.generateMipmaps = true;
-    t.minFilter = THREE.LinearMipmapLinearFilter;
-    t.magFilter = THREE.LinearFilter;
-    t.anisotropy = 8;
-    return t;
-  })();
+  const gridTex = makeBoardGridTexture(theme);
   const gridMat = new THREE.MeshPhongMaterial({
-    map: gridTex, shininess: 28, specular: new THREE.Color(0x3a528f),
-    emissive: 0x263875, emissiveIntensity: 0.0,
+    map: gridTex, shininess: 28, specular: new THREE.Color(theme.spec || "#3a528f"),
+    emissive: new THREE.Color(theme.glow || "#263875"), emissiveIntensity: 0.0,
     polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
   });
   const gridPlane = new THREE.Mesh(new THREE.PlaneGeometry(W + 0.04, W + 0.04), gridMat);
@@ -1337,6 +1348,19 @@ export function buildBoard(scene){
     },
     setBoardHighlight(){},
     setPadGlow(){},
+    // Board theme swap: shared materials + cached grid texture, ZERO new draw calls
+    setBoardTheme(t){
+      if(!t) return;
+      frameMat.color.set(t.frame || "#ffffff");
+      accentMat.color.set(t.accent || "#ffffff");
+      darkMat.color.set(t.dark || "#ffffff");
+      crystalMat.color.set(t.crystal || "#7ae8ff");
+      crystalMat.emissive.set(t.crystal || "#7ae8ff");
+      gridMat.map = makeBoardGridTexture(t);
+      gridMat.specular.set(t.spec || "#3a528f");
+      gridMat.emissive.set(t.glow || "#263875");
+      gridMat.needsUpdate = true;
+    },
     // Item 2: Hide empty 3-slot tray & booster dock on Home Menu (clean board silhouette + dragon only!)
     setMenuMode(isMenu){
       dockGroup.visible = !isMenu;
@@ -2970,6 +2994,31 @@ export function createShopPreview(mainRenderer, stageEl, mainScene){
   blockGroup.visible = false;
   scene.add(blockGroup);
 
+  // Pooled mini board-theme diorama (Item 2): shared grid texture + tinted shared-material frame, 4 sample blocks
+  const boardGroup = new THREE.Group();
+  const btSize = CELL * 3.55;
+  const btFrameMat = new THREE.MeshPhongMaterial({ color: 0xffffff, shininess: 95, specular: 0x88b4ff });
+  const btDarkMat = new THREE.MeshPhongMaterial({ color: 0x1a2450, shininess: 35, specular: 0x3a528a });
+  const btGridMat = new THREE.MeshPhongMaterial({ shininess: 28, specular: 0x3a528f, emissive: 0x263875 });
+  const btBase = new THREE.Mesh(new RoundedBoxGeometry(btSize + 0.52, 0.24, btSize + 0.52, 1, 0.07), btFrameMat);
+  btBase.position.y = -0.13;
+  const btPit = new THREE.Mesh(new THREE.BoxGeometry(btSize + 0.10, 0.07, btSize + 0.10), btDarkMat);
+  btPit.position.y = -0.02;
+  const btGrid = new THREE.Mesh(new THREE.PlaneGeometry(btSize, btSize), btGridMat);
+  btGrid.rotation.x = -Math.PI / 2;
+  btGrid.position.y = 0.006;
+  boardGroup.add(btBase, btPit, btGrid);
+  for (let i = 0; i < 4; i++) {
+    const bx = new THREE.Mesh(BLOCK_GEO, blockMat("classic", i));
+    const bs = new THREE.Mesh(STUD_GEO, blockTopMat("classic", i));
+    bx.add(bs);
+    const gx = (i % 2) * 1.01 - 0.5, gz = (i >> 1) * 1.01 - 0.5;
+    bx.position.set(gx * CELL * 0.98, 0.01, gz * CELL * 0.98);
+    boardGroup.add(bx);
+  }
+  boardGroup.visible = false;
+  scene.add(boardGroup);
+
   let active = false;
   let mode = "dragon";
   let activeSkinId = "classic";
@@ -3000,15 +3049,18 @@ export function createShopPreview(mainRenderer, stageEl, mainScene){
     cachedRect = r;
     cam.aspect = r.width / Math.max(1, r.height);
     cam.updateProjectionMatrix();
-    fitCameraToObject(mode === "dragon" ? pooledDragon.group : blockGroup, mode === "dragon" ? 0.74 : 0.80);
+    const fitObj = mode === "dragon" ? pooledDragon.group : (mode === "board" ? boardGroup : blockGroup);
+    fitCameraToObject(fitObj, mode === "dragon" ? 0.74 : 0.80);
   }
 
   function warmUp(){
     pooledDragon.group.visible = true;
     blockGroup.visible = true;
+    boardGroup.visible = true;
     try { mainRenderer.compile(scene, cam); } catch (_) {}
     pooledDragon.group.visible = false;
     blockGroup.visible = false;
+    boardGroup.visible = false;
   }
 
   function renderInScissor(dt, t, isLow = false){
@@ -3042,6 +3094,9 @@ export function createShopPreview(mainRenderer, stageEl, mainScene){
         );
       }
       previewPool.update(dt);
+    } else if (mode === "board") {
+      boardGroup.rotation.y = Math.sin(t * 0.75) * 0.55;
+      boardGroup.rotation.x = 0.24 + Math.sin(t * 1.1) * 0.06;
     } else {
       tickAnimatedSkinMaterials(dt, t, isLow, activeSkinId, true);
       blockGroup.rotation.y = Math.sin(t * 0.75) * 0.55;
@@ -3093,6 +3148,7 @@ export function createShopPreview(mainRenderer, stageEl, mainScene){
       pooledDragon.setBreathTheme(previewTheme);
       pooledDragon.group.visible = true;
       blockGroup.visible = false;
+      boardGroup.visible = false;
       cachedRect = null;
       resize();
     },
@@ -3105,6 +3161,7 @@ export function createShopPreview(mainRenderer, stageEl, mainScene){
       previewPool.smokeMesh.count = 0; previewPool.flameMesh.count = 0;
       pooledDragon.group.visible = false;
       blockGroup.visible = true;
+      boardGroup.visible = false;
       const studGeo = getStudGeoForSkin(activeSkinId);
       for (let i = 0; i < pooledCells.length; i++) {
         const c = pooledCells[i];
@@ -3116,10 +3173,30 @@ export function createShopPreview(mainRenderer, stageEl, mainScene){
       cachedRect = null;
       resize();
     },
+    showBoardTheme(theme){
+      mode = "board";
+      const t2 = theme || DEFAULT_BOARD_THEME;
+      btFrameMat.color.set(t2.frame || "#ffffff");
+      btDarkMat.color.set(t2.dark || "#ffffff");
+      btGridMat.map = makeBoardGridTexture(t2);
+      btGridMat.specular.set(t2.spec || "#3a528f");
+      btGridMat.emissive.set(t2.glow || "#263875");
+      btGridMat.needsUpdate = true;
+      active = true;
+      perfFrames = 0; perfAcc = 0; perfMax = 0; perfLogged = false;
+      previewPool.sCount = 0; previewPool.fCount = 0;
+      previewPool.smokeMesh.count = 0; previewPool.flameMesh.count = 0;
+      pooledDragon.group.visible = false;
+      blockGroup.visible = false;
+      boardGroup.visible = true;
+      cachedRect = null;
+      resize();
+    },
     stop(){
       active = false;
       pooledDragon.group.visible = false;
       blockGroup.visible = false;
+      boardGroup.visible = false;
       previewPool.sCount = 0; previewPool.fCount = 0;
       previewPool.smokeMesh.count = 0; previewPool.flameMesh.count = 0;
       mainRenderer.setScissorTest(false);

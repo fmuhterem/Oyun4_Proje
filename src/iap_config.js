@@ -109,7 +109,16 @@ export const IAP_PRODUCTS = {
   bg_altin_tapinak: { sku: "com.rocketblock.bg_altin_tapinak", entitlement: "bg_altin_tapinak", nonConsumable: true, bgTheme: "altin_tapinak",        debugPrice: "₺49,99" },
   bg_kozmik:        { sku: "com.rocketblock.bg_kozmik",        entitlement: "bg_kozmik",        nonConsumable: true, bgTheme: "kozmik_nebula",        debugPrice: "₺49,99" },
   bg_lav:           { sku: "com.rocketblock.bg_lav",           entitlement: "bg_lav",           nonConsumable: true, bgTheme: "lav_kalesi",           debugPrice: "₺49,99" },
-  bg_ejderha_dagi:  { sku: "com.rocketblock.bg_ejderha_dagi",  entitlement: "bg_ejderha_dagi",  nonConsumable: true, bgTheme: "ejderha_dagi_magarasi",debugPrice: "₺49,99" }
+  bg_ejderha_dagi:  { sku: "com.rocketblock.bg_ejderha_dagi",  entitlement: "bg_ejderha_dagi",  nonConsumable: true, bgTheme: "ejderha_dagi_magarasi",debugPrice: "₺49,99" },
+  // Board themes (8 designs; ids match boards.json)
+  board_royal:   { sku: "com.rocketblock.board_royal",   entitlement: "board_royal",   nonConsumable: true, boardTheme: "royal_velvet",  badgeKey: "badgeNew", debugPrice: "₺29,99" },
+  board_stone:   { sku: "com.rocketblock.board_stone",   entitlement: "board_stone",   nonConsumable: true, boardTheme: "stone_keep",    badgeKey: "badgeNew", debugPrice: "₺29,99" },
+  board_ice:     { sku: "com.rocketblock.board_ice",     entitlement: "board_ice",     nonConsumable: true, boardTheme: "ice_palace",    badgeKey: "badgeNew", debugPrice: "₺29,99" },
+  board_lava:    { sku: "com.rocketblock.board_lava",    entitlement: "board_lava",    nonConsumable: true, boardTheme: "lava_core",     badgeKey: "badgeNew", debugPrice: "₺29,99" },
+  board_forest:  { sku: "com.rocketblock.board_forest",  entitlement: "board_forest",  nonConsumable: true, boardTheme: "forest",         badgeKey: "badgeNew", debugPrice: "₺29,99" },
+  board_neon:    { sku: "com.rocketblock.board_neon",    entitlement: "board_neon",    nonConsumable: true, boardTheme: "neon_arcade",   badgeKey: "badgeNew", debugPrice: "₺29,99" },
+  board_sky:     { sku: "com.rocketblock.board_sky",     entitlement: "board_sky",     nonConsumable: true, boardTheme: "sky_glass",     badgeKey: "badgeNew", debugPrice: "₺29,99" },
+  boards_all:    { sku: "com.rocketblock.boards_all",    entitlement: "boards_all",    nonConsumable: true, boardsBundle: true,      badgeKey: "badgeBestValue", debugPrice: "₺129,99" }
 };
 
 export function signReceipt(sku, ts, token){

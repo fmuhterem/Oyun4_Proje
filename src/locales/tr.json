@@ -153,5 +153,10 @@
   "linesLabel": "Satır",
   "earnedGoldLabel": "Kazanılan",
   "continueOfferDesc": "Reklam izle, 3 satır temizlensin ve devam et!",
-  "continuePackDesc": "4 satır aç + Çekiç, Döndür ve Pençe!"
+  "continuePackDesc": "4 satır aç + Çekiç, Döndür ve Pençe!",
+  "tabBoards": "Tahtalar",
+  "rentRemain": "Kalan: {h}sa {m}dk",
+  "foreverBadge": "Sınırsız",
+  "boardsAllName": "Tüm Tahtalar Paketi",
+  "boardsAllDesc": "7 tahta temasının tamamını kalıcı açar"
 }

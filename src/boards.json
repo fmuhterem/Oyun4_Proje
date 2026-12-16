@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "boards": [
+    {
+      "id": "gold_classic", "ad": "Altın Klasik", "adEn": "Gold Classic",
+      "erisim": "free", "swatch": "#FFC800",
+      "frame": "#ffffff", "accent": "#ffffff", "dark": "#ffffff", "crystal": "#7ae8ff",
+      "cellBg": "#1c2852",
+      "cellA": ["#2d3e72", "#364982", "#384c87", "#425899"],
+      "cellB": ["#33467d", "#3e5391", "#405696", "#4a62a8"],
+      "lip": "rgba(120,156,245,0.34)", "inner": "rgba(12,18,46,0.48)", "ao": "rgba(10,16,44,0.55)",
+      "glow": "#263875", "spec": "#3a528f"
+    },
+    {
+      "id": "royal_velvet", "ad": "Kraliyet Mor Kadife", "adEn": "Royal Velvet",
+      "erisim": "rent", "iapProductId": "com.rocketblock.board_royal", "swatch": "#B06CF5",
+      "frame": "#d9b8ff", "accent": "#f0d8ff", "dark": "#7a3fd1", "crystal": "#e6ccff",
+      "cellBg": "#241640",
+      "cellA": ["#3a2560", "#452a75", "#472c7d", "#52338c"],
+      "cellB": ["#452e78", "#50358e", "#523a94", "#5e429f"],
+      "lip": "rgba(214,178,255,0.36)", "inner": "rgba(20,10,44,0.5)", "ao": "rgba(18,8,40,0.6)",
+      "glow": "#4a2380", "spec": "#8a5adf"
+    },
+    {
+      "id": "stone_keep", "ad": "Taş Kale", "adEn": "Stone Keep",
+      "erisim": "rent", "iapProductId": "com.rocketblock.board_stone", "swatch": "#9AA3AD",
+      "frame": "#c8cdd4", "accent": "#e8ecf1", "dark": "#5c636d", "crystal": "#9fd8ff",
+      "cellBg": "#23262c",
+      "cellA": ["#33383f", "#3d434c", "#3f464f", "#4a505a"],
+      "cellB": ["#3c424b", "#474e58", "#49505b", "#545b66"],
+      "lip": "rgba(210,220,235,0.30)", "inner": "rgba(14,16,20,0.55)", "ao": "rgba(12,14,18,0.62)",
+      "glow": "#2e3440", "spec": "#7d8794"
+    },
+    {
+      "id": "ice_palace", "ad": "Buz Sarayı", "adEn": "Ice Palace",
+      "erisim": "rent", "iapProductId": "com.rocketblock.board_ice", "swatch": "#9FD8FF",
+      "frame": "#eaf7ff", "accent": "#ffffff", "dark": "#6fb7e8", "crystal": "#bff0ff",
+      "cellBg": "#16344e",
+      "cellA": ["#1e4a6b", "#285480", "#2a5a86", "#32639a"],
+      "cellB": ["#245a80", "#2f6496", "#316a9c", "#3a74b0"],
+      "lip": "rgba(200,240,255,0.40)", "inner": "rgba(8,24,40,0.5)", "ao": "rgba(6,20,36,0.6)",
+      "glow": "#1d4d74", "spec": "#9fd8ff"
+    },
+    {
+      "id": "lava_core", "ad": "Lav Çekirdeği", "adEn": "Lava Core",
+      "erisim": "rent", "iapProductId": "com.rocketblock.board_lava", "swatch": "#FF6A2A",
+      "frame": "#3a2620", "accent": "#ffb066", "dark": "#1c1210", "crystal": "#ff8a3d",
+      "cellBg": "#2a1210",
+      "cellA": ["#3d1a14", "#4a2018", "#4c221a", "#5a2a20"],
+      "cellB": ["#4a2018", "#572820", "#592a22", "#683428"],
+      "lip": "rgba(255,150,80,0.38)", "inner": "rgba(20,6,4,0.55)", "ao": "rgba(16,4,3,0.62)",
+      "glow": "#7a2410", "spec": "#ff7a30"
+    },
+    {
+      "id": "forest", "ad": "Ormanlık", "adEn": "Forest",
+      "erisim": "rent", "iapProductId": "com.rocketblock.board_forest", "swatch": "#6FBF5A",
+      "frame": "#a8d8a0", "accent": "#d8f0c8", "dark": "#5a4a2e", "crystal": "#ffe08a",
+      "cellBg": "#1d2e1a",
+      "cellA": ["#243a20", "#2c4528", "#2e482a", "#385234"],
+      "cellB": ["#2c4528", "#35512e", "#375430", "#41603a"],
+      "lip": "rgba(190,235,160,0.34)", "inner": "rgba(10,20,8,0.5)", "ao": "rgba(8,16,6,0.6)",
+      "glow": "#2e5222", "spec": "#8fc46a"
+    },
+    {
+      "id": "neon_arcade", "ad": "Neon Arcade", "adEn": "Neon Arcade",
+      "erisim": "rent", "iapProductId": "com.rocketblock.board_neon", "swatch": "#FF3DF0",
+      "frame": "#2a2a4a", "accent": "#00e5ff", "dark": "#12122a", "crystal": "#ff3df0",
+      "cellBg": "#0e0e22",
+      "cellA": ["#181838", "#1e1e42", "#202046", "#262652"],
+      "cellB": ["#1e1e42", "#24244e", "#262652", "#2c2c5e"],
+      "lip": "rgba(0,229,255,0.34)", "inner": "rgba(4,4,16,0.6)", "ao": "rgba(3,3,12,0.65)",
+      "glow": "#141448", "spec": "#00e5ff"
+    },
+    {
+      "id": "sky_glass", "ad": "Gökyüzü Camı", "adEn": "Sky Glass",
+      "erisim": "rent", "iapProductId": "com.rocketblock.board_sky", "swatch": "#7EC8FF",
+      "frame": "#dff2ff", "accent": "#ffffff", "dark": "#5a9fd0", "crystal": "#bfe6ff",
+      "cellBg": "#1a3a5c",
+      "cellA": ["#22507a", "#2a5c8c", "#2c6292", "#366aa4"],
+      "cellB": ["#2a5c8c", "#35669e", "#376ca4", "#4176b6"],
+      "lip": "rgba(190,230,255,0.38)", "inner": "rgba(8,22,38,0.5)", "ao": "rgba(6,18,32,0.6)",
+      "glow": "#24517c", "spec": "#8fd0ff"
+    }
+  ]
+}

@@ -7,7 +7,9 @@ import { ADMOB_CONFIG, getAdUnitId } from "./admob_config.js";
 import { analytics, ev, RC } from "./analytics.js";
 import { GAME_CONFIG } from "./game_config.js";
 import ECONOMY from "./economy.json";
+import BOARDS_DATA from "./boards.json";
 export { IAP_PRODUCTS, ECONOMY };
+export const BOARD_DEFS = BOARDS_DATA.boards || [];
 
 export const BOOSTER_IDS = ["hammer", "undo", "rotate", "refresh", "dragonFire", "dragonClaw"];
 
@@ -66,6 +68,8 @@ export const save = {
   dragonPassClaims: [],
   wheelDay: "",
   noAds: false,
+  boardTheme: { selected: "gold_classic", owned: ["gold_classic"], all: false },
+  rent: { day: "", counts: {}, items: {} },
   consecLoss: { level: 0, count: 0 },
   gamesPlayed: 0,
   sessionsCount: 0,
@@ -260,17 +264,19 @@ export function resetSave(){
     dragonPass:false, dragonPassClaims:[], wheelDay:"", noAds:false, consecLoss:{level:0,count:0},
     _clockFloor:0, _econDay:"", dailyLoginDay:"", streakDay:0, streakLastClaimDay:"", streakDoubleDay:"",
     wheelFreeDay:"", wheelAdSpinsToday:0, lastGrandPrizeAt:0, adFreeUntil:0, freeBoostersToday:{},
-    adBoosterCountsToday:{}, dailyBonusDay:"", dailyChestDay:"", hasPurchased:false, gamesPlayed:0, sessionsCount:1, run:null
+    adBoosterCountsToday:{}, dailyBonusDay:"", dailyChestDay:"", hasPurchased:false, gamesPlayed:0, sessionsCount:1, run:null,
+    boardTheme:{selected:"gold_classic",owned:["gold_classic"],all:false}, rent:{day:"",counts:{},items:{}}
   });
   setLang(GAME_CONFIG.defaultLang || "tr"); persist(true);
 }
 export function getActiveSkin(){
-  if(save.rentedSkin) return save.rentedSkin;
-  if(save.activeSkin) return save.activeSkin;
+  if(save.rentedSkin && rentInfo("dragon", save.rentedSkin).active) return save.rentedSkin;
+  if(save.activeSkin && isSkinOwned(save.activeSkin)) return save.activeSkin;
   return save.vip ? "gold" : "ruby";
 }
 export function isSkinOwned(id){
   if(id === "ruby") return true;
+  if(rentInfo("dragon", id).active) return true; // active timed rental counts as usable
   if(id === "gold" && save.vip) return true;
   if(id === "crystal" && save.dragonPass && (save.dragonPassClaims||[]).includes(20)) return true;
   return Array.isArray(save.ownedSkins) && save.ownedSkins.includes(id);
@@ -290,11 +296,14 @@ export function selectSkin(id){
   return true;
 }
 export function rentSkin(id){
+  const r = rentItem("dragon", id);
+  if(!r.ok) return r;
   save.rentedSkin = id;
   persist();
+  return r;
 }
 export function clearRentedSkin(){
-  if(save.rentedSkin){ save.rentedSkin = null; persist(); }
+  if(save.rentedSkin && !rentInfo("dragon", save.rentedSkin).active){ save.rentedSkin = null; persist(); }
 }
 
 // ---------- Anti-Clock-Rollback + Daily Economy Reset (Item 4) ----------
@@ -603,40 +612,6 @@ export function bgThemeOwned(id, access){
   if(save.bgTheme.bgAll) return true;
   return Array.isArray(save.bgTheme.owned) && save.bgTheme.owned.includes(id);
 }
-export function bgThemeRentInfo(id){
-  const r = save.bgTheme && save.bgTheme.rent ? save.bgTheme.rent[id] : null;
-  if(!r) return { active:false, hoursLeft:0, totalHours:0 };
-  const end = r.start + r.hours * 3600_000;
-  const now = nowSecure();
-  return { active: now < end, hoursLeft: Math.max(0, (end - now) / 3600_000), totalHours: r.hours };
-}
-// +3h per rewarded ad, hard cap 24h accumulated per theme. Returns false when capped.
-export function rentBgTheme(id, hoursToAdd = 3, capHours = 24){
-  if(isClockTampered()) return false;
-  if(!save.bgTheme) save.bgTheme = { selected:"ejderha_dagi_magarasi", owned:["ejderha_dagi_magarasi","varsayilan_acik_mavi"], bgAll:false, rent:{}, _clockFloor:0 };
-  const now = nowSecure();
-  const r = save.bgTheme.rent[id];
-  const info = bgThemeRentInfo(id);
-  if(info.active){
-    const add = Math.min(hoursToAdd, capHours - info.totalHours);
-    if(add <= 0) return false;
-    // keep remaining time, append `add` hours, cap total accumulated at capHours
-    r.start = now - info.hoursLeft * 3600_000;
-    r.hours = Math.min(capHours, info.totalHours + add);
-    persist();
-    return true;
-  }
-  save.bgTheme.rent[id] = { start: now, hours: Math.min(capHours, hoursToAdd) };
-  persist();
-  return true;
-}
-export function ownBgTheme(id){
-  if(!save.bgTheme) save.bgTheme = { selected:"ejderha_dagi_magarasi", owned:["ejderha_dagi_magarasi","varsayilan_acik_mavi"], bgAll:false, rent:{}, _clockFloor:0 };
-  if(!Array.isArray(save.bgTheme.owned)) save.bgTheme.owned = ["ejderha_dagi_magarasi","varsayilan_acik_mavi"];
-  if(!save.bgTheme.owned.includes(id)) save.bgTheme.owned.push(id);
-  delete save.bgTheme.rent[id]; // owned beats rental
-  persist();
-}
 export function selectBgTheme(id){
   if(!save.bgTheme) return false;
   save.bgTheme.selected = id; persist(); return true;
@@ -656,10 +631,115 @@ export function bgThemeMeta(id){
   return _bgMetaCache.find(t => t.id === id) || null;
 }
 export function setBgThemeMeta(themes){ _bgMetaCache = themes || []; }
+
+// ---------- Unified Timed Rental (Item 1): +1h per rewarded ad, stackable, 24h cap/product, 8 ads/day/product ----------
+// save.rent = { day, counts:{}, items:{ "cat:id": {end, capEnd, adsDay, ads} } }
+// End times use nowSecure() (persisted clock floor) -> wall-clock rollback invalidates rentals.
+function _rentStore(){
+  if(!save.rent || typeof save.rent !== "object") save.rent = { day:"", counts:{}, items:{} };
+  if(!save.rent.items || typeof save.rent.items !== "object") save.rent.items = {};
+  if(!save.rent.counts || typeof save.rent.counts !== "object") save.rent.counts = {};
+  return save.rent;
+}
+function _rentCfg(){ return ECONOMY.rent || { hoursPerAd: 1, capHours: 24, dailyAdLimit: 8 }; }
+export function rentInfo(cat, id){
+  const cfg = _rentCfg();
+  const it = _rentStore().items[cat + ":" + id];
+  if(!it || !it.end) return { active:false, hoursLeft:0, end:0, adsLeft:cfg.dailyAdLimit };
+  const now = nowSecure();
+  const day = secureLocalDay();
+  const ads = it.adsDay === day ? (it.ads || 0) : 0;
+  return { active: now < it.end, hoursLeft: Math.max(0, (it.end - now) / 3600_000), end: it.end, adsLeft: Math.max(0, cfg.dailyAdLimit - ads) };
+}
+// +1h stacked on remaining time; hard cap = first-rent + capHours; per-product daily ad limit.
+// Returns { ok, reason } — reason: "clock" | "daily" | "cap".
+export function rentItem(cat, id){
+  if(isClockTampered()) return { ok:false, reason:"clock" };
+  const cfg = _rentCfg(), st = _rentStore();
+  const key = cat + ":" + id, day = secureLocalDay(), now = nowSecure();
+  let it = st.items[key];
+  if(!it) it = st.items[key] = { end:0, capEnd:0, adsDay:"", ads:0 };
+  if(it.adsDay !== day){ it.adsDay = day; it.ads = 0; }
+  if((it.ads || 0) >= cfg.dailyAdLimit) return { ok:false, reason:"daily" };
+  const active = it.end > now;
+  if(!active || it.capEnd <= now){
+    it.capEnd = now + cfg.capHours * 3600_000;
+    if(!active) it.end = now;
+  }
+  const roomH = Math.max(0, (it.capEnd - now) / 3600_000);
+  const addH = Math.min(cfg.hoursPerAd, roomH);
+  if(addH <= 0) return { ok:false, reason:"cap" };
+  it.end = Math.min((active ? it.end : now) + addH * 3600_000, it.capEnd);
+  it.ads = (it.ads || 0) + 1;
+  persist();
+  return { ok:true, hoursLeft:(it.end - now)/3600_000 };
+}
+export function rentUsedToday(cat, id){
+  const it = _rentStore().items[cat + ":" + id];
+  if(!it || it.adsDay !== secureLocalDay()) return 0;
+  return it.ads || 0;
+}
+// Legacy bg-theme rental bridge (old save.bgTheme.rent {start,hours} still readable)
+export function bgThemeRentInfo(id){
+  const nw = rentInfo("bg", id);
+  if(nw.end) return { active:nw.active, hoursLeft:nw.hoursLeft, totalHours:nw.hoursLeft, adsLeft:nw.adsLeft };
+  const r = save.bgTheme && save.bgTheme.rent ? save.bgTheme.rent[id] : null;
+  if(!r) return { active:false, hoursLeft:0, totalHours:0, adsLeft:_rentCfg().dailyAdLimit };
+  const end = r.start + r.hours * 3600_000;
+  const now = nowSecure();
+  return { active: now < end, hoursLeft: Math.max(0, (end - now) / 3600_000), totalHours: r.hours, adsLeft:_rentCfg().dailyAdLimit };
+}
+// +1h per rewarded ad (was +3h), stackable, 24h cap, 8/day — delegates to unified store.
+export function rentBgTheme(id){
+  return rentItem("bg", id);
+}
+export function ownBgTheme(id){
+  if(!save.bgTheme) save.bgTheme = { selected:"ejderha_dagi_magarasi", owned:["ejderha_dagi_magarasi","varsayilan_acik_mavi"], bgAll:false, rent:{}, _clockFloor:0 };
+  if(!Array.isArray(save.bgTheme.owned)) save.bgTheme.owned = ["ejderha_dagi_magarasi","varsayilan_acik_mavi"];
+  if(!save.bgTheme.owned.includes(id)) save.bgTheme.owned.push(id);
+  delete save.bgTheme.rent[id]; // owned beats rental
+  const st = _rentStore(); delete st.items["bg:" + id];
+  persist();
+}
+// ---------- Board themes (8 designs: 1 free + 7 rent/IAP, boards.json) ----------
+export function boardThemeOwned(id, erisim){
+  if(!save.boardTheme) return false;
+  if(erisim === "free") return true;
+  if(save.boardTheme.all) return true;
+  return Array.isArray(save.boardTheme.owned) && save.boardTheme.owned.includes(id);
+}
+export function boardThemeRentInfo(id){ return rentInfo("board", id); }
+export function rentBoardTheme(id){ return rentItem("board", id); }
+export function ownBoardTheme(id){
+  if(!save.boardTheme) save.boardTheme = { selected:"gold_classic", owned:["gold_classic"], all:false };
+  if(!Array.isArray(save.boardTheme.owned)) save.boardTheme.owned = ["gold_classic"];
+  if(!save.boardTheme.owned.includes(id)) save.boardTheme.owned.push(id);
+  const st = _rentStore(); delete st.items["board:" + id];
+  persist();
+}
+export function selectBoardTheme(id){
+  if(!save.boardTheme) return false;
+  save.boardTheme.selected = id; persist(); return true;
+}
+export function activeBoardThemeId(){
+  const sel = save.boardTheme && save.boardTheme.selected ? save.boardTheme.selected : "gold_classic";
+  const b = BOARD_DEFS.find(x => x.id === sel);
+  if(!b || b.erisim === "free" || boardThemeOwned(sel, b.erisim)) return sel;
+  if(boardThemeRentInfo(sel).active) return sel;
+  return "gold_classic";
+}
 // ---------- Block skins (10 distinct skins: free, gold, ad-rental + Play Billing IAP + vouchers!) ----------
-export function getBlockSkin(){ return save.rentedBlockSkin || save.blockSkin || "classic"; }
+export function blockSkinRentActive(id){ return rentInfo("block", id).active; }
+export function getBlockSkin(){
+  const r = save.rentedBlockSkin;
+  if(r && rentInfo("block", r).active) return r;
+  if(save.blockSkin && isBlockSkinOwned(save.blockSkin)) return save.blockSkin;
+  return "classic";
+}
 export function isBlockSkinOwned(id){
-  return id === "classic" || (Array.isArray(save.ownedBlockSkins) && save.ownedBlockSkins.includes(id));
+  if(id === "classic") return true;
+  if(rentInfo("block", id).active) return true; // active timed rental counts as usable
+  return Array.isArray(save.ownedBlockSkins) && save.ownedBlockSkins.includes(id);
 }
 export function unlockBlockSkin(id){
   if(!Array.isArray(save.ownedBlockSkins)) save.ownedBlockSkins = ["classic"];
@@ -676,11 +756,14 @@ export function selectBlockSkin(id){
   return true;
 }
 export function rentBlockSkin(id){
+  const r = rentItem("block", id);
+  if(!r.ok) return r;
   save.rentedBlockSkin = id;
   persist();
+  return r;
 }
 export function clearRentedBlockSkin(){
-  if(save.rentedBlockSkin){ save.rentedBlockSkin = null; persist(); }
+  if(save.rentedBlockSkin && !rentInfo("block", save.rentedBlockSkin).active){ save.rentedBlockSkin = null; persist(); }
 }
 export function unlockBlockSkinWithVouchers(id){
   const cost = ECONOMY.goldSinks?.voucherUnlockCost || 3;
@@ -1081,6 +1164,8 @@ export const iap = {
     if(def.noAds){ save.noAds = true; }
     if(def.bgTheme){ ownBgTheme(def.bgTheme); }
     if(def.bgBundle){ if(save.bgTheme) save.bgTheme.bgAll = true; }
+    if(def.boardTheme){ ownBoardTheme(def.boardTheme); }
+    if(def.boardsBundle){ if(save.boardTheme) save.boardTheme.all = true; persist(); }
     this._recordReceipt(p, token);
     ev.iapSuccess(def.sku, this.getLocalPrice(p));
     return true;
@@ -1192,6 +1277,8 @@ export const iap = {
       if(d.noAds) save.noAds = true;
       if(d.bgTheme) ownBgTheme(d.bgTheme);
       if(d.bgBundle && save.bgTheme) save.bgTheme.bgAll = true;
+      if(d.boardTheme) ownBoardTheme(d.boardTheme);
+      if(d.boardsBundle && save.boardTheme) save.boardTheme.all = true;
       if(r.p === "starter") save.starterBought = true;
     }
     persist(true);

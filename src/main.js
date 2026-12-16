@@ -25,6 +25,8 @@ import {
   fillPiggy, smashPiggy, ads, iap,
   bgThemeOwned, bgThemeRentInfo, bgThemeMeta, rentBgTheme, ownBgTheme,
   selectBgTheme, activeBgThemeId, nowSecure, isClockTampered,
+  BOARD_DEFS, boardThemeOwned, boardThemeRentInfo, rentBoardTheme, ownBoardTheme,
+  selectBoardTheme, activeBoardThemeId, rentInfo, rentUsedToday,
   canClaimDailyLogin, claimDailyLoginReward, hasAnyDailyNotification,
   getBoosterAdState, recordBoosterAdUse, calcRunGold, buyDragonFeedWithGold, openMysteryChestWithGold,
   EVO_STAGES, ensureEvo, feedDragonEvo
@@ -1413,6 +1415,9 @@ function saveRunSnapshot(){
     undoUsedThisRun, continueAdUsed, doubleCoinUsed,
     maxComboRun, runEvoXp, spaceOffersThisRun, ts: Date.now()
   };
+  // Move boundary: apply any rental expiries (board theme / skins) between moves, never mid-animation
+  syncBoardTheme(true);
+  syncRentalSkinsAtMoveBoundary();
   persist();
 }
 let _runSnapT = -10;
@@ -2702,12 +2707,16 @@ function toast(msg){
 // Replaces the old animated gradient/orb/star backdrop: ZERO CSS animations now —
 // the only backdrop cost is one static layer composite + a 250ms crossfade on theme change.
 initBgThemes();
+let _appliedBoardThemeId = null;
+let pendingBoardRevert = false;
+let _appliedDragonSkin = null;
+syncBoardTheme(); // Item 2: apply persisted board theme at boot (state==menu -> immediate)
 let pendingBgRevert = false;
 setInterval(() => {
   // Rental expiry: swap immediately outside gameplay; mid-game defer to next placement
   if(drag) return;
   if(state === "playing"){ if(!bgThemeStillValid()) pendingBgRevert = true; }
-  else tickBgTheme();
+  else { tickBgTheme(); syncBoardTheme(); }
   updateBgRentBadge();
 }, 1000);
 
@@ -3355,6 +3364,7 @@ function renderShop(){
       { id: "dragon",   lbl: t("tabDragon") },
       { id: "blocks",   lbl: t("tabBlocks") },
       { id: "bg",       lbl: t("tabBg") },
+      { id: "boards",   lbl: t("tabBoards") },
       { id: "packs",    lbl: t("tabPacks") }
     ];
     for (const d of defs) {
@@ -3451,11 +3461,13 @@ function renderShop(){
     for (const s of DRAGON_SKINS) {
       const owned = isSkinOwned(s.id);
       const sel = active === s.id;
+      const ri = rentInfo("dragon", s.id);
       const tile = document.createElement("div");
       tile.className = "skin-tile" + (sel ? " active" : "");
+      const stTxt = sel ? "✔ " + t("active") : owned ? "✔ " + t("owned") : ri.active ? "⏳ " + fmtRentLeft(ri.hoursLeft) : skinPrice.text;
       tile.innerHTML = `<div class="skin-orb" style="background:radial-gradient(circle at 35% 30%,#fff8,#fff0 30%,${s.swatch} 75%)"></div>
         <div class="skin-lbl">${getLang() === "tr" ? s.nameTr : s.nameEn}</div>
-        <div class="skin-st">${sel ? "✔ " + t("active") : owned ? "✔ " + t("owned") : skinPrice.text}</div>`;
+        <div class="skin-st">${stTxt}</div>`;
       safeClick(tile, () => openPreview("dragon", s.id));
       dg.appendChild(tile);
     }
@@ -3478,9 +3490,10 @@ function renderShop(){
     for (const s of SKIN_LIST) {
       const owned = isBlockSkinOwned(s.id);
       const sel = bActive === s.id;
+      const ri = rentInfo("block", s.id);
       const tile = document.createElement("div");
       tile.className = "skin-tile" + (sel ? " active" : "");
-      let stTxt = sel ? ("✔ " + t("active")) : (owned ? ("✔ " + t("owned")) : (s.access === "gold" ? `🪙 ${fmtNum(s.price)}` : premPrice.text));
+      let stTxt = sel ? ("✔ " + t("active")) : (owned ? ("✔ " + t("owned")) : (ri.active ? ("⏳ " + fmtRentLeft(ri.hoursLeft)) : (s.access === "gold" ? `🪙 ${fmtNum(s.price)}` : premPrice.text)));
       tile.innerHTML = `<div class="skin-orb" style="background:radial-gradient(circle at 32% 28%,#fff9,#fff0 32%,${s.swatch} 74%)"></div>
         <div class="skin-lbl">${t("bs_" + s.id)}</div>
         <div class="skin-st">${stTxt}</div>`;
@@ -3501,7 +3514,7 @@ function renderShop(){
       const isSel = sel === th.id;
       const tile = document.createElement("div");
       tile.className = "skin-tile" + (isSel ? " active" : "");
-      const status = isSel ? "✔ " + t("active") : (th.erisim === "free" ? t("free") : (owned ? "✔ " + t("owned") : (ri.active ? `⏳ ${Math.ceil(ri.hoursLeft)}h` : t("locked"))));
+      const status = isSel ? "✔ " + t("active") : (th.erisim === "free" ? t("free") : (owned ? "✔ " + t("owned") : (ri.active ? "⏳ " + fmtRentLeft(ri.hoursLeft) : t("locked"))));
       tile.innerHTML = `<div class="skin-orb" style="background:${th.onizleme || "#99c6ff"}"></div>
         <div class="skin-lbl">${getLang() === "tr" ? (th.ad || th.id) : (th.adEn || th.ad || th.id)}</div>
         <div class="skin-st">${status}</div>`;
@@ -3516,6 +3529,40 @@ function renderShop(){
     wrap.className = "shop-list";
     wrap.appendChild(makeShopRow("🎨", t("allThemesName"), t("allThemesDesc"),
       allOwned ? "✔ " + t("owned") : bPs.text, allOwned ? "slate" : "orange", allOwned || !bPs.ready, buyBgBundle, t("badgeBestValue")));
+    body.appendChild(wrap);
+    return;
+  }
+
+  if (shopTab === "boards") {
+    // Item 2: Board Themes tab — 8 designs, 1 free + rent(+1h/ad) or permanent IAP. ZERO gold.
+    const gridEl = document.createElement("div");
+    gridEl.className = "shop-grid3";
+    const sel = activeBoardThemeId();
+    const adReady = ads.isRewardedReady();
+    for (const b of BOARD_DEFS) {
+      const owned = boardThemeOwned(b.id, b.erisim);
+      const ri = boardThemeRentInfo(b.id);
+      const isSel = sel === b.id;
+      const tile = document.createElement("div");
+      tile.className = "skin-tile" + (isSel ? " active" : "");
+      const status = isSel ? "✔ " + t("active")
+        : (b.erisim === "free" ? t("free")
+        : (owned ? "✔ " + t("foreverBadge")
+        : (ri.active ? "⏳ " + fmtRentLeft(ri.hoursLeft) : t("locked"))));
+      tile.innerHTML = `<div class="skin-orb" style="background:radial-gradient(circle at 35% 30%,#fff8,#fff0 30%,${b.swatch} 75%)"></div>
+        <div class="skin-lbl">${getLang() === "tr" ? b.ad : (b.adEn || b.ad)}</div>
+        <div class="skin-st">${status}</div>`;
+      safeClick(tile, () => openPreview("board", b.id));
+      gridEl.appendChild(tile);
+    }
+    body.appendChild(gridEl);
+
+    const bPs = iap.getPriceState("boards_all");
+    const allOwned = !!(save.boardTheme && save.boardTheme.all);
+    const wrap = document.createElement("div");
+    wrap.className = "shop-list";
+    wrap.appendChild(makeShopRow("🟫", t("boardsAllName"), t("boardsAllDesc"),
+      allOwned ? "✔ " + t("foreverBadge") : bPs.text, allOwned ? "slate" : "orange", allOwned || !bPs.ready, buyBoardsBundle, t("badgeBestValue")));
     body.appendChild(wrap);
     return;
   }
@@ -3548,6 +3595,40 @@ function renderShop(){
   body.appendChild(list);
 }
 
+function fmtRentLeft(hoursLeft){
+  const h = Math.max(0, Math.floor(hoursLeft));
+  const m = Math.max(0, Math.floor((hoursLeft - h) * 60));
+  return t("rentRemain", { h, m });
+}
+function boardThemeIapKey(b){
+  return Object.keys(IAP_PRODUCTS).find(k => IAP_PRODUCTS[k].boardTheme === b.id) || null;
+}
+async function buyBoardsBundle(){
+  if (save.boardTheme && save.boardTheme.all) { toast("✔ " + t("owned")); return; }
+  const ok = await iap.buy("boards_all");
+  if(ok){
+    if(save.boardTheme) save.boardTheme.all = true;
+    persist(); syncBoardTheme(true); toast("✅ " + t("owned")); renderShop(); updateHUD();
+  } else {
+    toast(iap._lastError || "—");
+  }
+}
+// ---------- Board theme apply + rental-expiry revert (move-boundary safe) ----------
+function syncBoardTheme(force){
+  const want = activeBoardThemeId();
+  if(want === _appliedBoardThemeId){ pendingBoardRevert = false; return; }
+  if(state === "playing" && !force){ pendingBoardRevert = true; return; }
+  pendingBoardRevert = false;
+  _appliedBoardThemeId = want;
+  const def = BOARD_DEFS.find(b => b.id === want) || BOARD_DEFS[0];
+  if(boardAPI && boardAPI.setBoardTheme) boardAPI.setBoardTheme(def);
+}
+function syncRentalSkinsAtMoveBoundary(){
+  const bs = getBlockSkin();
+  if(bs !== skinId){ skinId = bs; clearBlockMatCacheSafe(); applyBoardSkinMaterials(); syncBoardBridges(); }
+  const ds = getActiveSkin();
+  if(ds !== _appliedDragonSkin){ applyDragonColor(); }
+}
 function makeShopRow(ic, name, desc, btnText, btnColor, disabled, onClick, badgeText = ""){
   const row = document.createElement("div");
   row.className = "shop-item";
@@ -3591,13 +3672,13 @@ function openBgPreview(id){
   const adReady = ads.isRewardedReady();
   btnRent.style.display = (th.erisim === "rent" && !owned && !rentable) ? "" : "none";
   btnRent.disabled = !adReady || isClockTampered();
-  btnRent.textContent = adReady ? `▶ ${t("watchAd")} · 3h` : `▶ ${t("notReady")}`;
+  btnRent.textContent = adReady ? `▶ ${t("watchAd")} · +1h` : `▶ ${t("notReady")}`;
   const iapKey = th.iapProductId ? Object.keys(IAP_PRODUCTS).find(k => IAP_PRODUCTS[k].sku === th.iapProductId) : null;
   const ps = iapKey ? iap.getPriceState(iapKey) : { text: "...", ready: false };
   btnBuy.style.display = (th.erisim !== "free" && !owned) ? "" : "none";
   btnBuy.disabled = !ps.ready;
   btnBuy.textContent = ps.ready ? `💎 ${t("buy")} (${ps.text})` : "...";
-  $("bp_status").textContent = isSel ? "✔ " + t("active") : owned ? "✔ " + t("owned") : rentable ? `⏳ ${Math.floor(ri.hoursLeft)}h ${Math.floor((ri.hoursLeft % 1) * 60)}m` : "";
+  $("bp_status").textContent = isSel ? "✔ " + t("active") : owned ? "✔ " + t("owned") : rentable ? "⏳ " + fmtRentLeft(ri.hoursLeft) : "";
   ScreenMgr.open("bgPreviewOverlay");
 }
 const closeBgModal = () => {
@@ -3621,14 +3702,14 @@ safeClick($("btnBgRent"), async () => {
   const id = bgPreviewId;
   const ok = await ads.showRewarded("bg_theme_rent_" + id);
   if(!ok){ toast(t("notReady")); return; }
-  const added = rentBgTheme(id, 3, 24);
-  if(added){
+  const rr = rentBgTheme(id);
+  if(rr.ok){
     selectBgTheme(id);
     closeBgModal();
     applyActiveTheme(); renderShop(); updateBgRentBadge();
-    toast("✔ 3h " + t("active"));
+    toast("✔ +1h " + t("active"));
   } else {
-    toast(t("dailyLimitReached"));
+    toast(rr.reason === "clock" ? t("clockError") : t("dailyLimitReached"));
   }
 });
 safeClick($("btnBgBuy"), async () => {
@@ -3676,19 +3757,42 @@ function openPreview(kind, id){
     const btnEq = $("btnSkinEquip"), btnBuy = $("btnSkinBuy"), btnRent = $("btnSkinRent");
     const owned = isSkinOwned(id);
     const sel = getActiveSkin() === id;
-    statusEl.textContent = sel ? "✔ " + t("active") : (owned ? "✔ " + t("owned") : "");
-    // Item 4: Premium dragon skins CANNOT be bought with gold -> Equip (if owned), else Ad Rent (1 game) or Play Billing IAP!
+    const dri = rentInfo("dragon", id);
+    statusEl.textContent = sel ? "✔ " + t("active") : owned ? "✔ " + t("owned") : dri.active ? "⏳ " + fmtRentLeft(dri.hoursLeft) : "";
+    // Item 4: Premium dragon skins CANNOT be bought with gold -> Equip (if owned/rented), else Ad Rent (+1h) or Play Billing IAP!
     btnEq.style.display = (owned && !sel) ? "" : "none";
     btnEq.textContent = "✔ " + t("equip");
     btnRent.style.display = (!owned && !sel) ? "" : "none";
-    btnRent.disabled = !adReady;
-    btnRent.textContent = adReady ? `▶ ${t("watchAd")} · 1` : `▶ ${t("notReady")}`;
+    btnRent.disabled = !adReady || dri.adsLeft <= 0;
+    btnRent.textContent = adReady ? `▶ ${t("watchAd")} · +1h` : `▶ ${t("notReady")}`;
     const ps = iap.getPriceState("skin_unlock");
     btnBuy.style.display = (!owned && !sel) ? "" : "none";
     btnBuy.disabled = !ps.ready;
     btnBuy.textContent = ps.ready ? `💎 ${t("buy")} (${ps.text})` : "...";
     const hex = parseInt(s.swatch.slice(1), 16);
     preview.showDragon(hex, id);
+  } else if (kind === "board") {
+    // Item 2: Board theme preview — same pooled single-renderer flow, live themed mini board + sample blocks
+    const b = BOARD_DEFS.find(x => x.id === id) || BOARD_DEFS[0];
+    $("sp_title").textContent = `🟫 ${isTr ? b.ad : (b.adEn || b.ad)}`;
+    $("dsRow").style.display = "flex";
+    $("bsRow").style.display = "none";
+    const owned = boardThemeOwned(b.id, b.erisim);
+    const sel = activeBoardThemeId() === b.id;
+    const bri = boardThemeRentInfo(b.id);
+    statusEl.textContent = sel ? "✔ " + t("active") : owned ? (b.erisim === "free" ? t("free") : "✔ " + t("foreverBadge")) : bri.active ? "⏳ " + fmtRentLeft(bri.hoursLeft) : "";
+    const btnEq = $("btnSkinEquip"), btnBuy = $("btnSkinBuy"), btnRent = $("btnSkinRent");
+    btnEq.style.display = ((owned || bri.active) && !sel) ? "" : "none";
+    btnEq.textContent = "✔ " + t("equip");
+    btnRent.style.display = (!owned && !sel) ? "" : "none";
+    btnRent.disabled = !adReady || bri.adsLeft <= 0;
+    btnRent.textContent = adReady ? `▶ ${t("watchAd")} · +1h` : `▶ ${t("notReady")}`;
+    const iapKey = boardThemeIapKey(b);
+    const ps = iapKey ? iap.getPriceState(iapKey) : { text: "...", ready: false };
+    btnBuy.style.display = (b.erisim !== "free" && !owned) ? "" : "none";
+    btnBuy.disabled = !ps.ready;
+    btnBuy.textContent = ps.ready ? `💎 ${t("buy")} (${ps.text})` : "...";
+    preview.showBoardTheme(b);
   } else {
     const s = SKIN_LIST.find(x => x.id === id) || SKIN_LIST[0];
     $("sp_title").textContent = `🧱 ${t("bs_" + s.id)}`;
@@ -3696,7 +3800,8 @@ function openPreview(kind, id){
     $("bsRow").style.display = "flex";
     const owned = isBlockSkinOwned(id);
     const sel = getBlockSkin() === id;
-    statusEl.textContent = sel ? "✔ " + t("active") : (owned ? "✔ " + t("owned") : "");
+    const bri = rentInfo("block", id);
+    statusEl.textContent = sel ? "✔ " + t("active") : owned ? "✔ " + t("owned") : bri.active ? "⏳ " + fmtRentLeft(bri.hoursLeft) : "";
     const btnEquip = $("btnBsEquip"), btnGold = $("btnBsGold"), btnVouch = $("btnBsVoucher"), btnAd = $("btnBsAd"), btnBuy = $("btnBsBuy");
     btnEquip.style.display = (owned && !sel) ? "" : "none";
     btnEquip.textContent = "✔ " + t("equip");
@@ -3714,8 +3819,8 @@ function openPreview(kind, id){
     btnVouch.textContent = `🎟️ ${t("voucherUnlock")} (${vHave}/${vNeed})`;
 
     btnAd.style.display = (!owned && !sel) ? "" : "none";
-    btnAd.disabled = !adReady;
-    btnAd.textContent = adReady ? `▶ ${t("rentOneGame")}` : `▶ ${t("notReady")}`;
+    btnAd.disabled = !adReady || bri.adsLeft <= 0;
+    btnAd.textContent = adReady ? `▶ ${t("watchAd")} · +1h` : `▶ ${t("notReady")}`;
 
     const ps = iap.getPriceState("block_skin_unlock");
     btnBuy.style.display = (!owned && s.access === "premium") ? "" : "none";
@@ -3735,22 +3840,54 @@ function closeSkinModal(){
 }
 
 safeClick($("btnSkinEquip"), () => {
-  if(previewKind !== "dragon" || !previewId) return;
-  if(isSkinOwned(previewId)){ selectSkin(previewId); afterSkinChange(); }
+  if(previewKind === "dragon" && previewId){
+    if(isSkinOwned(previewId)){ selectSkin(previewId); afterSkinChange(); }
+  } else if(previewKind === "board" && previewId){
+    const b = BOARD_DEFS.find(x => x.id === previewId);
+    if(b && (boardThemeOwned(b.id, b.erisim) || boardThemeRentInfo(b.id).active)){
+      selectBoardTheme(previewId); syncBoardTheme(true);
+      closeSkinModal(); renderShop(); updateHUD(); toast("✔ " + t("active"));
+    }
+  }
 });
 safeClick($("btnSkinRent"), async () => {
-  if(previewKind !== "dragon" || !previewId) return;
+  if(!previewId) return;
   if(!ads.isRewardedReady()){ toast(t("notReady")); return; }
-  const ok = await ads.showRewarded("dragon_skin_rent");
-  if(ok){ rentSkin(previewId); toast(t("adReward")); applyDragonColor(); closeSkinModal(); renderShop(); }
-  else toast(t("notReady"));
+  if(previewKind === "dragon"){
+    const ok = await ads.showRewarded("dragon_skin_rent");
+    if(ok){
+      const r = rentSkin(previewId);
+      if(r.ok){ toast(t("adReward")); applyDragonColor(); closeSkinModal(); renderShop(); }
+      else toast(r.reason === "clock" ? t("clockError") : t("dailyLimitReached"));
+    } else toast(t("notReady"));
+  } else if(previewKind === "board"){
+    const b = BOARD_DEFS.find(x => x.id === previewId);
+    if(!b || b.erisim === "free") return;
+    const ok = await ads.showRewarded("board_theme_rent_" + previewId);
+    if(!ok){ toast(t("notReady")); return; }
+    const r = rentBoardTheme(previewId);
+    if(r.ok){
+      selectBoardTheme(previewId); syncBoardTheme(true);
+      closeSkinModal(); renderShop(); updateHUD(); toast("✔ +1h " + t("active"));
+    } else toast(r.reason === "clock" ? t("clockError") : t("dailyLimitReached"));
+  }
 });
 safeClick($("btnSkinBuy"), async () => {
-  if(previewKind !== "dragon" || !previewId) return;
-  console.log(`[SHOP] dragon skin IAP clicked id=${previewId}`);
-  const ok = await iap.buy("skin_unlock");
-  if(ok){ unlockSkin(previewId); selectSkin(previewId); afterSkinChange(); toast("✅ " + t("owned")); }
-  else toast(iap._lastError || "—");
+  if(!previewId) return;
+  if(previewKind === "dragon"){
+    console.log(`[SHOP] dragon skin IAP clicked id=${previewId}`);
+    const ok = await iap.buy("skin_unlock");
+    if(ok){ unlockSkin(previewId); selectSkin(previewId); afterSkinChange(); toast("✅ " + t("owned")); }
+    else toast(iap._lastError || "—");
+  } else if(previewKind === "board"){
+    const b = BOARD_DEFS.find(x => x.id === previewId);
+    const key = b ? boardThemeIapKey(b) : null;
+    if(!key){ toast("—"); return; }
+    console.log(`[SHOP] board theme IAP clicked id=${previewId} key=${key}`);
+    const ok = await iap.buy(key);
+    if(ok){ ownBoardTheme(previewId); selectBoardTheme(previewId); syncBoardTheme(true); closeSkinModal(); renderShop(); updateHUD(); toast("✅ " + t("owned")); }
+    else toast(iap._lastError || "—");
+  }
 });
 safeClick($("btnBsEquip"), () => {
   if(previewKind !== "block" || !previewId) return;
@@ -3777,11 +3914,13 @@ safeClick($("btnBsAd"), async () => {
   if(!ads.isRewardedReady()){ toast(t("notReady")); return; }
   const ok = await ads.showRewarded("block_skin_rent_" + previewId);
   if(ok){
-    rentBlockSkin(previewId);
-    skinId = previewId;
-    clearBlockMatCacheSafe();
-    afterSkinChange();
-    toast("✅ " + t("adReward"));
+    const r = rentBlockSkin(previewId);
+    if(r.ok){
+      skinId = previewId;
+      clearBlockMatCacheSafe();
+      afterSkinChange();
+      toast("✅ " + t("adReward"));
+    } else toast(r.reason === "clock" ? t("clockError") : t("dailyLimitReached"));
   } else toast(t("notReady"));
 });
 safeClick($("btnBsBuy"), async () => {
@@ -3807,6 +3946,7 @@ function afterSkinChange(){
 }
 function applyDragonColor(){
   const skin = getActiveSkin();
+  _appliedDragonSkin = skin;
   const s = DRAGON_SKINS.find(x => x.id === skin) || DRAGON_SKINS[0];
   const hex = parseInt(s.swatch.slice(1), 16);
   voxelDragon.setTint(skin === DRAGON_SKINS[0].id ? 0xffffff : hex);

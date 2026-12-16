@@ -153,5 +153,10 @@
   "linesLabel": "Lines",
   "earnedGoldLabel": "Earned",
   "continueOfferDesc": "Watch an ad to clear 3 rows & keep playing!",
-  "continuePackDesc": "Clear 4 rows + Hammer, Rotate & Claw!"
+  "continuePackDesc": "Clear 4 rows + Hammer, Rotate & Claw!",
+  "tabBoards": "Boards",
+  "rentRemain": "Left: {h}h {m}m",
+  "foreverBadge": "Unlimited",
+  "boardsAllName": "All Boards Pack",
+  "boardsAllDesc": "Permanently unlocks all 7 board themes"
 }

@@ -9,6 +9,11 @@
   "boosterAdDailyLimitPerType": 5,
   "freeDailyBoosterCapPerType": 2,
   "undoPerGame": 3,
+  "rent": {
+    "hoursPerAd": 1,
+    "capHours": 24,
+    "dailyAdLimit": 8
+  },
   "dailyLoginBoosters": {
     "hammer": 1,
     "undo": 1,
