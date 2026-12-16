@@ -1,26 +1,60 @@
 package com.rocketblock.game;
 
-import android.content.pm.ApplicationInfo;
+import android.Manifest;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
-import android.webkit.WebView;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import androidx.activity.OnBackPressedCallback;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    private int testSlotCounter = 0;
+
+    private class NotifyBridge {
+        @JavascriptInterface
+        public void sendTestNow() {
+            final int slot = (testSlotCounter++) % 3;
+            runOnUiThread(() -> DailyNotifyReceiver.showRichNotification(MainActivity.this, slot));
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-            WebView.setWebContentsDebuggingEnabled(true); // chrome://inspect / CDP on debug builds only
-        }
         applyImmersiveFullscreen();
+
+        // Request POST_NOTIFICATIONS on Android 13+ and schedule 3x/day rich colored notifications
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this, new String[]{ Manifest.permission.POST_NOTIFICATIONS }, 1001);
+            }
+        }
+        DailyNotifyReceiver.scheduleDaily(this);
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().addJavascriptInterface(new NotifyBridge(), "AndroidNotify");
+        }
+
+        // Hardware Back Button -> notifies WebView JS (opens Pause menu during gameplay, closes modals if open)
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (getBridge() != null && getBridge().getWebView() != null) {
+                    getBridge().getWebView().evaluateJavascript(
+                        "window.__onAndroidBack && window.__onAndroidBack()",
+                        null
+                    );
+                }
+            }
+        });
     }
 
     @Override

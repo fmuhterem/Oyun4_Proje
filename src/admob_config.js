@@ -1,7 +1,7 @@
 // Centralized AdMob configuration with D1 retention protection & rewarded immunity.
 export const ADMOB_CONFIG = {
-  // Live AdMob IDs from Reklamİd.txt — set useTestIds=false for production builds
-  useTestIds: false,
+  // Development safety: ALWAYS keep useTestIds=true during dev/testing (never click live ads!)
+  useTestIds: true,
   test: {
     interstitial: "ca-app-pub-3940256099942544/1033173712",
     rewarded:     "ca-app-pub-3940256099942544/5224354917"

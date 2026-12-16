@@ -7,7 +7,8 @@ export { IAP_PRODUCTS };
 
 const KEY = "rocketblock_save_v1";
 const LEGACY_KEY = "gumballfarm_save_legacy";
-export const BOOSTER_PRICES = { hammer: 150, undo: 100, rotate: 80, refresh: 120, dragonFire: 0 };
+// Economy: ONLY Hammer & Refresh can be bought with Gold; Undo, Rotate & Dragon Fire are Rewarded Ad / IAP ONLY!
+export const BOOSTER_PRICES = { hammer: 150, undo: 0, rotate: 0, refresh: 120, dragonFire: 0 };
 
 export const DRAGON_SKINS = [
   { id: "ruby",     nameTr: "Yakut Ateş Ejderhası",      nameEn: "Ruby Fire Dragon",       descTr: "Klasik parlak ateş kırmızısı",        descEn: "Classic glossy fire ruby",        swatch: "#e6192e", goldCost: 0,    price: "FREE" },
@@ -22,7 +23,7 @@ export const save = {
   stars: {},          // level -> 1..3
   claimedChests: {},  // milestone (10,20,...) -> true
   gold: 250,
-  boosters: { hammer: 2, undo: 2, rotate: 2, refresh: 2, dragonFire: 0 },
+  boosters: { hammer: 2, undo: 2, rotate: 2, refresh: 2, dragonFire: 2 },
   village: [],        // built structure ids
   piggyFilled: false,
   piggyGold: 0,       // 0..3000 progress from play
@@ -60,8 +61,40 @@ export const save = {
   dragonPassClaims: [],       // claimed tier numbers 1..20
   wheelDay: "",               // YYYY-MM-DD of last free wheel spin
   noAds: false,               // mega pack: no forced ads (rewarded still allowed)
-  consecLoss: { level: 0, count: 0 } // consecutive losses on same level (rescue shield trigger)
+  consecLoss: { level: 0, count: 0 }, // consecutive losses on same level (rescue shield trigger)
+  gamesPlayed: 0,
+  tutDone: false,
+  gameMode: "endless",        // "endless" (main) | "evo" (Dragon Evolution Mode)
+  evo: { stage: 0, xp: 0, totalLines: 0 }
 };
+
+export const EVO_STAGES = [
+  { stage: 0, icon: "🥚", nameTr: "Ejderha Yumurtası", nameEn: "Dragon Egg",     needXp: 0,   nextXp: 30,  scale: 0.78, rewardGold: 0 },
+  { stage: 1, icon: "🐣", nameTr: "Yavru Ejderha",     nameEn: "Baby Dragon",    needXp: 30,  nextXp: 100, scale: 0.66, rewardGold: 100 },
+  { stage: 2, icon: "🦎", nameTr: "Genç Ejderha",      nameEn: "Young Dragon",   needXp: 100, nextXp: 240, scale: 0.82, rewardGold: 200 },
+  { stage: 3, icon: "🐉", nameTr: "Alev Ejderhası",    nameEn: "Blaze Dragon",   needXp: 240, nextXp: 480, scale: 0.96, rewardGold: 350 },
+  { stage: 4, icon: "👑", nameTr: "Kral Ejderha",      nameEn: "Emperor Dragon", needXp: 480, nextXp: 480, scale: 1.12, rewardGold: 600 }
+];
+
+export function ensureEvo(){
+  if (!save.evo) save.evo = { stage: 0, xp: 0, totalLines: 0 };
+  return save.evo;
+}
+export function feedDragonEvo(linesCleared, isCombo = false){
+  const e = ensureEvo();
+  const prevStage = e.stage;
+  const xpGained = linesCleared * 10 + (isCombo ? 8 : 0);
+  e.xp += xpGained;
+  e.totalLines += linesCleared;
+  let leveledUp = false;
+  while (e.stage < EVO_STAGES.length - 1 && e.xp >= EVO_STAGES[e.stage].nextXp) {
+    e.stage++;
+    leveledUp = true;
+    save.gold += EVO_STAGES[e.stage].rewardGold;
+  }
+  persist();
+  return { leveledUp, prevStage, newStage: e.stage, xpGained, info: EVO_STAGES[e.stage] };
+}
 
 export function load(){
   try{
@@ -70,6 +103,12 @@ export function load(){
   }catch(e){}
   setLang(save.lang && LANGS.includes(save.lang) ? save.lang : "en");
   save.sessionStartAt = Date.now(); // fresh session — D1 grace window starts now
+  // Ensure every player starts with at least 2 Dragon Fire charges!
+  if (!save._dfireStartV2) {
+    save._dfireStartV2 = true;
+    save.boosters.dragonFire = Math.max(save.boosters.dragonFire || 0, 2);
+    persist();
+  }
 }
 // Debounced async persistence: prevents synchronous localStorage disk I/O from stalling UI thread during active match/explosions!
 let _persistTimer = null;
@@ -92,7 +131,7 @@ export function resetSave(){
   localStorage.removeItem(KEY); localStorage.removeItem(LEGACY_KEY);
   Object.assign(save, {
     unlockedLevel:1, stars:{}, claimedChests:{}, gold:250,
-    boosters:{hammer:2,undo:2,rotate:2,refresh:2,dragonFire:0}, village:[], piggyFilled:false,
+    boosters:{hammer:2,undo:2,rotate:2,refresh:2,dragonFire:2}, village:[], piggyFilled:false,
     piggyGold:0, vip:false, starterBought:false, unlimitedUntil:0, lastVipGiftDay:"",
     bestScore:0, blockSkin:"classic", ownedBlockSkins:["classic"],
     receipts:[], sound:true, music:true, haptics:true, lives:5, nextLifeAt:0, lang:"en", lastInterstitialAt:0,
@@ -375,6 +414,16 @@ export const ads = {
     this.preloadRewarded();
     this.preloadInterstitial();
   },
+  async openPrivacyOptions(){
+    const c = this._cap();
+    if (c) {
+      try {
+        if (c.showPrivacyOptionsForm) { await c.showPrivacyOptionsForm(); return true; }
+        if (c.showConsentForm) { await c.showConsentForm(); return true; }
+      } catch (_) {}
+    }
+    return false;
+  },
   // D1-protected smart interstitial gating:
   // - Never for VIP players
   // - Never on levels 1..6, never in the first 90s of a session
@@ -401,11 +450,13 @@ export const ads = {
     const c = this._cap();
     const adId = getAdUnitId("interstitial");
     if(c){
+      window.__adOpen = true;
       try{
         if(!this._interstitialReady) await c.prepareInterstitial({ adId });
         this._interstitialReady = false;
         await c.showInterstitial();
       }catch(e){ this._interstitialReady = false; return false; }
+      finally { window.__adOpen = false; }
     } else {
       await new Promise(r=>setTimeout(r,450)); // quick web demo simulation
     }
@@ -432,6 +483,8 @@ export const ads = {
     const adId = getAdUnitId("rewarded");
     let ok = false;
     if(c){
+      // Completely pause WebGL rendering while AdMob video plays so the ad NEVER freezes!
+      window.__adOpen = true;
       try{
         if(!this._rewardedReady){
           await c.prepareRewardVideoAd({ adId });
@@ -459,6 +512,7 @@ export const ads = {
         // Immediately preload the next rewarded ad in the background for instant future taps!
         setTimeout(() => this.preloadRewarded(), 300);
       }catch(e){ ok = false; this._rewardedReady = false; setTimeout(() => this.preloadRewarded(), 1500); }
+      finally { window.__adOpen = false; }
     } else {
       await new Promise(r=>setTimeout(r,650)); // web demo simulation
       ok = true;

@@ -11,9 +11,10 @@ import {
   CELL, IS_MOBILE_GPU, clearBlockMatCache, applyStudioEnvironment, blockMat, blockTopMat
 } from "./world.js";
 import { makePieceMesh, makeBlockMesh, makeRocketBlock, setRocketBlockSkin, getMergedPieceGeo, SKIN_LIST } from "./pieces.js";
+import { createVoxelDragon } from "./dragon_voxel.js";
 import {
-  SIZE, SHAPES, BLOCK_COLORS, makeTray, rotateCells, dims, emptyGrid, canPlace,
-  hasAnyMove, findClears, scoreFor, crush3x3, clearRandom
+  SIZE, SHAPES, BLOCK_COLORS, makeTray, makeSmartTray, findBestHintMove, rotateCells, dims, emptyGrid, canPlace,
+  hasAnyMove, findClears, scoreFor, crush3x3, clearRandom, isGridEmpty, gridDangerLevel
 } from "./blocks.js";
 import {
   save, persist, resetSave, addGold, addBooster, useBooster, buyBooster,
@@ -21,15 +22,15 @@ import {
   rentSkin, clearRentedSkin, getBlockSkin, isBlockSkinOwned, unlockBlockSkin,
   selectBlockSkin, fillPiggy, smashPiggy, ads, iap,
   bgThemeOwned, bgThemeRentInfo, bgThemeMeta, rentBgTheme, ownBgTheme,
-  selectBgTheme, activeBgThemeId, nowSecure
+  selectBgTheme, activeBgThemeId, nowSecure,
+  EVO_STAGES, ensureEvo, feedDragonEvo
 } from "./save.js";
 import {
   initBgThemes, applyBgTheme, applyActiveTheme, previewBgTheme, previewBgThemeEnd,
   isPreviewing, listBgThemes, getBgTheme, getBgBundle, tickBgTheme,
-  bgThemeStillValid, appliedBgId, setBgApplyHook
+  bgThemeStillValid, appliedBgId
 } from "./bgthemes.js";
-import { createThemeEnv, renderThemeThumb } from "./themelib.js";
-import { initAudio, sfx, setMuted } from "./audio.js";
+import { initAudio, prebakeAudio, sfx, setMuted, haptic } from "./audio.js";
 import { analytics, ev } from "./analytics.js";
 import { t, setLang, getLang, LANGS } from "./i18n.js";
 import { IAP_PRODUCTS } from "./iap_config.js";
@@ -67,9 +68,7 @@ const lights = makeLights(scene);
 const backdrop = buildGameBackdrop(scene);
 const village = buildVillage(scene);
 const boardAPI = buildBoard(scene);
-// Procedural 3D diorama backdrop (one WebGL context, merged vertex-colored geo)
-const themeEnv = createThemeEnv(scene);
-setBgApplyHook(id => themeEnv.applyTheme(id));
+// Clean CSS gradient background themes directly managed by bgthemes.js (0 WebGL meshes, 0ms instant swap!)
 const rocketParticles = new RocketParticlePool(scene);
 const dragonMelt = new DragonFireMelt(scene, { smoke: rocketParticles, flame: rocketParticles });
 const lineBurst = new LineClearBurstPool(scene);
@@ -80,6 +79,22 @@ let trayBusy = false;
 const hammerSquash = { r: -1, c: -1, sxz: 1, sy: 1 };
 const BOARD_Z = 0.0, BOARD_Y = 0.32;
 boardAPI.group.position.set(0, BOARD_Y, BOARD_Z);
+// Procedural Voxel LEGO Dragon perched directly ON TOP of the gold frame rails + full 360° aerial roaming!
+const voxelDragon = createVoxelDragon(scene);
+voxelDragon.group.scale.setScalar(0.92);
+{
+  const halfB = (SIZE * CELL) * 0.5;
+  const railZ = halfB + CELL * 0.36;
+  const railX = halfB + CELL * 0.36;
+  const perchY = BOARD_Y + 0.24;
+  voxelDragon.setPerches([
+    { x: -1.85, y: perchY, z: -railZ, ry:  0.22 }, // Top-left gold rail
+    { x:  0.00, y: perchY, z: -railZ, ry:  0.00 }, // Top-center gold rail (start)
+    { x:  1.85, y: perchY, z: -railZ, ry: -0.22 }, // Top-right gold rail
+    { x: -railX, y: perchY, z: -1.10, ry:  1.28 }, // Left-upper gold rail
+    { x:  railX, y: perchY, z: -1.10, ry: -1.28 }  // Right-upper gold rail
+  ], 1);
+}
 
 const GAME_TGT_V = new THREE.Vector3(0, -0.05, BOARD_Z + 1.05);
 const MENU_TGT_V = new THREE.Vector3(0, 0.0, BOARD_Z + 0.55);
@@ -203,9 +218,9 @@ function worldToCell(x, z){
 }
 
 // ---------------- tray pieces ----------------
-// Platform lid top surface sits at BOARD_Y - 0.10 + 0.095 = BOARD_Y - 0.005 -> pieces rest cleanly ON TOP!
+// Cleanly seated right on top of the bright sapphire-periwinkle tray platforms with a soft contact shadow!
 function padWorld(i){
-  return new THREE.Vector3(PAD_LOCAL[i].x, BOARD_Y + 0.005, PAD_LOCAL[i].z + BOARD_Z);
+  return new THREE.Vector3(PAD_LOCAL[i].x, BOARD_Y + 0.028, PAD_LOCAL[i].z + BOARD_Z);
 }
 function buildTrayPiece(piece, i, fromHatch = false, staggerOrder = i){
   clearTrayObj(i);
@@ -214,22 +229,25 @@ function buildTrayPiece(piece, i, fromHatch = false, staggerOrder = i){
   const g = new THREE.Group();
   const inner = makePieceMesh(piece, skinId);
   const { w, h } = dims(piece.cells);
-  // Generous scale filling ~84% of the 1.26-unit slot so 2x2 LEGO studs are razor-sharp even in the tray!
-  const fit = Math.min(0.74, 1.44 / Math.max(w, h, 1.6));
+  // Chunky, crisp scale filling ~90% of the tray slot so vivid colors & 2x2 LEGO studs shine clearly!
+  const fit = Math.min(0.84, 1.62 / Math.max(w, h, 1.5));
   inner.scale.setScalar(fit);
-  g.add(inner);
+  // Subtle contact shadow grounding each tray piece on the pad
+  const sh = new THREE.Mesh(CONTACT_SHADOW_GEO, CONTACT_SHADOW_MAT);
+  sh.position.y = 0.004;
+  sh.scale.set(Math.max(0.95, w * fit * 0.92), 1, Math.max(0.95, h * fit * 0.92));
+  g.add(sh, inner);
   const p = padWorld(i);
   g.position.set(p.x, fromHatch ? p.y - 0.72 : p.y, p.z);
   BOARD_GRP.add(g);
   trayObjs[i] = { group: g, inner, piece, fit, baseY: p.y, rising: fromHatch };
   if(fromHatch){
     g.scale.setScalar(0.42);
-    // Clean rise from dark pit (~380ms, ease-out-back, 70ms stagger — NO white light effects!)
     const tl = gsap.timeline({ delay: staggerOrder * 0.07, onUpdate: markDirty, onComplete: () => { if(trayObjs[i]) trayObjs[i].rising = false; markDirty(); } });
     tl.to(g.position, { y: p.y, duration: 0.38, ease: "back.out(1.65)" }, 0);
     tl.to(g.scale,    { x: 1, y: 1, z: 1, duration: 0.36, ease: "back.out(1.65)" }, 0);
   } else {
-    gsap.fromTo(g.scale, { x: 0.01, y: 0.01, z: 0.01 }, { x: 1, y: 1, z: 1, duration: 0.28, ease: "back.out(1.8)", onUpdate: markDirty });
+    gsap.fromTo(g.scale, { x: 0.01, y: 0.01, z: 0.01 }, { x: 1, y: 1, z: 1, duration: 0.24, ease: "back.out(1.75)", onUpdate: markDirty });
   }
 }
 function clearTrayObj(i){
@@ -238,46 +256,51 @@ function clearTrayObj(i){
 function rebuildTray(){
   for(let i = 0; i < 3; i++) buildTrayPiece(tray[i], i, false, i);
 }
-function refillTray(indices = [0, 1, 2]){
-  const nt = makeTray();
-  trayBusy = true;
+function refillTray(indices = [0, 1, 2], guaranteedFit = false){
+  const generous = (save.gamesPlayed || 0) < 3 || score < 1400;
+  const nt = makeSmartTray(grid, score, guaranteedFit, generous);
+  // NEVER block player from grabbing rising pieces! Populate tray IMMEDIATELY so player can snatch pieces mid-rise with 0ms wait!
+  trayBusy = false;
   sfx.hatch();
+  indices.forEach((padIdx, order) => {
+    tray[padIdx] = nt[padIdx];
+    buildTrayPiece(tray[padIdx], padIdx, true, order);
+  });
   boardAPI.animatePadsOpen(
+    null,
     () => {
-      indices.forEach((padIdx, order) => {
-        tray[padIdx] = nt[padIdx];
-        buildTrayPiece(tray[padIdx], padIdx, true, order);
-      });
-    },
-    () => {
-      trayBusy = false;
-      if(state === "playing" && !hasAnyMove(grid, tray)) gameOver();
+      if(state === "playing" && !hasAnyMove(grid, tray)) triggerRescueOrGameOver();
     },
     indices
   );
+  updateDangerState(false);
 }
 
 // ---------------- Instanced 8x8 Board Renderer (ENTIRE 8x8 board = ONLY 6 draw calls!) ----------------
 const _bDummy = new THREE.Object3D();
 const _bCol = new THREE.Color();
 function makeInstMat(skin, isStud){
-  // Fast MeshStandardMaterial with vertexColors:true (darker shaded sides + crisp dark stud collar!)
+  // Ultra-fast glossy Color Block Jam Phong shader (3x faster on Mali-G51, razor-sharp highlights, vivid colors!)
   switch(skin){
-    case "neon":    return new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, emissive: 0x333333, emissiveIntensity: 0.4, roughness: 0.18, metalness: 0.05 });
-    case "diamond": return new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.08, metalness: 0.25, envMapIntensity: 1.2 });
-    case "gold":    return new THREE.MeshStandardMaterial({ color: 0xffd24a, vertexColors: true, roughness: 0.18, metalness: 0.85, envMapIntensity: 1.1 });
-    case "lava":    return new THREE.MeshStandardMaterial({ color: 0xff5a1a, vertexColors: true, emissive: 0xff2200, emissiveIntensity: 0.55, roughness: 0.24, metalness: 0.05 });
-    case "sugar":   return new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.40, metalness: 0.0, envMapIntensity: 0.5 });
-    default:        return new THREE.MeshStandardMaterial({
-      color: 0xffffff, vertexColors: true, roughness: isStud ? 0.18 : 0.26, metalness: 0.06, envMapIntensity: isStud ? 1.15 : 0.95
+    case "neon":    return new THREE.MeshPhongMaterial({ color: 0xffffff, vertexColors: true, emissive: 0x3a3a3a, emissiveIntensity: 0.42, shininess: 165, specular: 0xc8d8ff });
+    case "diamond": return new THREE.MeshPhongMaterial({ color: 0xffffff, vertexColors: true, shininess: 220, specular: 0xffffff, emissive: 0x1a263a, emissiveIntensity: 0.16 });
+    case "gold":    return new THREE.MeshPhongMaterial({ color: 0xffd24a, vertexColors: true, shininess: 185, specular: 0xfff4c2, emissive: 0x3a2400, emissiveIntensity: 0.22 });
+    case "lava":    return new THREE.MeshPhongMaterial({ color: 0xff5a1a, vertexColors: true, emissive: 0xff2200, emissiveIntensity: 0.55, shininess: 120, specular: 0xffc078 });
+    case "sugar":   return new THREE.MeshPhongMaterial({ color: 0xffffff, vertexColors: true, shininess: 48, specular: 0x808080 });
+    default:        return new THREE.MeshPhongMaterial({
+      color: 0xffffff, vertexColors: true,
+      shininess: isStud ? 175 : 135,
+      specular: new THREE.Color(isStud ? 0xb8c4da : 0x9aa6bc),
+      emissive: new THREE.Color(0x141824),
+      emissiveIntensity: 0.14
     });
   }
 }
 function makeBoardInst(geo, mat, cap, shadow = true){
   const im = new THREE.InstancedMesh(geo, mat, cap);
   im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  im.castShadow = shadow;
-  im.receiveShadow = shadow;
+  im.castShadow = !IS_MOBILE_GPU && shadow;
+  im.receiveShadow = !IS_MOBILE_GPU && shadow;
   im.frustumCulled = false;
   im.count = 0;
   _bCol.setHex(0xffffff);
@@ -387,29 +410,23 @@ function clearBoardMeshes(){
 }
 let animCellCount = 0;
 function addCellMesh(c, r, colorIdx){
-  cellAnimScale[r][c] = 0.05;
-  animCellCount++;
-  gsap.to(cellAnimScale[r], {
-    [c]: 1, duration: 0.22, ease: "back.out(2.2)",
-    onUpdate: syncBoardBridges,
-    onComplete: () => {
-      animCellCount = Math.max(0, animCellCount - 1);
-      // "Sit" settle: brief squash-stretch rebound (~140ms) as the block lands
-      cellSquashY[r][c] = 1.16;
-      gsap.to(cellSquashY[r], {
-        [c]: 1, duration: 0.14, ease: "power2.out",
-        onUpdate: syncBoardBridges
-      });
-      syncBoardBridges();
-    }
-  });
+  // ZERO-LAG instant snap placement (eliminates 200+ syncBoardBridges + shadowMap re-bake stutters on every drop!)
+  cellAnimScale[r][c] = 1;
+  cellSquashY[r][c] = 1;
 }
 function removeCellMesh(c, r){
   cellAnimScale[r][c] = 1;
 }
 
 // ---------------- Pooled Line-Clear Fast Wave-Rise & Peak Burst (ZERO GSAP allocations per burst!) ----------------
+// Pre-allocated rocket pool permanently attached to scene (ZERO scene.add/remove & ZERO mesh creation on line clear -> 0ms hitch!)
 const rocketPool = [];
+for (let _ri = 0; _ri < 24; _ri++) {
+  const _rg = makeRocketBlock(_ri % BLOCK_COLORS.length, skinId);
+  _rg.visible = false;
+  scene.add(_rg);
+  rocketPool.push(_rg);
+}
 const activeRockets = [];
 const scorePopEls = [0, 1, 2, 3].map(i => $("sp" + i));
 const scorePops = scorePopEls.map(el => ({ el, active: false, x: 0, y: 0, age: 0, dur: 0.65 }));
@@ -451,7 +468,7 @@ function updateScorePops(dt){
 function showComboBanner(mult){
   const el = $("comboBanner");
   if (!el) return;
-  el.textContent = `COMBO x${mult}!`;
+  el.textContent = typeof mult === "string" ? mult : `COMBO x${mult}!`;
   el.classList.add("show");
   clearTimeout(comboBannerTimer);
   comboBannerTimer = setTimeout(() => el.classList.remove("show"), 820);
@@ -469,10 +486,20 @@ function worldYForNdcY(wx, wz, ndcY){
   return wy;
 }
 
-function spawnRocket(c, r, colorIdx, delay = 0, isCombo = false, popPts = 0){
+// 4 Surprise Variety Line-Clear Explosion Styles (0=Rocket, 1=Vortex Tornado, 2=Firework Fountain, 3=Domino Shockwave!)
+let lastClearStyle = -1;
+function pickClearStyle(){
+  let s = (Math.random() * 4) | 0;
+  if (s === lastClearStyle) s = (s + 1 + ((Math.random() * 3) | 0)) % 4;
+  lastClearStyle = s;
+  return s;
+}
+
+function spawnRocket(c, r, colorIdx, delay = 0, isCombo = false, popPts = 0, style = 0, centerX = 0, centerZ = 0){
   let grp = rocketPool.pop();
   if(!grp){
     grp = makeRocketBlock(colorIdx, skinId);
+    scene.add(grp);
   } else {
     setRocketBlockSkin(grp, colorIdx, skinId);
   }
@@ -480,30 +507,38 @@ function spawnRocket(c, r, colorIdx, delay = 0, isCombo = false, popPts = 0){
   grp.position.set(p.x, p.y, p.z);
   grp.rotation.set(0, 0, 0);
   grp.scale.setScalar(1);
-  // Restore rocket flame cones underneath for fiery upward rocket blast!
-  if (grp.userData.flameOuter) grp.userData.flameOuter.visible = true;
-  if (grp.userData.flameInner) grp.userData.flameInner.visible = true;
-  scene.add(grp);
+  grp.visible = true;
+  // Show rocket thruster flames on Rocket & Firework styles; hide on Vortex/Shockwave for distinct silhouettes!
+  const showThruster = (style === 0 || style === 2);
+  if (grp.userData.flameOuter) grp.userData.flameOuter.visible = showThruster;
+  if (grp.userData.flameInner) grp.userData.flameInner.visible = showThruster;
   markDirty();
-  // Fly to the very TOP of the screen (NDC y ~0.92); burst centre stays >= ~1.5 cells inside the top edge!
-  const apexY = worldYForNdcY(p.x, p.z, 0.92);
+  const apexY = worldYForNdcY(p.x, p.z, style === 3 ? 0.58 : 0.90);
   const topY  = worldYForNdcY(p.x, p.z, 0.995);
-  const burstY = Math.min(apexY, topY - CELL * 1.5); // burst centre >= ~1.5 cells inside top edge
-  const flyY = burstY; // rocket comes to rest exactly at burst height — no visual pop
+  const burstY = Math.min(apexY, topY - CELL * 1.5);
+  const dx = p.x - centerX, dz = p.z - centerZ;
+  const distC = Math.max(0.25, Math.hypot(dx, dz));
   activeRockets.push({
     grp,
+    style,
     baseX: p.x,
     baseY: p.y,
     baseZ: p.z,
-    flyY,
+    centerX,
+    centerZ,
+    orbitR: distC,
+    orbitAng: Math.atan2(dz, dx),
+    fwVx: (dx / distC) * (1.2 + Math.random() * 1.1) + (Math.random() - 0.5) * 0.7,
+    fwVz: (dz / distC) * (0.9 + Math.random() * 0.9) + (Math.random() - 0.5) * 0.6,
+    flyY: burstY - (style === 2 ? Math.random() * 0.85 : 0),
     burstY,
-    killY: topY + CELL * 2.0, // off-screen shard cull height
+    killY: topY + CELL * 2.0,
     colorHex: BLOCK_COLORS[colorIdx % BLOCK_COLORS.length],
     age: -delay,
     emitAcc: 0,
     isCombo,
     popPts,
-    spin: (Math.random() - 0.5) * 2.8
+    spin: (style === 3 ? 11.0 : 3.2) * (Math.random() > 0.5 ? 1 : -1)
   });
 }
 function updateActiveRockets(dt){
@@ -517,85 +552,330 @@ function updateActiveRockets(dt){
     const t = rk.age;
     const fOut = g.userData.flameOuter;
     const fIn = g.userData.flameInner;
-    if(t < 0.70){
-      // Phase 1 (0..700ms): strong ease-in rocket launch all the way to the TOP of the screen + live fire & smoke trail!
-      const p = t / 0.70;
-      const ep = p * p; // accelerating ease-in
-      g.position.set(rk.baseX, rk.baseY + ep * (rk.flyY - rk.baseY), rk.baseZ);
-      g.rotation.y += rk.spin * dt;
-      g.scale.setScalar(1.0);
-      const flick = 0.85 + Math.random() * 0.65;
-      if (fOut) fOut.scale.set(0.95 + Math.random() * 0.2, flick * 1.15, 0.95 + Math.random() * 0.2);
-      if (fIn) fIn.scale.set(0.9, flick, 0.9);
-      rk.emitAcc += dt;
-      if (rk.emitAcc >= (isLow ? 0.045 : 0.022)) {
-        rk.emitAcc = 0;
-        rocketParticles.emitRocketTrail(g.position.x, g.position.y, g.position.z, isLow);
+    const flyDur = rk.style === 3 ? 0.44 : (rk.style === 1 ? 0.62 : 0.66);
+    const swellEnd = flyDur + 0.07;
+
+    if(t < flyDur){
+      const p = t / flyDur;
+      if (rk.style === 0) {
+        // Style 0: 🚀 Classic Rocket Launch (ease-in boost + fire & smoke trail)
+        const ep = p * p;
+        g.position.set(rk.baseX, rk.baseY + ep * (rk.flyY - rk.baseY), rk.baseZ);
+        g.rotation.y += rk.spin * dt;
+        g.scale.setScalar(1.0);
+        const flick = 0.85 + Math.random() * 0.65;
+        if (fOut) fOut.scale.set(0.95 + Math.random() * 0.2, flick * 1.15, 0.95 + Math.random() * 0.2);
+        if (fIn) fIn.scale.set(0.9, flick, 0.9);
+      } else if (rk.style === 1) {
+        // Style 1: 🌪️ Vortex Tornado (blocks spiral inward & upward in a tight spinning whirlwind!)
+        const ep = p * p;
+        const ang = rk.orbitAng + p * Math.PI * 3.6;
+        const rNow = rk.orbitR * (1 - p * 0.72) + 0.18;
+        const nx = rk.centerX + Math.cos(ang) * rNow;
+        const nz = rk.centerZ + Math.sin(ang) * rNow;
+        const ny = rk.baseY + ep * (rk.flyY - rk.baseY);
+        g.position.set(nx, ny, nz);
+        g.rotation.y += 9.5 * dt;
+        g.rotation.z = Math.sin(p * Math.PI * 3) * 0.35;
+        g.scale.setScalar(1.0 - p * 0.12);
+      } else if (rk.style === 2) {
+        // Style 2: 🎆 Firework Fountain (diverging graceful parabolic firework arcs!)
+        const ep = 1 - (1 - p) * (1 - p);
+        const nx = rk.baseX + rk.fwVx * p * 0.95;
+        const nz = rk.baseZ + rk.fwVz * p * 0.85;
+        const ny = rk.baseY + ep * (rk.flyY - rk.baseY);
+        g.position.set(nx, ny, nz);
+        g.rotation.x += 5.5 * dt;
+        g.rotation.y += 4.5 * dt;
+        g.scale.setScalar(1.0 + p * 0.14);
+        const flick = 0.8 + Math.random() * 0.7;
+        if (fOut) fOut.scale.set(0.7, flick * 1.35, 0.7);
+      } else {
+        // Style 3: ⚡ Domino Shockwave (crisp snappy pop-up + high-speed hover spin!)
+        const ep = 1 - Math.pow(1 - p, 3);
+        g.position.set(rk.baseX, rk.baseY + ep * (rk.flyY - rk.baseY), rk.baseZ);
+        g.rotation.y += rk.spin * dt;
+        g.rotation.x = Math.sin(p * Math.PI) * 0.45;
+        g.scale.setScalar(1.0 + Math.sin(p * Math.PI) * 0.22);
       }
-    } else if(t < 0.76){
-      // Phase 2 (700..760ms): Peak 60ms anticipation swell (1.0 -> 1.25) right before shatter!
-      const p = (t - 0.70) / 0.06;
-      const sc = 1.0 + p * 0.25;
-      g.position.set(rk.baseX, rk.flyY, rk.baseZ);
-      g.scale.setScalar(sc);
+      rk.emitAcc += dt;
+      if (rk.emitAcc >= (isLow ? 0.05 : 0.025)) {
+        rk.emitAcc = 0;
+        if (rk.style === 1 || rk.style === 3) {
+          rocketParticles.emitFlame(g.position.x, g.position.y, g.position.z, (Math.random() - 0.5) * 1.2, -0.6, (Math.random() - 0.5) * 1.2, 0.72, 0.24, rk.colorHex);
+        } else {
+          rocketParticles.emitRocketTrail(g.position.x, g.position.y, g.position.z, isLow);
+        }
+      }
+    } else if(t < swellEnd){
+      const p = (t - flyDur) / 0.07;
+      g.scale.setScalar(1.0 + p * 0.30);
       if (fOut) fOut.visible = false;
       if (fIn) fIn.visible = false;
     } else {
-      // Phase 3 (PEAK SHATTER): shards + sparks + fireball + shockwave ring + "+pts" — centre kept >=1.5 cells inside top edge!
-      const py = rk.burstY;
-      lineBurst.spawnBurst(rk.baseX, py, rk.baseZ, rk.colorHex, rk.isCombo, isLow, rk.killY);
-      rocketParticles.emitFireball(rk.baseX, py, rk.baseZ, rk.isCombo);
-      if (rk.popPts > 0) spawnScorePop(rk.baseX, py + 0.32, rk.baseZ, `+${rk.popPts}`);
-      scene.remove(g);
+      const bx = g.position.x, by = g.position.y, bz = g.position.z;
+      lineBurst.spawnBurst(bx, by, bz, rk.colorHex, rk.isCombo || rk.style === 2, isLow, rk.killY);
+      rocketParticles.emitFireball(bx, by, bz, rk.isCombo || rk.style === 3);
+      if (rk.popPts > 0) spawnScorePop(bx, by + 0.32, bz, `+${rk.popPts}`);
+      g.visible = false;
+      g.rotation.set(0, 0, 0);
       rocketPool.push(g);
       activeRockets.splice(i, 1);
     }
   }
 }
 function rocketCells(cells, isCombo = false, totalPts = 0){
+  const style = pickClearStyle();
   const midIdx = Math.floor(cells.length / 2);
+  let cx = 0, cz = 0;
+  for (const { x, y } of cells) {
+    const wp = cellWorld(x, y, BOARD_Y);
+    cx += wp.x; cz += wp.z;
+  }
+  if (cells.length) { cx /= cells.length; cz /= cells.length; }
   cells.forEach(({ x, y }, idx) => {
     const colorIdx = grid[y][x];
     grid[y][x] = -1;
     removeCellMesh(x, y);
     if(colorIdx >= 0){
-      spawnRocket(x, y, colorIdx, idx * 0.020, isCombo, idx === midIdx ? totalPts : 0);
+      const stepDelay = style === 3 ? idx * 0.032 : idx * 0.020;
+      spawnRocket(x, y, colorIdx, stepDelay, isCombo, idx === midIdx ? totalPts : 0, style, cx, cz);
     }
   });
   syncBoardBridges();
+  return style;
 }
 function cameraShake(power = 1){
   shakeT = Math.max(shakeT, 0.35 * power);
   markDirty();
 }
 
+// ---------------- FEVER MODE (100% gauge -> 10s of 2x Score + Golden Aura + Dragon Supercharge!) ----------------
+let feverVal = 0;       // 0..100
+let feverTimer = 0;     // > 0 means FEVER ACTIVE!
+const FEVER_DUR = 10.0;
+const feverFillEl = $("feverFill");
+const feverLblEl = $("feverLbl");
+function updateFeverUI(){
+  const frac = feverTimer > 0 ? Math.max(0, Math.min(1, feverTimer / FEVER_DUR)) : Math.max(0, Math.min(1, feverVal / 100));
+  if (feverFillEl) feverFillEl.style.transform = `scaleX(${frac.toFixed(3)})`;
+  if (feverLblEl) feverLblEl.textContent = feverTimer > 0 ? `🔥 FEVER x2 (${Math.ceil(feverTimer)}s)` : (feverVal > 0 ? `🔥 FEVER ${Math.round(feverVal)}%` : "🔥 FEVER");
+  document.body.classList.toggle("fever-mode", feverTimer > 0);
+}
+function addFeverCharge(amount){
+  if (feverTimer > 0) {
+    feverTimer = Math.min(FEVER_DUR, feverTimer + 2.5);
+    updateFeverUI();
+    return;
+  }
+  feverVal = Math.min(100, feverVal + amount);
+  if (feverVal >= 100) {
+    feverVal = 0;
+    feverTimer = FEVER_DUR;
+    voxelDragon.setFever(true);
+    voxelDragon.celebrate();
+    showComboBanner("🔥 FEVER x2!");
+    cameraShake(0.42);
+    sfx.coin();
+    if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) {
+      try { navigator.vibrate([25, 30, 35]); } catch (_) {}
+    }
+  }
+  updateFeverUI();
+}
+function tickFever(dt){
+  if (feverTimer <= 0) return;
+  feverTimer = Math.max(0, feverTimer - dt);
+  if (feverTimer <= 0) {
+    voxelDragon.setFever(false);
+  }
+  updateFeverUI();
+}
+function resetFever(){
+  feverVal = 0; feverTimer = 0;
+  voxelDragon.setFever(false);
+  updateFeverUI();
+}
+
+// ---------------- Dragon Bubble, Evolution HUD, Near-Miss Danger, Tutorial Hand & 6s Angry Idle ----------------
+let idlePlaceTimer = 0;
+let wasInDanger = false;
+let firstClearDone = false;
+let runEvoLines = 0, runEvoXp = 0;
+let bubbleTimer = null;
+const ANGRY_MSGS_TR = ["🔥 Hadi oyna!", "😤 Çabuk ol!", "🐉 Bekliyorum!", "🔥 Tahta soğudu!"];
+const ANGRY_MSGS_EN = ["🔥 Let's go!", "😤 Hurry up!", "🐉 Waiting!", "🔥 Move a brick!"];
+
+function showDragonBubble(msg, ms = 1500){
+  const el = $("dragonBubble");
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(bubbleTimer);
+  bubbleTimer = setTimeout(() => el.classList.remove("show"), ms);
+}
+function resetIdleTimer(){ idlePlaceTimer = 0; }
+
+function updateEvoHUD(){
+  const bar = $("evoHudBar");
+  if (!bar) return;
+  const isEvo = (save.gameMode || "endless") === "evo";
+  bar.classList.toggle("show", state === "playing" && isEvo);
+  if (!isEvo) return;
+  const e = ensureEvo();
+  const st = EVO_STAGES[Math.min(e.stage, EVO_STAGES.length - 1)];
+  const prevNeed = st.needXp;
+  const span = Math.max(1, st.nextXp - prevNeed);
+  const frac = e.stage >= EVO_STAGES.length - 1 ? 1 : Math.max(0, Math.min(1, (e.xp - prevNeed) / span));
+  if ($("evoIcon")) $("evoIcon").textContent = st.icon;
+  if ($("evoFill")) $("evoFill").style.transform = `scaleX(${frac.toFixed(3)})`;
+  if ($("evoTxt")) $("evoTxt").textContent = e.stage >= EVO_STAGES.length - 1
+    ? (getLang() === "tr" ? "MAX 👑" : "MAX 👑")
+    : `${e.xp}/${st.nextXp} XP`;
+}
+function applyEvoDragonVisual(){
+  const isEvo = (save.gameMode || "endless") === "evo";
+  const e = ensureEvo();
+  const st = EVO_STAGES[Math.min(e.stage, EVO_STAGES.length - 1)];
+  voxelDragon.setEvoStage(e.stage, isEvo, isEvo ? st.scale : 0.92);
+  updateEvoHUD();
+}
+function updateDangerState(hadClear){
+  const dv = $("dangerVignette");
+  if (state !== "playing") {
+    wasInDanger = false;
+    if (dv) dv.classList.remove("show");
+    return;
+  }
+  const st = gridDangerLevel(grid, tray);
+  if (st.inDanger && !wasInDanger) {
+    wasInDanger = true;
+    if (dv) dv.classList.add("show");
+    sfx.heartbeat();
+    haptic([16, 70, 14], save.haptics !== false);
+    showDragonBubble(getLang() === "tr" ? "😰 Dikkat! Yer azaldı!" : "😰 Careful! Tight board!", 1400);
+  } else if (!st.inDanger && wasInDanger) {
+    wasInDanger = false;
+    if (dv) dv.classList.remove("show");
+    if (hadClear) {
+      sfx.relief();
+      showDragonBubble(getLang() === "tr" ? "😮‍💨 Harika kurtarış!" : "😮‍💨 Clutch save!", 1300);
+    }
+  }
+}
+
+// Visual-only Tutorial Finger (glides from best tray block -> exact target board cell, ZERO text wall!)
+let tutActive = false, tutT = 0, tutFrom = { x: 0, y: 0 }, tutTo = { x: 0, y: 0 };
+const tutHandEl = $("tutHand");
+function startTutorialHint(){
+  if (save.tutDone || state !== "playing") return;
+  const mv = findBestHintMove(grid, tray);
+  if (!mv || !tray[mv.i]) return;
+  const { w, h } = getViewportSize();
+  const p0 = padWorld(mv.i).project(camera);
+  const ctr = pieceCenter(tray[mv.i]);
+  const p1 = cellWorld(mv.ox + ctr.x, mv.oy + ctr.y, BOARD_Y).project(camera);
+  tutFrom.x = (p0.x * 0.5 + 0.5) * w - 12;
+  tutFrom.y = (-p0.y * 0.5 + 0.5) * h - 8;
+  tutTo.x   = (p1.x * 0.5 + 0.5) * w - 12;
+  tutTo.y   = (-p1.y * 0.5 + 0.5) * h - 8;
+  tutT = 0;
+  tutActive = true;
+  if (tutHandEl) tutHandEl.classList.add("show");
+}
+function stopTutorialHint(markDone = false){
+  tutActive = false;
+  if (tutHandEl) tutHandEl.classList.remove("show");
+  if (markDone && !save.tutDone) { save.tutDone = true; persist(); }
+}
+function updateTutorialHint(dt){
+  if (!tutActive || !tutHandEl) return;
+  tutT = (tutT + dt * 0.72) % 1.0;
+  const p = tutT < 0.72 ? (tutT / 0.72) : 1.0;
+  const ep = p * p * (3 - 2 * p);
+  const x = tutFrom.x + (tutTo.x - tutFrom.x) * ep;
+  const y = tutFrom.y + (tutTo.y - tutFrom.y) * ep;
+  const op = tutT < 0.12 ? (tutT / 0.12) : (tutT > 0.80 ? Math.max(0, (1 - tutT) / 0.20) : 1);
+  tutHandEl.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`;
+  tutHandEl.style.opacity = op.toFixed(2);
+}
+
 // ---------------- scoring / clears ----------------
 function afterPlacement(placedCount){
-  if(pendingBgRevert){ pendingBgRevert = false; tickBgTheme(); } // rental expiry lands here — never mid-move
+  resetIdleTimer();
+  stopTutorialHint(true);
+  if(pendingBgRevert){ pendingBgRevert = false; tickBgTheme(); }
   const clr = findClears(grid);
   const clearN = clr.cells.length;
   const linesCleared = clr.rows + clr.cols;
+  const feverMult = feverTimer > 0 ? 2 : 1;
   if(clearN > 0){
     combo++;
-    const pts = scoreFor(placedCount, clearN) + (combo - 1) * 60;
-    const isCombo = (combo >= 2 || linesCleared >= 2);
+    const pts = (scoreFor(placedCount, clearN) + (combo - 1) * 65) * feverMult;
+    const isCombo = (combo >= 2 || linesCleared >= 2) || feverTimer > 0;
     score += pts;
-    rocketCells(clr.cells, isCombo, pts);
-    sfx.rocket();
-    if(isCombo){
+    addFeverCharge(linesCleared >= 2 || combo >= 2 ? 58 : 38);
+    const style = rocketCells(clr.cells, isCombo, pts);
+    // Variety pre-baked audio matching the surprise explosion style!
+    if (style === 1) sfx.vortex(combo);
+    else if (style === 2) sfx.firework(combo);
+    else if (style === 3) sfx.shockwave(combo);
+    else sfx.rocket(combo);
+    haptic(isCombo ? [18, 24, 24] : [14], save.haptics !== false);
+
+    // First-ever line clear celebration!
+    if (!firstClearDone) {
+      firstClearDone = true;
+      showDragonBubble(getLang() === "tr" ? "🎉 Harika! İlk satır!" : "🎉 Awesome clear!", 1500);
+    }
+
+    // PERFECT CLEAR (100% empty board after clear -> massive celebration!)
+    if (isGridEmpty(grid)) {
+      score += 500;
+      addGold(25);
+      sfx.perfect();
+      haptic([25, 30, 35, 30, 55], save.haptics !== false);
+      showComboBanner("✨ PERFECT CLEAR! +500");
+      showDragonBubble("👑 PERFECT! +25 🪙", 2000);
+      cameraShake(0.65);
+      for (let k = 0; k < 5; k++) {
+        const bx = (k - 2) * 1.15;
+        lineBurst.spawnBurst(bx, BOARD_Y + 1.2, BOARD_Z, BLOCK_COLORS[k % BLOCK_COLORS.length], true, false, 8);
+      }
+      voxelDragon.eatFeed(rocketParticles);
+    } else if(combo >= 2 || linesCleared >= 2){
       const mult = Math.max(combo, linesCleared);
       showComboBanner(mult);
-      cameraShake(0.29); // gentle ~100ms shake
-      if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) {
-        try { navigator.vibrate(20); } catch (_) {}
-      }
+      cameraShake(0.32);
     }
-    ev.lineClearRocket(linesCleared, combo, score);
+
+    // Evolution Mode: every cleared line feeds your dragon ("Patlattığın her satır ejderhanı büyütür!")
+    if ((save.gameMode || "endless") === "evo") {
+      const res = feedDragonEvo(linesCleared, isCombo);
+      runEvoLines += linesCleared;
+      runEvoXp += res.xpGained;
+      voxelDragon.eatFeed(rocketParticles);
+      if (res.leveledUp) {
+        sfx.perfect();
+        haptic([25, 35, 45, 35, 60], save.haptics !== false);
+        applyEvoDragonVisual();
+        showComboBanner(`${res.info.icon} EVRİM: ${getLang() === "tr" ? res.info.nameTr : res.info.nameEn}!`);
+        showDragonBubble(`${res.info.icon} +${res.info.rewardGold} 🪙`, 2200);
+      } else {
+        updateEvoHUD();
+      }
+    } else {
+      voxelDragon.celebrate();
+    }
+    ev.lineClearRocket && setTimeout(() => ev.lineClearRocket(linesCleared, combo, score), 0);
   } else {
     combo = 0;
-    score += placedCount * 10;
+    score += placedCount * 10 * feverMult;
+    haptic(10, save.haptics !== false);
+    syncBoardBridges();
   }
   updateHUD();
+  updateDangerState(clearN > 0);
   // piggy bank progress
   fillPiggy(placedCount * 2);
   if(save.piggyFilled){
@@ -603,7 +883,7 @@ function afterPlacement(placedCount){
     if(got > 0){ toast(`🏺 Piggy smashed! +${got} 🪙`); sfx.coin(); }
   }
   const pendingRefill = tray.every(p => !p); // new tray slides in — not game over
-  if(!pendingRefill && !hasAnyMove(grid, tray)) gameOver();
+  if(!pendingRefill && !hasAnyMove(grid, tray)) triggerRescueOrGameOver();
 }
 
 // ---------------- placement ----------------
@@ -644,7 +924,7 @@ function tryPlace(piece, ox, oy){
     const cc = cellWorld(sx / n, sz / n, BOARD_Y + 0.05);
     lineBurst.spawnImpactEffects(cc.x, cc.y, cc.z, qualityProfile === "low");
   }
-  syncBoardBridges();
+  // Note: syncBoardBridges() runs ONCE in afterPlacement (or rocketCells) -> zero double GPU upload on line clear!
   sfx.snap();
   return true;
 }
@@ -652,17 +932,24 @@ function tryPlace(piece, ox, oy){
 // ---------------- drag & drop ----------------
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
-const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.9);
+// Intersect directly at board surface height (BOARD_Y) -> ZERO 65°-tilt parallax offset!
+const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BOARD_Y);
+const _dynPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const hitPoint = new THREE.Vector3();
 
 function setPointer(e){
-  const rect = renderer.domElement.getBoundingClientRect();
+  const rect = cachedCanvasRect && cachedCanvasRect.width ? cachedCanvasRect : renderer.domElement.getBoundingClientRect();
   pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
   pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 }
 function rayToBoard(){
   raycaster.setFromCamera(pointer, camera);
   return raycaster.ray.intersectPlane(dragPlane, hitPoint) ? hitPoint : null;
+}
+function rayToY(yVal){
+  _dynPlane.constant = -yVal;
+  raycaster.setFromCamera(pointer, camera);
+  return raycaster.ray.intersectPlane(_dynPlane, hitPoint) ? hitPoint : null;
 }
 function pickMeshes(meshes){
   raycaster.setFromCamera(pointer, camera);
@@ -687,47 +974,56 @@ function pickPadIndex(){
   return hits.length ? hits[0].object.userData.padIndex : -1;
 }
 
-// ---- Screen-space pad hit-testing (NO raycast!) ----
-// Each pad's world bounding box is projected to CSS px; rect is expanded >=24px every
-// side and clamped to >=56px touch target. Works even when the finger lands BETWEEN pads.
+// ---- Strict Zero-Overlap Screen-Space Pad Hit-Testing ----
+// Hard-clamped strictly between board bottom edge and booster dock top edge so
+// tray blocks, board cells, and booster buttons NEVER steal touches from each other!
 const _padV = new THREE.Vector3();
+let boosterTopPx = 1e9;
+let boardBottomPx = 0;
 function computePadRects(){
   const { w, h } = getViewportSize();
+  // Project front edge of the 8x8 board (bottom of row 7) so tray hitboxes never overlap row 7
+  _padV.set(0, BOARD_Y, (SIZE * 0.5) * CELL + BOARD_Z + 0.12).project(camera);
+  boardBottomPx = (-_padV.y * 0.5 + 0.5) * h;
+  const maxY = Math.min(h, boosterTopPx);
   const rects = [];
   for (let i = 0; i < 3; i++) {
     const cx = PAD_LOCAL[i].x;
-    const cy = BOARD_Y + 0.42;   // pad hit-box centre in world space
+    const cy = BOARD_Y + 0.30;
     const cz = PAD_LOCAL[i].z + BOARD_Z;
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-    for (const sx of [-1.02, 1.02]) for (const sy of [-0.72, 0.72]) for (const sz of [-1.02, 1.02]) {
+    for (const sx of [-0.76, 0.76]) for (const sy of [-0.36, 0.52]) for (const sz of [-0.68, 0.68]) {
       _padV.set(cx + sx, cy + sy, cz + sz).project(camera);
       const px = (_padV.x * 0.5 + 0.5) * w;
       const py = (-_padV.y * 0.5 + 0.5) * h;
       if (px < x0) x0 = px; if (px > x1) x1 = px;
       if (py < y0) y0 = py; if (py > y1) y1 = py;
     }
-    x0 -= 24; x1 += 24; y0 -= 24; y1 += 24;
-    const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
-    const hw = Math.max((x1 - x0) / 2, 28), hh = Math.max((y1 - y0) / 2, 28);
-    rects.push({ x0: mx - hw, y0: my - hh, x1: mx + hw, y1: my + hh });
+    x0 -= 10; x1 += 10;
+    y0 = Math.max(boardBottomPx, y0 - 6);
+    y1 = Math.min(maxY, y1 + 4);
+    if (y1 < y0 + 24) y1 = Math.min(maxY, y0 + 24);
+    rects.push({ x0, y0, x1, y1 });
   }
   return rects;
 }
 function pickPadScreen(cx, cy){
   const rects = computePadRects();
-  let best = -1, bestD = Infinity;
+  // Strict vertical separation: NEVER pick a tray pad if finger is on the booster bar or on the 8x8 board!
+  if (cy >= boosterTopPx || cy <= boardBottomPx) return -1;
+  let best = -1, bestDx = Infinity;
   for (let i = 0; i < 3; i++) {
-    if (!tray[i]) continue; // empty pads are never picked
+    if (!tray[i]) continue;
     const r = rects[i];
     if (cx >= r.x0 && cx <= r.x1 && cy >= r.y0 && cy <= r.y1) { drawPadDebug(rects); return i; }
-    const dx = Math.max(r.x0 - cx, 0, cx - r.x1);
-    const dy = Math.max(r.y0 - cy, 0, cy - r.y1);
-    const d = Math.hypot(dx, dy);
-    if (d < bestD) { bestD = d; best = i; }
+    // Horizontal-only forgiveness between adjacent pads (never vertical bleed into boosters!)
+    if (cy >= r.y0 && cy <= r.y1) {
+      const dx = Math.max(r.x0 - cx, 0, cx - r.x1);
+      if (dx < bestDx) { bestDx = dx; best = i; }
+    }
   }
   drawPadDebug(rects);
-  // Finger landed between pads -> nearest filled slot, max 48px beyond the expanded rect
-  return bestD <= 48 ? best : -1;
+  return bestDx <= 26 ? best : -1;
 }
 // ?debug: translucent pad hit-area overlay (updated ~2x/sec, zero cost when off)
 let padDebugEls = null;
@@ -887,15 +1183,15 @@ function hideGhost(){
   ghostEdgeInst.count = 0;
 }
 
-// Magnetic snap search: checks exact rounded cell first, then nearest valid cell within forgiving radius
+// Magnetic snap search: checks exact rounded cell first, then nearest valid slot within generous radius
 const _snap = { ox: 0, oy: 0, ok: false }; // shared result — ZERO per-frame allocation during drag
 function findMagneticSnap(piece, fx, fy){
   const ctr = pieceCenter(piece);
   const bx = fx - ctr.x, by = fy - ctr.y;
   const rx = Math.round(bx), ry = Math.round(by);
   if(canPlace(grid, piece.cells, rx, ry)){ _snap.ox = rx; _snap.oy = ry; _snap.ok = true; return _snap; }
-  // Forgiving magnetic search around nearest grid seams
-  let bestD = 0.72, bx2 = rx, by2 = ry, found = false;
+  // Forgiving magnetic search so tight 1-cell gaps & corners ALWAYS lock effortlessly right under your finger!
+  let bestD = 1.05, bx2 = rx, by2 = ry, found = false;
   for(let dy = -1; dy <= 1; dy++){
     for(let dx = -1; dx <= 1; dx++){
       if(dx === 0 && dy === 0) continue;
@@ -961,52 +1257,65 @@ function doHammerAt(cx, cy){
 }
 
 function onPointerDown(e){
+  // Self-heal stale pointerId if a prior touch ended outside the window
+  if (e.isPrimary && !drag && activePointerId !== null) activePointerId = null;
   // Multi-touch: only the FIRST finger controls the game
   if (activePointerId !== null && e.pointerId !== activePointerId) return;
-  if(state !== "playing" || paused || hammerBusy || trayBusy) {
-    if (rotateState) console.log(`[ROTATE] pointerdown blocked: state=${state} paused=${paused} hammerBusy=${hammerBusy} trayBusy=${trayBusy}`);
+  // NEVER block grabbing rising tray blocks (trayBusy removed from grab gate!)
+  if(state !== "playing" || paused || hammerBusy) {
+    if (rotateState) console.log(`[ROTATE] pointerdown blocked: state=${state} paused=${paused} hammerBusy=${hammerBusy}`);
     return;
   }
   setPointer(e);
   activePointerId = e.pointerId;
   try { cv.setPointerCapture(e.pointerId); } catch (_) {}
-  // hammer targeting mode: tap ANY filled cell on the 8x8 board to crush it with the LEGO hammer!
+  // Hammer targeting mode: intersect actual block top plane (BOARD_Y + 0.28) + nearest-filled-cell snap -> 100% 1-TAP SMASH!
   if(hammerAim){
-    const p = rayToBoard();
+    const p = rayToY(BOARD_Y + 0.28);
     if(p){
       const { x: fx, y: fy } = worldToCell(p.x, p.z);
-      const cx = Math.round(fx), cy = Math.round(fy);
-      if(cx >= 0 && cy >= 0 && cx < SIZE && cy < SIZE && grid[cy][cx] !== -1){
-        doHammerAt(cx, cy);
+      const rx = Math.round(fx), ry = Math.round(fy);
+      let hitX = -1, hitY = -1;
+      if(rx >= 0 && ry >= 0 && rx < SIZE && ry < SIZE && grid[ry][rx] !== -1){
+        hitX = rx; hitY = ry;
+      } else {
+        let bestD = 0.92;
+        for(let dy = -1; dy <= 1; dy++){
+          for(let dx = -1; dx <= 1; dx++){
+            const nx = rx + dx, ny = ry + dy;
+            if(nx < 0 || ny < 0 || nx >= SIZE || ny >= SIZE || grid[ny][nx] === -1) continue;
+            const d = Math.hypot(nx - fx, ny - fy);
+            if(d < bestD){ bestD = d; hitX = nx; hitY = ny; }
+          }
+        }
+      }
+      if(hitX >= 0){
+        activePointerId = null;
+        doHammerAt(hitX, hitY);
         return;
       }
     }
     sfx.invalid();
-    toast(getLang() === "tr" ? "🎯 Dolu bir bloğa tıkla!" : "🎯 Tap a filled block!");
+    toast(getLang() === "tr" ? "🎯 Dolu bir bloğa dokun!" : "🎯 Tap a filled block!");
     return;
   }
-  // Rotate mode active: NEVER start drag! Record tap start & hit pad for pointerup (< 10px & < 300ms = TAP)!
+  // Rotate mode active: INSTANT 0ms rotate on pointerdown using strict tray screen hitbox!
   if(rotateState){
-    const padIdx = pickPadIndex();
-    rotateTap = {
-      x: e.clientX, y: e.clientY, t: performance.now(),
-      pad: padIdx, pointerType: e.pointerType || "mouse"
-    };
-    console.log(`[ROTATE] down ptr=${rotateTap.pointerType} pad=${padIdx} hasPiece=${padIdx >= 0 ? !!tray[padIdx] : false}`);
+    const padIdx = pickPadScreen(e.clientX, e.clientY);
+    activePointerId = null;
+    if(padIdx >= 0 && tray[padIdx]){
+      rotatePadOnce(padIdx);
+    } else {
+      sfx.invalid();
+      toast(getLang() === "tr" ? "🔄 Alttaki bir bloğa dokun!" : "🔄 Tap a tray piece!");
+    }
     return;
   }
-  // booster buttons
-  const bm = pickMeshes(boosterMeshes);
-  if(bm && bm.userData.boosterRef){
-    const idx = boardAPI.boosters.indexOf(bm.userData.boosterRef);
-    handleBooster(idx);
-    return;
-  }
-  // Normal play: pick pad by SCREEN-SPACE rect (no raycast, generous hit area!)
+  // Normal play: pick pad by strict zero-overlap SCREEN-SPACE rect -> ZERO-LAG INSTANT GRAB on touch-down!
   const padIdx = pickPadScreen(e.clientX, e.clientY);
   if(padIdx >= 0 && tray[padIdx]){
-    // 6px movement threshold: tiny finger jitter must not start/cancel a drag
-    pendingDrag = { i: padIdx, x: e.clientX, y: e.clientY };
+    pendingDrag = null;
+    startDrag(padIdx, e.clientX, e.clientY);
     return;
   }
 }
@@ -1034,7 +1343,7 @@ function onPointerUp(e){
   if(drag) endDrag();
 }
 
-const DRAG_FINGER_LIFT_Z = -CELL * 2.75; // ~2.75 cells above thumb so finger NEVER obscures the dragged block!
+const DRAG_FINGER_LIFT_Z = -CELL * 1.08; // Crisp 1-cell lift above fingertip: finger NEVER hides block & block stays right where you aim!
 const _dragTarget = new THREE.Vector3();
 // Pre-allocated single reusable drag mesh + cheap fake contact shadow (ZERO mesh creation on drag!)
 const dragGroup = new THREE.Group();
@@ -1050,7 +1359,9 @@ scene.add(dragGroup);
 
 let dragDirty = false;
 let dragClientX = 0, dragClientY = 0;
-let dragRect = null;
+let cachedCanvasRect = renderer.domElement.getBoundingClientRect();
+let dragRect = cachedCanvasRect;
+window.addEventListener("resize", () => { cachedCanvasRect = renderer.domElement.getBoundingClientRect(); });
 let dragFpsN = 0, dragFpsAcc = 0, dragFpsMax = 0; // ?debug drag frame-time stats
 let dragJSAcc = 0, dragJSMax = 0, dragJSN = 0, dragRenAcc = 0, dragRenMax = 0, dragRenN = 0;
 
@@ -1067,33 +1378,73 @@ function setDragDpr(on){
   }
 }
 
-function startDrag(i, cx, cy){
-  const piece = tray[i];
+let returningPad = -1;
+function flushReturningPad(){
+  if (returningPad >= 0) {
+    gsap.killTweensOf(dragGroup.position);
+    gsap.killTweensOf(dragGroup.scale);
+    if (trayObjs[returningPad]) trayObjs[returningPad].group.visible = true;
+    dragGroup.visible = false;
+    returningPad = -1;
+  }
+}
+function returnDragToPad(i){
+  returningPad = i;
+  const padP = padWorld(i);
+  const backFit = trayObjs[i]?.fit || 0.55;
   gsap.killTweensOf(dragGroup.position);
   gsap.killTweensOf(dragGroup.scale);
+  const finish = () => {
+    dragGroup.visible = false;
+    if (trayObjs[i]) trayObjs[i].group.visible = true;
+    if (returningPad === i) returningPad = -1;
+    markDirty();
+  };
+  // Arc cleanly ABOVE the board & frame (NEVER dive underneath the board!) then settle smoothly into pad
+  const tl = gsap.timeline({ onUpdate: markDirty, onComplete: finish });
+  tl.to(dragGroup.position, { x: padP.x, z: padP.z, duration: 0.16, ease: "power2.out" }, 0);
+  tl.to(dragGroup.position, { y: Math.max(1.22, dragGroup.position.y), duration: 0.07, ease: "power1.out" }, 0);
+  tl.to(dragGroup.position, { y: padP.y, duration: 0.10, ease: "power2.in" }, 0.07);
+  tl.to(dragGroup.scale, { x: backFit, y: backFit, z: backFit, duration: 0.16, ease: "power2.out" }, 0);
+}
+
+function startDrag(i, cx, cy){
+  // Clean up any prior interrupted drag or in-flight return so NO block can ever vanish or stick under the board!
+  if (drag) {
+    const prevI = drag.i;
+    drag = null; hideGhost();
+    if (trayObjs[prevI]) trayObjs[prevI].group.visible = true;
+  }
+  flushReturningPad();
+  resetIdleTimer();
+  stopTutorialHint(false);
+  const piece = tray[i];
+  if (!piece || !trayObjs[i]) return;
+  // Instantly cancel any ongoing rise animation so player can snatch new blocks mid-air with 0ms wait!
+  gsap.killTweensOf(trayObjs[i].group.position);
+  gsap.killTweensOf(trayObjs[i].group.scale);
+  trayObjs[i].rising = false;
+  trayObjs[i].group.position.y = trayObjs[i].baseY;
+  trayObjs[i].group.scale.setScalar(1);
   drag = { i, piece, group: dragGroup, valid: false, ox: 0, oy: 0, targetPos: _dragTarget, lastCK: -1, sox: 0, soy: 0, sok: false };
   trayObjs[i].group.visible = false;
-  document.body.classList.add("bg-paused"); // freeze CSS backdrop anims while dragging
-  setDragDpr(true); // drop pixel ratio for the drag — restored on release
   dragFpsN = 0; dragFpsAcc = 0; dragFpsMax = 0;
   dragJSAcc = 0; dragJSMax = 0; dragJSN = 0; dragRenAcc = 0; dragRenMax = 0; dragRenN = 0;
   dragMesh.geometry = getMergedPieceGeo(piece.cells);
   dragMesh.material = blockMat(skinId, piece.color);
   const { w, h } = dims(piece.cells);
   dragShadow.scale.set(Math.max(1.15, w * 0.96), 1, Math.max(1.15, h * 0.96));
-  const p = padWorld(i);
-  const startFit = trayObjs[i]?.fit || 0.42;
-  dragGroup.position.set(p.x, 1.05, p.z);
-  _dragTarget.set(p.x, 1.05, p.z);
-  dragGroup.scale.setScalar(startFit);
+  dragGroup.scale.setScalar(1.0); // Instant 0ms full board size!
   dragGroup.visible = true;
-  // Smoothly grow from tray scale to full board-cell size (1.0)!
-  gsap.to(dragGroup.scale, { x: 1.0, y: 1.0, z: 1.0, duration: 0.14, ease: "back.out(1.6)" });
-  boardAPI.setBoardHighlight(true);
-  dragRect = renderer.domElement.getBoundingClientRect();
+  // Use cached rect -> ZERO synchronous layout reflow on touch-down!
+  dragRect = cachedCanvasRect;
+  if (!dragRect || !dragRect.width) dragRect = cachedCanvasRect = renderer.domElement.getBoundingClientRect();
   dragClientX = cx; dragClientY = cy;
-  if (padDebugEls) padDebugEls.forEach(el => el.style.display = "none"); // no DOM writes during drag
+  if (padDebugEls) padDebugEls.forEach(el => el.style.display = "none");
   dragDirty = true;
+  processDragInFrame();
+  dragGroup.position.copy(_dragTarget); // 0ms instant lock to finger!
+  markDirty();
   sfx.select();
 }
 
@@ -1115,7 +1466,7 @@ function onDragMove(e){
   dragDirty = true;
 }
 
-// Executed inside requestAnimationFrame: pure mathematical ray-plane intersection (NO mesh raycast!)
+// Executed inside requestAnimationFrame: pure mathematical ray-plane intersection (NO mesh raycast, ZERO parallax!)
 function processDragInFrame(){
   if(!drag || !dragDirty || !dragRect) return;
   dragDirty = false;
@@ -1125,50 +1476,36 @@ function processDragInFrame(){
   if(!p){ hideGhost(); return; }
   const liftZ = p.z + DRAG_FINGER_LIFT_Z;
   const pc = worldToCell(p.x, liftZ);
-  // Validity/snap is quantized to board cells — only recompute when the target cell changes!
-  const ck = Math.round(pc.x) * 64 + Math.round(pc.y);
-  if (ck !== drag.lastCK) {
-    drag.lastCK = ck;
-    const snap = findMagneticSnap(drag.piece, pc.x, pc.y);
-    drag.sox = snap.ox; drag.soy = snap.oy; drag.sok = snap.ok;
-  }
-  const ox = drag.sox, oy = drag.soy, ok = drag.sok;
+  // Continuous exact magnetic snap (NO broken half-cell rounding!) — pure integer checks, 0 allocs!
+  const snap = findMagneticSnap(drag.piece, pc.x, pc.y);
+  const ox = snap.ox, oy = snap.oy, ok = snap.ok;
   drag.ox = ox; drag.oy = oy; drag.valid = ok;
 
-  if(ok){
+  // 1:1 finger tracking right over the board surface (y=BOARD_Y+0.54 cleanly clears placed blocks with near-zero parallax!)
+  let tx = p.x, tz = liftZ;
+  if (ok) {
+    // Gentle 28% magnetic feel toward the snapped cell center so placing in tight gaps feels effortless!
     const ctr = pieceCenter(drag.piece);
     const sx = (ox + ctr.x - (SIZE - 1) / 2) * CELL;
     const sz = (oy + ctr.y - (SIZE - 1) / 2) * CELL + BOARD_Z;
-    _dragTarget.set(p.x + (sx - p.x) * 0.46, 0.98, liftZ + (sz - liftZ) * 0.46);
-  } else {
-    _dragTarget.set(p.x, 1.05, liftZ);
+    tx = p.x * 0.72 + sx * 0.28;
+    tz = liftZ * 0.72 + sz * 0.28;
   }
+  _dragTarget.set(tx, BOARD_Y + 0.56, tz);
+  dragGroup.position.copy(_dragTarget);
   dragShadow.position.y = -(dragGroup.position.y - (BOARD_Y - 0.10) + 0.02);
   showGhost(drag.piece.cells, ox, oy, ok);
 }
 
 function cancelDrag(){
-  // pointercancel path: return the piece to its pad cleanly, never place it
   if(!drag) return;
   if(dragDirty) processDragInFrame();
   const { i } = drag;
   hideGhost();
-  boardAPI.setBoardHighlight(false);
   drag = null;
   dragDirty = false;
-  document.body.classList.remove("bg-paused");
-  setDragDpr(false);
   sfx.invalid();
-  const padP = padWorld(i);
-  const backFit = trayObjs[i]?.fit || 0.42;
-  gsap.to(dragGroup.position, {
-    x: padP.x, y: padP.y, z: padP.z, duration: 0.2, ease: "back.out(1.6)",
-    onComplete: () => {
-      dragGroup.visible = false;
-      if(trayObjs[i]) trayObjs[i].group.visible = true;
-    }
-  });
-  gsap.to(dragGroup.scale, { x: backFit, y: backFit, z: backFit, duration: 0.18, ease: "power2.in" });
+  returnDragToPad(i);
 }
 
 let moveCount = 0, movePerfFrames = 0, movePerfAcc = 0, movePerfMax = 0, movePerfActive = false;
@@ -1178,41 +1515,32 @@ function endDrag(){
   if(dragDirty) processDragInFrame();
   const { i, piece, valid, ox, oy } = drag;
   hideGhost();
-  boardAPI.setBoardHighlight(false);
   drag = null;
   dragDirty = false;
-  document.body.classList.remove("bg-paused");
-  setDragDpr(false);
   if(valid && tryPlace(piece, ox, oy)){
     dragGroup.visible = false;
     tray[i] = null;
     clearTrayObj(i);
-    // Track frame-time for the first 3 moves
     if (moveCount < 3) {
       moveCount++;
       movePerfActive = true; movePerfFrames = 0; movePerfAcc = 0; movePerfMax = 0;
     }
     afterPlacement(piece.cells.length);
-    if(tray.every(p => !p)) setTimeout(() => refillTray([0, 1, 2]), 260);
+    if(tray.every(p => !p)) setTimeout(() => refillTray([0, 1, 2]), 110);
   } else {
     sfx.invalid();
-    const padP = padWorld(i);
-    const backFit = trayObjs[i]?.fit || 0.42;
-    gsap.to(dragGroup.position, {
-      x: padP.x, y: padP.y, z: padP.z, duration: 0.22, ease: "back.out(1.6)",
-      onComplete: () => {
-        dragGroup.visible = false;
-        if(trayObjs[i]) trayObjs[i].group.visible = true;
-      }
-    });
-    gsap.to(dragGroup.scale, { x: backFit, y: backFit, z: backFit, duration: 0.20, ease: "power2.in" });
+    returnDragToPad(i);
   }
 }
 
-// ---------------- boosters (Razor-sharp HTML/CSS buttons in #boosterDock) ----------------
+// ---------------- boosters (Razor-sharp HTML/CSS buttons in #boosterDock — instant 0ms pointerdown!) ----------------
 const BOOSTER_NAMES = ["hammer", "undo", "rotate", "refresh", "dragonFire"];
 document.querySelectorAll("#boosterDock [data-boost-idx]").forEach(btn => {
-  btn.addEventListener("click", () => handleBooster(Number(btn.dataset.boostIdx)));
+  btn.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    e.stopPropagation();
+    handleBooster(Number(btn.dataset.boostIdx));
+  });
 });
 function refreshBoosterStates(){
   BOOSTER_NAMES.forEach((n, i) => {
@@ -1240,12 +1568,15 @@ function layoutBoosters(){
   const socks = boardAPI.sockets;
   if(!socks || !socks.length || !boostBtns.length) return;
   const w = innerWidth, h = innerHeight;
-  const size = Math.max(46, Math.min(w * 0.135, 62));
+  const size = Math.max(46, Math.min(w * 0.135, 60));
+  let minTop = 1e9;
   for(let i=0;i<5 && i<boostBtns.length;i++){
     const s = socks[i], b = boostBtns[i];
     _sockV.set(s.x, BOARD_Y + s.y, s.z + BOARD_Z).project(camera);
     if(_sockV.z > 1) continue;
     const x = (_sockV.x * 0.5 + 0.5) * w, y = (-_sockV.y * 0.5 + 0.5) * h;
+    const topEdge = y - size * 0.5;
+    if (topEdge < minTop) minTop = topEdge;
     const key = `${Math.round(x)},${Math.round(y)}`;
     if(b._lk === key) continue;
     b._lk = key;
@@ -1254,16 +1585,21 @@ function layoutBoosters(){
     b.style.width = size + "px";
     b.style.height = size + "px";
   }
+  if (minTop < 1e8) boosterTopPx = minTop - 8; // strict 8px dead-zone above boosters so tray & booster hitboxes NEVER overlap!
 }
 
 async function handleBooster(i){
   const name = BOOSTER_NAMES[i];
-  if(state !== "playing" || paused || hammerBusy || trayBusy || rotateAnimating) return;
+  if(state !== "playing" || paused || drag) return;
+  if(hammerBusy || trayBusy || rotateAnimating) return;
+  // Clear any lingering pointer lock immediately so the VERY NEXT tap on board/tray works on the 1st touch!
+  activePointerId = null;
+  pendingDrag = null;
+  rotateTap = null;
   // Toggle OFF rotate / hammer mode by tapping the same button again (NEVER consumes a charge!)
   if(name === "rotate" && rotateState){
     cancelRotate(true);
     refreshBoosterStates();
-    console.log("[ROTATE] toggled OFF by button");
     return;
   }
   if(name === "hammer" && hammerAim){
@@ -1276,39 +1612,38 @@ async function handleBooster(i){
     toast(getLang() === "tr" ? "🔄 Döndürülecek parça yok!" : "🔄 No piece to rotate!");
     return;
   }
-  boardAPI.pressBooster(i);
   const cnt = boosterCount(i);
   if(cnt <= 0){
-    // Out of charges: non-fire boosters can use Gold if affordable OR Rewarded Ad; Dragon Fire is Rewarded Ad / IAP only!
-    const goldCost = BOOSTER_PRICES[name] || 0;
-    if(name !== "dragonFire" && goldCost > 0 && save.gold >= goldCost){
+    const allowGold = (name === "hammer" || name === "refresh");
+    const goldCost = allowGold ? (BOOSTER_PRICES[name] || 0) : 0;
+    if(allowGold && goldCost > 0 && save.gold >= goldCost){
       addGold(-goldCost);
       addBooster(name);
       updateHUD();
-      refreshBoosterStates();
       toast(`-${goldCost}🪙`);
-      ev.boosterUsed(name, "gold");
+      setTimeout(() => ev.boosterUsed(name, "gold"), 0);
     } else {
       const ok = await ads.showRewarded("booster_refill_" + name);
       if(!ok){ sfx.invalid(); toast(t("cantAfford")); return; }
       addBooster(name);
       toast(t("adReward"));
-      refreshBoosterStates();
-      ev.boosterUsed(name, "ad_refill");
+      setTimeout(() => ev.boosterUsed(name, "ad_refill"), 0);
     }
   } else {
-    ev.boosterUsed(name, "inventory");
+    setTimeout(() => ev.boosterUsed(name, "inventory"), 0);
   }
+  // Activate SYNCHRONOUSLY & INSTANTLY (0ms delay!)
   switch(name){
     case "hammer":
       cancelRotate(true);
       hammerAim = true;
-      toast(getLang() === "tr" ? "🔨 Kırmak istediğin bloğa tıkla!" : "🔨 Tap any filled block to smash!");
+      sfx.select();
+      toast(getLang() === "tr" ? "🔨 Kırmak istediğin bloğa dokun!" : "🔨 Tap any filled block to smash!");
       break;
-    case "undo": cancelRotate(true); doUndo(); break;
+    case "undo": cancelRotate(true); hammerAim = false; doUndo(); break;
     case "rotate": hammerAim = false; enterRotateMode(); break;
-    case "refresh": cancelRotate(true); doRefresh(); break;
-    case "dragonFire": cancelRotate(true); doFire(); break;
+    case "refresh": cancelRotate(true); hammerAim = false; doRefresh(); break;
+    case "dragonFire": cancelRotate(true); hammerAim = false; doFire(); break;
   }
   refreshBoosterStates();
 }
@@ -1406,24 +1741,46 @@ function doFire(){
   if(!cells.length){ sfx.invalid(); return; }
   if(!useBooster("dragonFire")) return;
   hist.push(snapshot());
+  hammerBusy = true; // briefly lock input while dragon swoops to board center & breathes fire!
   sfx.fire();
-  cameraShake(1.35);
-  // Collect melting block positions & colors, remove from grid immediately, and run 0.92s pooled molten melt!
-  const meltItems = [];
+  // Compute target 3x3 center & capture blocks before melt
+  let mx = 0, mz = 0;
+  const targetCells = [];
   for(const { x, y } of cells){
     const col = grid[y][x];
     if(col < 0) continue;
-    grid[y][x] = -1;
-    removeCellMesh(x, y);
-    const p = cellWorld(x, y, BOARD_Y - 0.12);
-    meltItems.push({ x: p.x, y: p.y, z: p.z, colorHex: BLOCK_COLORS[col % BLOCK_COLORS.length] });
+    const p = cellWorld(x, y, BOARD_Y + 0.04);
+    mx += p.x; mz += p.z;
+    targetCells.push({ x, y, wx: p.x, wy: p.y, wz: p.z, colorHex: BLOCK_COLORS[col % BLOCK_COLORS.length] });
   }
-  syncBoardBridges();
-  dragonMelt.triggerMelt(meltItems, () => {
-    score += meltItems.length * 25;
-    updateHUD();
-    if(!hasAnyMove(grid, tray)) gameOver();
-  });
+  if (!targetCells.length) { hammerBusy = false; return; }
+  mx /= targetCells.length; mz /= targetCells.length;
+
+  // Cinematic Dragon Fire: fly to center of board -> volumetric fire + dark smoke -> blocks glow & melt -> fly back to perch!
+  voxelDragon.flyToCenterAndBreathe(
+    mx, BOARD_Y + 0.06, mz, rocketParticles,
+    () => {
+      // Ignite moment (fire stream hits target cluster!)
+      cameraShake(0.85);
+      const meltItems = [];
+      for (const tc of targetCells) {
+        if (grid[tc.y][tc.x] === -1) continue;
+        grid[tc.y][tc.x] = -1;
+        removeCellMesh(tc.x, tc.y);
+        meltItems.push({ x: tc.wx, y: tc.wy, z: tc.wz, colorHex: tc.colorHex });
+      }
+      syncBoardBridges();
+      dragonMelt.triggerMelt(meltItems, () => {
+        score += meltItems.length * 25;
+        updateHUD();
+      });
+    },
+    () => {
+      hammerBusy = false;
+      if(!hasAnyMove(grid, tray)) triggerRescueOrGameOver();
+    }
+  );
+  markDirty();
 }
 
 // ---------------- HUD / toast ----------------
@@ -1483,50 +1840,183 @@ function hideAllOverlays(){
 
 function showMenu(){
   cancelRotate(true); hammerAim = false;
+  stopTutorialHint(false);
   state = "menu"; paused = false;
+  updateDangerState(false);
   hideAllOverlays();
   $("menuOverlay").classList.add("show");
   $("hud").style.display = "none";
   camMode = "menu";
-  fitToScreen(0.5);
+  fitToScreen(0.01);
   applyDragonColor();
+  applyEvoDragonVisual();
+  syncModeUI();
   updateHUD();
   refreshBoosterStates();
 }
 
+let rescueUsed = 0;
+
 function startGame(){
   cancelRotate(true); hammerAim = false;
-  // rental skin applies for this run only
-  const skin = getActiveSkin();
-  const hex = parseInt((DRAGON_SKINS.find(s => s.id === skin) || DRAGON_SKINS[0]).swatch.slice(1), 16);
-  village.setDragon(hex);
+  flushReturningPad(); drag = null; dragGroup.visible = false; hideGhost();
+  rescueUsed = 0;
+  resetIdleTimer();
+  wasInDanger = false;
+  runEvoLines = 0; runEvoXp = 0;
+  applyDragonColor();
   clearRentedSkin();
   state = "playing"; paused = false;
   score = 0; combo = 0; hist = [];
+  resetFever();
+  hammerBusy = false; trayBusy = false; rotateAnimating = false;
   grid = emptyGrid();
   clearBoardMeshes();
-  tray = makeTray();
+  const generous = (save.gamesPlayed || 0) < 3;
+  tray = makeSmartTray(grid, 0, true, generous);
   for(let i = 0; i < 3; i++) clearTrayObj(i);
   rebuildTray();
   hideAllOverlays();
   $("hud").style.display = "block";
+  applyEvoDragonVisual();
+  updateDangerState(false);
   updateHUD();
   refreshBoosterStates();
   camMode = "game";
-  fitToScreen(0.45);
-  ev.gameStart();
+  fitToScreen(0.01);
+  ev.gameStart && setTimeout(() => ev.gameStart(), 0);
+  if (!save.tutDone) setTimeout(startTutorialHint, 420);
+  // Publisher Playable Ad / Trailer mode (?playable=1)
+  if (typeof location !== "undefined" && location.search.includes("playable=1")) {
+    const pb = $("playableBanner");
+    if (pb) {
+      pb.style.display = "block";
+      const hint = findBestHintMove(grid, tray);
+      if (hint) pb.textContent = `🚀 PLAYABLE DEMO — TRY SLOT #${hint.i + 1}!`;
+    }
+  }
 }
+
+function triggerRescueOrGameOver(){
+  if (state !== "playing") return;
+  if (rescueUsed < 2) {
+    paused = true;
+    showOverlay("#rescueOverlay");
+    return;
+  }
+  gameOver();
+}
+
+function executeRescue(clearCount, grantBoosters){
+  rescueUsed++;
+  hideOverlay("#rescueOverlay");
+  paused = false;
+  const targets = clearRandom(grid, clearCount);
+  for (const { x, y } of targets) { grid[y][x] = -1; removeCellMesh(x, y); }
+  syncBoardBridges();
+  if (grantBoosters) {
+    addBooster("hammer", 1);
+    addBooster("rotate", 1);
+    refreshBoosterStates();
+  }
+  for (let i = 0; i < 3; i++) { tray[i] = null; clearTrayObj(i); }
+  refillTray([0, 1, 2], true);
+  voxelDragon.celebrate();
+  sfx.coin();
+  toast(getLang() === "tr" ? "🔥 Kurtarıldı! Devam et!" : "🔥 Rescued! Keep going!");
+}
+
+if ($("btnRescueAd")) $("btnRescueAd").onclick = async () => {
+  const ok = await ads.showRewarded("second_chance_rescue");
+  if (ok) executeRescue(12, false);
+  else toast(t("cantAfford"));
+};
+if ($("btnRescueMega")) $("btnRescueMega").onclick = async () => {
+  if (save.gold >= 150) {
+    addGold(-150); updateHUD();
+    executeRescue(32, true);
+  } else {
+    const ok = await iap.buy("rescue_shield_pack");
+    if (ok) executeRescue(32, true);
+    else toast(t("cantAfford"));
+  }
+};
+if ($("btnRescueSkip")) $("btnRescueSkip").onclick = () => {
+  hideOverlay("#rescueOverlay");
+  paused = false;
+  gameOver();
+};
+
+// Settings: Privacy Policy & UMP Ad Preferences buttons
+if ($("btnPrivacyPolicy")) $("btnPrivacyPolicy").onclick = () => {
+  toast(getLang() === "tr"
+    ? "🔒 Gizlilik: AdMob Reklam Kimliği, Google Play Satın Alma ve Firebase çökme raporları kullanılır. Kişisel bilgi toplanmaz."
+    : "🔒 Privacy: Uses AdMob Ad ID, Play Billing & Firebase Crashlytics. No personal info collected.");
+};
+if ($("btnAdPrefs")) $("btnAdPrefs").onclick = async () => {
+  const ok = await ads.openPrivacyOptions();
+  toast(ok ? "✅ Reklam tercihleri güncellendi" : "⚙️ Reklam tercihleri yalnızca mobil uygulamada açılır");
+};
+
+// Android Hardware Back Button handler (called from MainActivity.java)
+window.__onAndroidBack = () => {
+  const openOverlays = ["skinPreviewOverlay", "bgPreviewOverlay", "shopOverlay", "settingsOverlay", "rescueOverlay"];
+  for (const id of openOverlays) {
+    const el = $(id);
+    if (el && el.classList.contains("show")) {
+      el.classList.remove("show");
+      if (id === "rescueOverlay") { paused = false; gameOver(); }
+      return;
+    }
+  }
+  if (state === "playing") {
+    paused = !paused;
+    $("pauseOverlay").classList.toggle("show", paused);
+    $("quitConfirmBox").classList.remove("show");
+  }
+};
 
 function gameOver(){
   state = "over";
+  stopTutorialHint(false);
+  updateDangerState(false);
   sfx.lose();
-  const isBest = score > best;
-  if(isBest){ best = score; save.bestScore = best; persist(); }
-  ev.gameOver(score, best);
+  save.gamesPlayed = (save.gamesPlayed || 0) + 1;
+  const isFirstGame = save.gamesPlayed === 1 && score > 0;
+  const isBest = score > best || isFirstGame;
+  if(score > best){ best = score; save.bestScore = best; }
+  // First-game Dragon Gift (+100 gold) & guaranteed "New Record" feel!
+  const giftEl = $("go_firstGift");
+  if (giftEl) {
+    if (isFirstGame) {
+      addGold(100);
+      giftEl.style.display = "block";
+      giftEl.textContent = getLang() === "tr" ? "🐉 Ejderhanın İlk Hediyesi: +100 🪙" : "🐉 Dragon's First Gift: +100 🪙";
+    } else {
+      giftEl.style.display = "none";
+    }
+  }
+  // Evolution Mode growth summary at end of run
+  const evoEl = $("go_evoSummary");
+  if (evoEl) {
+    if ((save.gameMode || "endless") === "evo") {
+      const e = ensureEvo();
+      const st = EVO_STAGES[Math.min(e.stage, EVO_STAGES.length - 1)];
+      evoEl.style.display = "block";
+      evoEl.textContent = getLang() === "tr"
+        ? `${st.icon} ${st.nameTr} · +${runEvoLines} Satır Yem · +${runEvoXp} XP`
+        : `${st.icon} ${st.nameEn} · +${runEvoLines} Lines Fed · +${runEvoXp} XP`;
+    } else {
+      evoEl.style.display = "none";
+    }
+  }
+  persist();
+  ev.gameOver && setTimeout(() => ev.gameOver(score, best), 0);
   $("go_score").textContent = score;
   $("go_best").textContent = `${t("go_best")}: ${best}`;
   $("go_new").classList.toggle("show", isBest && score > 0);
-  setTimeout(() => showOverlay("#gameOverOverlay"), 600);
+  // Fast 1-tap restart panel (no forced ad wall!)
+  setTimeout(() => showOverlay("#gameOverOverlay"), 260);
 }
 
 // ---------------- shop ----------------
@@ -1572,27 +2062,16 @@ function renderShop(){
     tile.onclick = () => openPreview("block", s.id);
     bg.appendChild(tile);
   }
-  // booster prices
+  // booster prices: ONLY Hammer & Refresh use Gold; Undo, Rotate & Dragon Fire are AD/IAP ONLY!
   for(const k of ["hammer", "undo", "rotate", "refresh"]){
-    const p = $("p_" + k); if(p) p.textContent = BOOSTER_PRICES[k] + "🪙";
+    const p = $("p_" + k);
+    if(p) p.textContent = (BOOSTER_PRICES[k] > 0) ? (BOOSTER_PRICES[k] + "🪙") : "AD/IAP";
   }
   renderBgThemes();
 }
 
-// ---------------- Background themes shop tab ----------------
+// ---------------- Background themes shop tab (Pure crisp CSS gradients — 0ms instant open, 0 3D lag!) ----------------
 let bgPreviewId = null;
-// One-time 3D thumbnail per theme, rendered with the MAIN WebGLRenderer (no
-// second context). Cached as PNG dataURLs; built lazily so shop open stays cheap.
-const _thumbCache = new Map();
-function themeThumb(id){
-  if(_thumbCache.has(id)) return Promise.resolve(_thumbCache.get(id));
-  return new Promise(res => setTimeout(() => {
-    try{
-      const url = renderThemeThumb(id, renderer, 240, 150);
-      _thumbCache.set(id, url); res(url);
-    }catch(e){ console.warn("[bg3d] thumb failed", id, e); res(null); }
-  }, 0));
-}
 function renderBgThemes(){
   const grid = $("bgThemesGrid");
   if(!grid) return;
@@ -1604,23 +2083,20 @@ function renderBgThemes(){
     const isSel = sel === th.id;
     const tile = document.createElement("div");
     tile.className = "skin-tile" + (isSel ? " active" : "");
-    const status = th.erisim === "free" ? "FREE" : (owned ? t("owned") : (ri.active ? `⏳ ${Math.ceil(ri.hoursLeft)}h` : (th.erisim === "rent" ? "🎬/💎" : "💎")));
-    tile.innerHTML = `<div class="skin-orb" style="background:${th.onizleme || "#888"}"></div>
+    const status = isSel ? "✔ Aktif" : (th.erisim === "free" ? "Ücretsiz" : (owned ? "Açık" : (ri.active ? `⏳ ${Math.ceil(ri.hoursLeft)}s` : "Kilitli")));
+    tile.innerHTML = `<div class="skin-orb" style="background:${th.onizleme || "#99c6ff"}"></div>
       <div class="skin-lbl">${getLang() === "tr" ? (th.ad || th.id) : (th.adEn || th.ad || th.id)}</div>
-      <div class="skin-st">${isSel ? "✔ " + t("select") : status}</div>`;
-    const orb = tile.querySelector(".skin-orb");
-    themeThumb(th.id).then(u => { if(u && orb.isConnected) orb.style.backgroundImage = `url(${u})`; });
+      <div class="skin-st">${status}</div>`;
     tile.onclick = () => openBgPreview(th.id);
     grid.appendChild(tile);
   }
-  // Bundle card
   const bundle = getBgBundle();
   if(bundle){
     const tile = document.createElement("div");
     tile.className = "skin-tile" + (save.bgTheme && save.bgTheme.bgAll ? " active" : "");
-    tile.innerHTML = `<div class="skin-orb" style="background:conic-gradient(#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)"></div>
+    tile.innerHTML = `<div class="skin-orb" style="background:conic-gradient(#ff6b6b,#ffd24a,#34d399,#38bdf8,#a855f7,#ff6b6b)"></div>
       <div class="skin-lbl">${getLang() === "tr" ? bundle.ad : (bundle.adEn || bundle.ad)}</div>
-      <div class="skin-st">${save.bgTheme && save.bgTheme.bgAll ? "✔ " + t("owned") : "💎 " + bundleIapPrice()}</div>`;
+      <div class="skin-st">${save.bgTheme && save.bgTheme.bgAll ? "✔ Açık" : "💎 " + bundleIapPrice()}</div>`;
     tile.onclick = () => buyBgBundle();
     grid.appendChild(tile);
   }
@@ -1631,7 +2107,6 @@ function bundleIapPrice(){
   return prod ? prod.price : "$4.99";
 }
 async function bgThemePriceLabel(theme){
-  // Play Billing localized price when the store is live; falls back to config price
   try{
     const C = window.CdvPurchase;
     if(C && C.store && theme.iapProductId){
@@ -1649,43 +2124,43 @@ function openBgPreview(id){
   if(!th) return;
   bgPreviewId = id;
   hideOverlay("#shopOverlay");
-  $("bp_title").textContent = `🌄 ${getLang() === "tr" ? (th.ad || th.id) : (th.adEn || th.ad || th.id)}`;
-  $("bp_desc").textContent = th.erisim === "free" ? "FREE" :
-    (th.erisim === "rent" ? "🎬 Watch ad for +3h (max 24h) · or buy forever" : "💎 Permanent unlock");
-  // Live preview: the REAL 3D theme applies to the backdrop behind this translucent panel,
-  // slowly orbiting while the overlay is open; the panel thumb shows a cached 3D render.
-  previewBgTheme(id, 14000);
-  themeEnv.setOrbit(true);
-  const bpbg = $("bp_preview_bg");
-  bpbg.style.background = th.onizleme || "#888";
-  bpbg.style.backgroundSize = "cover";
-  themeThumb(id).then(u => { if(u && bgPreviewId === id) bpbg.style.backgroundImage = `url(${u})`; });
+  const isTr = getLang() === "tr";
+  $("bp_title").textContent = `🎨 ${isTr ? (th.ad || th.id) : (th.adEn || th.ad || th.id)}`;
   const owned = bgThemeOwned(id, th.erisim);
-  const rentable = bgThemeRentInfo(id).active; // rented themes are selectable while the rental lasts
-  const isSel = (save.bgTheme && save.bgTheme.selected) === id;
-  $("btnBgRent").style.display = (th.erisim === "rent" && !owned) ? "" : "none";
-  $("btnBgBuy").style.display = (th.erisim !== "free" && !owned) ? "" : "none";
-  $("btnBgSelect").style.display = isSel ? "none" : "";
-  $("btnBgSelect").disabled = !(owned || rentable);
   const ri = bgThemeRentInfo(id);
-  $("bp_status").textContent = owned ? t("owned")
-    : (ri.active ? `⏳ ${Math.floor(ri.hoursLeft)}h ${Math.floor((ri.hoursLeft % 1) * 60)}m ${t("select")}` : (isSel ? t("select") : ""));
-  bgThemePriceLabel(th).then(p => { const b = $("btnBgBuy"); if(b && bgPreviewId === id) b.textContent = "💎 " + p; });
+  const rentable = ri.active;
+  const usable = owned || rentable;
+  const isSel = (save.bgTheme && save.bgTheme.selected) === id;
+  previewBgTheme(id, 20000);
+  const bpbg = $("bp_preview_bg");
+  bpbg.style.background = (th.katmanlar && th.katmanlar[0] && th.katmanlar[0].gradient) || th.onizleme || "#99c6ff";
+  const btnSel = $("btnBgSelect"), btnRent = $("btnBgRent"), btnBuy = $("btnBgBuy");
+  // Ultra-clean 1-2 button logic
+  btnSel.style.display = (usable && !isSel) ? "" : "none";
+  btnSel.disabled = false;
+  btnSel.textContent = isTr ? "✔ Kullan" : "✔ Equip";
+  btnRent.style.display = (th.erisim === "rent" && !owned && !rentable) ? "" : "none";
+  btnRent.textContent = isTr ? "🎬 Reklam İzle · 3 Saat" : "🎬 Watch Ad · 3h";
+  btnBuy.style.display = (th.erisim !== "free" && !owned) ? "" : "none";
+  $("bp_status").textContent = isSel
+    ? (isTr ? "✔ Aktif" : "✔ Active")
+    : rentable
+      ? `⏳ ${Math.floor(ri.hoursLeft)}s ${Math.floor((ri.hoursLeft % 1) * 60)}dk`
+      : "";
+  bgThemePriceLabel(th).then(p => {
+    const b = $("btnBgBuy");
+    if(b && bgPreviewId === id) b.textContent = isTr ? `💎 Kalıcı Aç (${p})` : `💎 Buy (${p})`;
+  });
   showOverlay("#bgPreviewOverlay");
 }
-$("btnBgTry").onclick = () => {
-  if(!bgPreviewId) return;
-  previewBgTheme(bgPreviewId, 14000); // replay the 14s live trial on the real backdrop
-  toast("▶ " + (getLang() === "tr" ? "14 sn deneme" : "14s trial"));
-};
-$("btnBgClose").onclick = () => { previewBgThemeEnd(); themeEnv.setOrbit(false); bgPreviewId = null; hideOverlay("#bgPreviewOverlay"); openShop(); };
+const closeBgModal = () => { previewBgThemeEnd(); bgPreviewId = null; hideOverlay("#bgPreviewOverlay"); openShop(); };
 $("btnBgSelect").onclick = () => {
   if(!bgPreviewId) return;
   const id = bgPreviewId;
   const th = getBgTheme(id);
   const usable = bgThemeOwned(id, th.erisim) || bgThemeRentInfo(id).active;
-  $("btnBgClose").onclick(); // ends preview -> restores previous theme
-  if(usable){ selectBgTheme(id); applyActiveTheme(); toast(t("select")); }
+  closeBgModal();
+  if(usable){ selectBgTheme(id); applyActiveTheme(); toast(getLang() === "tr" ? "✔ Renk seçildi!" : "✔ Applied!"); }
   else toast(t("cantAfford"));
 };
 $("btnBgRent").onclick = async () => {
@@ -1693,12 +2168,15 @@ $("btnBgRent").onclick = async () => {
   const id = bgPreviewId;
   const ok = await ads.showRewarded("bg_theme_rent_" + id);
   if(!ok){ toast("📵 " + (getLang() === "tr" ? "Reklam hazır değil" : "Ad not ready")); return; }
-  {
-    const added = rentBgTheme(id, 3, 24);
-    toast(added ? "+3h 🌄" : "⏳ 24h limit");
-    renderBgThemes();
-    if(added && (save.bgTheme.selected === id || activeBgThemeId() === id)) applyActiveTheme();
-    updateBgRentBadge();
+  const added = rentBgTheme(id, 3, 24);
+  if(added){
+    selectBgTheme(id);
+    previewBgThemeEnd(); bgPreviewId = null;
+    hideOverlay("#bgPreviewOverlay");
+    applyActiveTheme(); renderBgThemes(); updateBgRentBadge();
+    toast(getLang() === "tr" ? "✔ 3 saat aktif!" : "✔ Active 3h!");
+  } else {
+    toast("⏳ 24h limit");
   }
 };
 $("btnBgBuy").onclick = async () => {
@@ -1708,7 +2186,7 @@ $("btnBgBuy").onclick = async () => {
   const key = th.iapProductId ? Object.keys(IAP_PRODUCTS).find(k => IAP_PRODUCTS[k].sku === th.iapProductId) : null;
   if(!key){ toast("—"); return; }
   const ok = await iap.buy(key);
-  if(ok){ ownBgTheme(id); toast(t("adReward")); $("btnBgClose").onclick(); selectBgTheme(id); applyActiveTheme(); renderBgThemes(); }
+  if(ok){ ownBgTheme(id); toast(t("adReward")); closeBgModal(); selectBgTheme(id); applyActiveTheme(); renderBgThemes(); }
 };
 async function buyBgBundle(){
   const ok = await iap.buy("bg_bundle_all");
@@ -1722,47 +2200,64 @@ function openPreview(kind, id){
   if(!preview){
     preview = createShopPreview($("skinPreviewCanvas"));
   }
+  const isTr = getLang() === "tr";
+  const statusEl = $("sp_status");
   if(kind === "dragon"){
     const s = DRAGON_SKINS.find(x => x.id === id) || DRAGON_SKINS[0];
-    $("sp_title").textContent = `🐉 ${getLang() === "tr" ? s.nameTr : s.nameEn}`;
-    $("sp_desc").textContent = getLang() === "tr" ? s.descTr : s.descEn;
+    $("sp_title").textContent = `🐉 ${isTr ? s.nameTr : s.nameEn}`;
+    $("dsRow").style.display = "flex";
     $("bsRow").style.display = "none";
     const btnGold = $("btnSkinGold"), btnBuy = $("btnSkinBuy"), btnRent = $("btnSkinRent");
     const owned = isSkinOwned(id);
     const sel = getActiveSkin() === id;
-    btnRent.style.display = owned ? "none" : "";
+    statusEl.textContent = sel ? (isTr ? "✔ Aktif" : "✔ Active") : "";
+    btnRent.style.display = (owned || sel) ? "none" : "";
+    btnBuy.style.display = (owned || sel) ? "none" : "";
     btnGold.style.display = sel ? "none" : "";
-    btnBuy.style.display = owned ? "none" : "";
     if(owned && !sel){
-      btnGold.textContent = t("select");
+      btnGold.textContent = isTr ? "✔ Kullan" : "✔ Equip";
+      btnGold.style.background = "linear-gradient(180deg,#52e078,#19a845)";
       btnGold.disabled = false;
     } else if(!owned){
       const cost = (save.vip || s.goldCost === 0) ? 0 : s.goldCost;
-      btnGold.textContent = cost === 0 ? t("select") : t("buyGold").replace("{n}", cost);
-      btnGold.disabled = save.gold < cost && cost > 0;
-      btnBuy.textContent = "💎 $1.99";
+      const canAfford = save.gold >= cost;
+      btnGold.style.background = cost === 0 ? "linear-gradient(180deg,#52e078,#19a845)" : "linear-gradient(180deg,#f5c04e,#c8881e)";
+      btnGold.textContent = cost === 0
+        ? (isTr ? "✔ Kullan" : "✔ Equip")
+        : (isTr ? `🪙 ${cost} Altınla Aç` : `🪙 Unlock (${cost})`);
+      btnGold.disabled = !canAfford && cost > 0;
+      btnRent.textContent = isTr ? "🎬 Reklam · 1 Oyun" : "🎬 Ad · 1 Game";
+      btnBuy.textContent = isTr ? "💎 Kalıcı Aç ($1.99)" : "💎 Buy ($1.99)";
     }
     const hex = parseInt(s.swatch.slice(1), 16);
     preview.showDragon(hex);
   } else {
     const s = SKIN_LIST.find(x => x.id === id) || SKIN_LIST[0];
     $("sp_title").textContent = `🧱 ${t("bs_" + s.id)}`;
-    $("sp_desc").textContent = s.desc;
+    $("dsRow").style.display = "none";
     $("bsRow").style.display = "flex";
     const owned = isBlockSkinOwned(id);
     const sel = getBlockSkin() === id;
-    $("btnBsGold").textContent = sel ? "✔ " + t("select") : owned ? t("select") : t("buyGold").replace("{n}", s.price);
-    $("btnBsGold").disabled = !owned && !sel && save.gold < s.price;
-    $("btnBsAd").style.display = owned || sel ? "none" : "";
+    statusEl.textContent = sel ? (isTr ? "✔ Aktif" : "✔ Active") : "";
+    const btnBsGold = $("btnBsGold"), btnBsAd = $("btnBsAd");
+    btnBsGold.style.display = sel ? "none" : "";
+    btnBsAd.style.display = (owned || sel) ? "none" : "";
+    if(owned && !sel){
+      btnBsGold.textContent = isTr ? "✔ Kullan" : "✔ Equip";
+      btnBsGold.style.background = "linear-gradient(180deg,#52e078,#19a845)";
+      btnBsGold.disabled = false;
+    } else if(!owned){
+      const canAfford = save.gold >= s.price;
+      btnBsGold.style.background = "linear-gradient(180deg,#f5c04e,#c8881e)";
+      btnBsGold.textContent = isTr ? `🪙 ${s.price} Altınla Aç` : `🪙 Unlock (${s.price})`;
+      btnBsGold.disabled = !canAfford;
+      btnBsAd.textContent = isTr ? "🎬 Reklamla Aç" : "🎬 Free with Ad";
+    }
     preview.showBlockSkin(id);
-    $("btnSkinRent").style.display = "none";
-    $("btnSkinGold").style.display = "none";
-    $("btnSkinBuy").style.display = "none";
   }
 }
 
-// skin preview buttons
-$("btnSkinClose").onclick = () => { if(preview) preview.stop(); hideOverlay("#skinPreviewOverlay"); openShop(); };
+// skin preview buttons (btnSkinClose wired via fastTap below)
 $("btnSkinRent").onclick = async () => {
   if(previewKind !== "dragon" || !previewId) return;
   const ok = await ads.showRewarded("dragon_skin_rent");
@@ -1814,7 +2309,8 @@ function afterSkinChange(){
 function applyDragonColor(){
   const skin = getActiveSkin();
   const s = DRAGON_SKINS.find(x => x.id === skin) || DRAGON_SKINS[0];
-  village.setDragon(parseInt(s.swatch.slice(1), 16));
+  const hex = parseInt(s.swatch.slice(1), 16);
+  voxelDragon.setTint(skin === DRAGON_SKINS[0].id ? 0xffffff : hex);
 }
 function openShop(){
   renderShop();
@@ -1824,14 +2320,21 @@ function openShop(){
   showOverlay("#shopOverlay");
   updateHUD();
 }
-$("btnShop").onclick = () => { sfx.select(); openShop(); };
-$("btnGoShop").onclick = () => { sfx.select(); openShop(); };
-$("btnShopBack").onclick = () => {
+// Instant 0ms touch-down navigation helper (eliminates 100ms mobile click delay on page switches!)
+function fastTap(el, fn){
+  if(!el) return;
+  el.addEventListener("pointerdown", e => { e.preventDefault(); e.stopPropagation(); fn(); });
+}
+fastTap($("btnShop"), () => { sfx.select(); openShop(); });
+fastTap($("btnGoShop"), () => { sfx.select(); openShop(); });
+fastTap($("btnShopBack"), () => {
   if(preview) preview.stop();
   hideOverlay("#shopOverlay");
   if(state === "menu") showMenu(); else if(state === "over"){ showOverlay("#gameOverOverlay"); }
   else { $("hud").style.display = "block"; }
-};
+});
+fastTap($("btnSkinClose"), () => { if(preview) preview.stop(); hideOverlay("#skinPreviewOverlay"); openShop(); });
+fastTap($("btnBgClose"), closeBgModal);
 $("btnRestore").onclick = async () => { const ok = await iap.restore(); toast(ok ? t("restored") : "—"); renderShop(); };
 $("btnSettingsRestore").onclick = async () => { const ok = await iap.restore(); toast(ok ? t("restored") : "—"); };
 
@@ -1852,9 +2355,10 @@ document.addEventListener("click", async e => {
   const bb = e.target.closest("[data-buyboost]");
   if(bb){
     const name = bb.dataset.buyboost;
-    if(name === "dragonFire"){
-      const ok = await ads.showRewarded("dragon_fire");
-      if(ok){ addBooster("dragonFire"); toast(t("adReward")); refreshBoosterStates(); renderShop(); }
+    // Undo, Rotate & Dragon Fire are Rewarded Ad / IAP ONLY (never Gold!)
+    if(name === "dragonFire" || name === "undo" || name === "rotate"){
+      const ok = await ads.showRewarded("shop_" + name);
+      if(ok){ addBooster(name); toast(t("adReward")); refreshBoosterStates(); renderShop(); }
       return;
     }
     if(buyBooster(name)){ toast("+1 " + name); refreshBoosterStates(); renderShop(); }
@@ -1862,25 +2366,51 @@ document.addEventListener("click", async e => {
   }
 });
 
-// ---------------- menu / game buttons ----------------
-$("btnPlay").onclick = () => { sfx.select(); startGame(); };
-$("btnRetry").onclick = () => { sfx.select(); startGame(); };
-$("btnGoMenu").onclick = () => { sfx.select(); showMenu(); };
-$("btnPause").onclick = () => {
+// Home mode switcher (Main: Endless Mode, Secondary: Dragon Evolution Mode)
+function syncModeUI(){
+  const isEvo = (save.gameMode || "endless") === "evo";
+  const bE = $("btnModeEndless"), bV = $("btnModeEvo"), tag = $("modeTagline");
+  if (bE) bE.classList.toggle("active", !isEvo);
+  if (bV) bV.classList.toggle("active", isEvo);
+  if (tag) tag.textContent = isEvo
+    ? (getLang() === "tr" ? "🐉 Patlattığın her satır ejderhanı büyütür!" : "🐉 Every cleared line grows your dragon!")
+    : (getLang() === "tr" ? "♾️ Blokları yerleştir, sonsuz rekor kır!" : "♾️ Endless Block Blast score chase!");
+}
+fastTap($("btnModeEndless"), () => {
+  save.gameMode = "endless"; persist(); sfx.select(); syncModeUI(); applyEvoDragonVisual();
+});
+fastTap($("btnModeEvo"), () => {
+  save.gameMode = "evo"; persist(); sfx.select(); syncModeUI(); applyEvoDragonVisual();
+});
+if ($("btnTestNotify")) $("btnTestNotify").onclick = () => {
+  if (window.AndroidNotify && window.AndroidNotify.sendTestNow) {
+    window.AndroidNotify.sendTestNow();
+    toast("🔔 Renkli ejderha bildirimi gönderildi!");
+  } else {
+    toast("📱 Bildirim önizleme telefonda çalışır!");
+  }
+};
+
+// ---------------- menu / game buttons (instant 0ms pointerdown page transitions!) ----------------
+fastTap($("btnPlay"), () => { sfx.select(); startGame(); });
+fastTap($("btnRetry"), () => { sfx.select(); startGame(); });
+fastTap($("btnGoMenu"), () => { sfx.select(); showMenu(); });
+fastTap($("btnPause"), () => {
   if(state !== "playing") return;
   paused = !paused;
   if(paused) showOverlay("#pauseOverlay"); else hideOverlay("#pauseOverlay");
-};
-$("btnResume").onclick = () => { paused = false; hideOverlay("#pauseOverlay"); };
-$("btnQuitAsk").onclick = () => $("quitConfirmBox").classList.add("show");
-$("btnQuitStay").onclick = () => $("quitConfirmBox").classList.remove("show");
-$("btnQuit").onclick = () => { paused = false; hideOverlay("#pauseOverlay"); gameOver(); };
-$("hudGoldChip").onclick = $("menuGoldChip").onclick = () => { sfx.select(); openShop(); };
-$("btnSound").onclick = () => { const on = !save.sound; setMuted(!on); save.sound = on; persist(); syncToggles(); };
+});
+fastTap($("btnResume"), () => { paused = false; hideOverlay("#pauseOverlay"); });
+fastTap($("btnQuitAsk"), () => $("quitConfirmBox").classList.add("show"));
+fastTap($("btnQuitStay"), () => $("quitConfirmBox").classList.remove("show"));
+fastTap($("btnQuit"), () => { paused = false; hideOverlay("#pauseOverlay"); gameOver(); });
+fastTap($("hudGoldChip"), () => { sfx.select(); openShop(); });
+fastTap($("menuGoldChip"), () => { sfx.select(); openShop(); });
+fastTap($("btnSound"), () => { const on = !save.sound; setMuted(!on); save.sound = on; persist(); syncToggles(); });
 
 // settings
-$("btnSettings").onclick = () => { sfx.select(); showOverlay("#settingsOverlay"); };
-$("btnSettingsBack").onclick = () => hideOverlay("#settingsOverlay");
+fastTap($("btnSettings"), () => { sfx.select(); showOverlay("#settingsOverlay"); });
+fastTap($("btnSettingsBack"), () => hideOverlay("#settingsOverlay"));
 $("btnReset").onclick = () => { resetSave(); location.reload(); };
 
 // pause toggles
@@ -1969,13 +2499,15 @@ const cv = renderer.domElement;
 cv.addEventListener("pointerdown", onPointerDown);
 cv.addEventListener("pointermove", onDragMove);
 window.addEventListener("pointerup", onPointerUp);
-cv.addEventListener("pointercancel", (e) => {
-  if (e.pointerId !== undefined && activePointerId !== null && e.pointerId !== activePointerId) return;
+const _abortDrag = (e) => {
+  if (e && e.pointerId !== undefined && activePointerId !== null && e.pointerId !== activePointerId) return;
   activePointerId = null; pendingDrag = null; rotateTap = null;
-  try { if (e.pointerId !== undefined) cv.releasePointerCapture(e.pointerId); } catch (_) {}
-  // Clean return-to-tray — NEVER place the piece on cancel (no stuck state!)
+  try { if (e && e.pointerId !== undefined) cv.releasePointerCapture(e.pointerId); } catch (_) {}
   if (drag) cancelDrag();
-});
+};
+cv.addEventListener("pointercancel", _abortDrag);
+cv.addEventListener("lostpointercapture", _abortDrag);
+window.addEventListener("blur", () => { if (drag) cancelDrag(); activePointerId = null; });
 
 // Debug FPS overlay toggle (?debug OR triple-tap Score pill on phone!)
 let perfHudOn = typeof location !== "undefined" && location.search.includes("debug");
@@ -2018,7 +2550,7 @@ let dynDpr = profileMaxDpr(qualityProfile);
 { const qs = new URLSearchParams(location.search);
   const dq = parseFloat(qs.get("dpr") || "");
   if (dq > 0) dynDpr = Math.min(dq, window.devicePixelRatio || 1);
-  if (qs.has("nobg")) { const fx = document.getElementById("bgFX"); if (fx) fx.style.display = "none"; themeEnv.setVisible(false); }
+  if (qs.has("nobg")) { const fx = document.getElementById("bgFX"); if (fx) fx.style.display = "none"; }
 }
 let benchDone = !!getSavedQualityProfile();
 const DPR_LOCK = (() => { try { return parseFloat(new URLSearchParams(location.search).get("dpr") || "") > 0; } catch(_) { return false; } })();
@@ -2030,11 +2562,10 @@ let idleSkipDone = false;
 function applyQualityProfile(p, persistProfile = true){
   qualityProfile = p;
   document.body.classList.toggle("low-profile", p === "low");
-  const maxD = profileMaxDpr(p);
-  const minD = Math.min(window.devicePixelRatio || 1, 1.75);
-  if (!DPR_LOCK) dynDpr = Math.max(minD, Math.min(dynDpr, maxD));
+  const maxD = Math.min(window.devicePixelRatio || 1, 2.0);
+  if (!DPR_LOCK) dynDpr = maxD;
   renderer.setPixelRatio(effDpr());
-  const wantShadow = p !== "low" && !new URLSearchParams(location.search).has("noshadow");
+  const wantShadow = !IS_MOBILE_GPU && p !== "low" && !new URLSearchParams(location.search).has("noshadow");
   if (renderer.shadowMap.enabled !== wantShadow) {
     renderer.shadowMap.enabled = wantShadow;
     if (lights && lights.key) lights.key.castShadow = wantShadow;
@@ -2046,7 +2577,7 @@ function applyQualityProfile(p, persistProfile = true){
 document.body.classList.toggle("low-profile", qualityProfile === "low");
 
 function isSceneOccluded(){
-  return document.hidden || paused ||
+  return !!window.__adOpen || document.hidden || paused ||
     $("shopOverlay").classList.contains("show") ||
     $("skinPreviewOverlay").classList.contains("show") ||
     $("settingsOverlay").classList.contains("show");
@@ -2185,7 +2716,7 @@ function loop(){
   const _dragT0 = drag ? performance.now() : 0;
   processDragInFrame();
   if (drag && dragGroup.visible) {
-    dragGroup.position.lerp(drag.targetPos, Math.min(1, dt * 26));
+    dragGroup.position.copy(drag.targetPos); // 1:1 direct zero-lag finger tracking!
     markDirty();
   }
   if (drag) {
@@ -2208,18 +2739,39 @@ function loop(){
   }
 
   const camMoving = camRig.pos.distanceToSquared(camGoal.pos) > 1e-4 || camRig.tgt.distanceToSquared(camGoal.tgt) > 1e-4;
+  // Fever countdown, visual tutorial hand, 6-second idle angry dragon & autonomous 360° roaming!
+  if (state === "playing") {
+    tickFever(dt);
+    updateTutorialHint(dt);
+    if (!paused && !drag && !hammerBusy && !activeRockets.length && !rotateState) {
+      idlePlaceTimer += dt;
+      if (idlePlaceTimer >= 6.0) {
+        idlePlaceTimer = -2.2; // wait ~8s before next tantrum if still idle
+        voxelDragon.triggerAngry(rocketParticles);
+        sfx.angry();
+        cameraShake(0.65);
+        haptic([35, 45, 35], save.haptics !== false);
+        const msgs = getLang() === "tr" ? ANGRY_MSGS_TR : ANGRY_MSGS_EN;
+        showDragonBubble(msgs[(Math.random() * msgs.length) | 0], 1700);
+        markDirty();
+      }
+    }
+    if (!hammerBusy && !trayBusy) {
+      if (voxelDragon.maybeRoam(dt, true)) markDirty();
+    }
+  }
+
   const hasActivity = renderDirty || !!drag || dragGroup.visible ||
     activeRockets.length > 0 || lineBurst.isActive() || hammerSmash.isActive() ||
-    dragonMelt.isActive() || rocketParticles.isActive() ||
+    dragonMelt.isActive() || rocketParticles.isActive() || voxelDragon.isActive() ||
     !!rotateState || rotateAnimating || trayBusy || shakeT > 0 || animCellCount > 0 || camMoving;
 
-  if (!hasActivity) return; // True Idle Render Skip -> zero GPU/battery heat on static board!
+  // Dragon ALWAYS stays visibly ALIVE (even while dragging blocks!), zero freeze!
+  voxelDragon.update(dt, t);
+  if (!hasActivity && (Math.floor(t * 30) === Math.floor((t - dt) * 30))) return;
   renderDirty = false;
 
-  if (!drag) boardAPI.update(t); // crystal idle spin frozen while dragging (spec: no idle anims mid-drag)
-  // Theme diorama anims: frozen during drag AND on low profile; slow orbit only while the shop preview overlay is open
-  if(themeEnv.isOrbit() && !$("bgPreviewOverlay").classList.contains("show")) themeEnv.setOrbit(false);
-  themeEnv.update(t, dt, !drag && qualityProfile !== "low");
+  boardAPI.update(t);
   camera.position.copy(camRig.pos);
   camRig.tgt.lerp(camGoal.tgt, Math.min(1, dt * 3.2));
   if(shakeT > 0){
@@ -2269,7 +2821,6 @@ window.__rb = {
     return "ok";
   },
   info: () => renderer.info.render,
-  themeEnv,
   world: { village, boardAPI, scene, camera, THREE, gsap, hammerSmash, lineBurst, rocketParticles, dragonMelt },
   cam: () => ({ mode: camMode, pos: camRig.pos.toArray(), goal: camGoal.pos.toArray(), tgt: camRig.tgt.toArray() }),
   dragInfo: () => drag ? { i: drag.i, valid: drag.valid, ox: drag.ox, oy: drag.oy, piece: drag.piece.cells.length } : null,
@@ -2315,6 +2866,8 @@ window.__rb = {
   applyDragonColor();
   refreshBoosterStates();
   updateHUD();
+  // Pre-bake ALL WebAudio SFX buffers during loading screen (NEVER on first finger tap during gameplay!)
+  prebakeAudio();
   // 1) Pre-generate & cache ALL 12 shapes x 4 rotations merged geometries during loading screen (ZERO runtime hitch!)
   const bootStart = performance.now();
   try {
@@ -2335,9 +2888,13 @@ window.__rb = {
       if (scene.environment) renderer.initTexture(scene.environment);
     }
 
-    // 3) Pre-compile all block skin materials + full main scene (board, studs, hammer, crumbs, ghost, dragonMelt, rockets)
+    // 3) Pre-compile all block skin materials & color variants
     const warm = new THREE.Scene();
     for (const sk of ["classic","neon","diamond","gold","lava","sugar"]) {
+      for (let ci = 0; ci < BLOCK_COLORS.length; ci++) {
+        blockMat(sk, ci);
+        blockTopMat(sk, ci);
+      }
       const m = new THREE.Mesh(BLOCK_GEO, blockMat(sk, 0));
       warm.add(m);
     }
@@ -2345,13 +2902,44 @@ window.__rb = {
     renderer.compile(scene, camera);
     bootP = 78; bootFill.style.transform = "scaleX(0.78)";
 
-    // 4) Warm-up render 3 invisible frames + run quick loading-screen benchmark (so gameplay never stutters!)
+    // 4) REAL Mali-G51 GPU Warm-Up: draw EVERY InstancedMesh, dragMesh, ghost, rocket & particle pool
+    // with 1 tiny hidden instance during loading screen so Mali compiles 100% of machine-code shaders
+    // BEFORE gameplay begins -> ZERO first-drag and ZERO first-line-clear stutter!
+    const warmInsts = [
+      boardBodiesInst, boardStudsInst, boardBridgeXInst, boardBridgeZInst, boardBridgeDInst, boardShadowInst,
+      ghostInst, ghostEdgeInst,
+      rocketParticles.smokeMesh, rocketParticles.flameMesh,
+      lineBurst.crumbMesh, lineBurst.sparkMesh, lineBurst.ringMesh,
+      dragonMelt.pudMesh, dragonMelt.dripMesh
+    ].filter(Boolean);
+    _bDummy.position.set(0, BOARD_Y, 0);
+    _bDummy.scale.setScalar(0.0001);
+    _bDummy.updateMatrix();
+    for (const im of warmInsts) {
+      im.setMatrixAt(0, _bDummy.matrix);
+      im.instanceMatrix.needsUpdate = true;
+      im.count = 1;
+    }
+    dragGroup.visible = true; dragGroup.position.set(0, BOARD_Y, 0); dragGroup.scale.setScalar(0.0001);
+    if (rocketPool[0]) { rocketPool[0].visible = true; rocketPool[0].position.set(0, BOARD_Y, 0); rocketPool[0].scale.setScalar(0.0001); }
+    if (voxelDragon.firePts) voxelDragon.firePts.visible = true;
+    if (dragonMelt.spPts) dragonMelt.spPts.visible = true;
+    if (hammerSmash.hammer) { hammerSmash.hammer.visible = true; hammerSmash.hammer.position.set(0, BOARD_Y, 0); hammerSmash.hammer.scale.setScalar(0.0001); }
+
     const t0 = performance.now();
     for (let f = 0; f < 3; f++) {
       if (composer) composer.render(0.016);
       else renderer.render(scene, camera);
     }
     const warmMs = performance.now() - t0;
+
+    // Reset all warmed pools back to 0 / invisible cleanly
+    for (const im of warmInsts) im.count = 0;
+    dragGroup.visible = false; dragGroup.scale.setScalar(1);
+    if (rocketPool[0]) { rocketPool[0].visible = false; rocketPool[0].scale.setScalar(1); }
+    if (voxelDragon.firePts) voxelDragon.firePts.visible = false;
+    if (dragonMelt.spPts) dragonMelt.spPts.visible = false;
+    if (hammerSmash.hammer) { hammerSmash.hammer.visible = false; hammerSmash.hammer.scale.setScalar(1); }
     if (!benchDone) {
       benchDone = true;
       const cores = navigator.hardwareConcurrency || 4;

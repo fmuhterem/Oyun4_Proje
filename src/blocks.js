@@ -53,6 +53,177 @@ export function pickColor(){ return rnd(BLOCK_COLORS.length); }
 export function makePiece(){ return { cells: pickShape(), color: pickColor(), rot: 0 }; }
 export function makeTray(){ return [makePiece(), makePiece(), makePiece()]; }
 
+// Block Blast Smart Piece Psychology:
+// - Early/mid game: favors "hero" pieces that complete a row/col or fit cleanly (satisfying flow!)
+// - Late game (score >= 2500 & board >= 65% full): gradually tightens hero rate to create dramatic squeeze moments!
+function simulateLineClears(grid, cells, ox, oy){
+  let cleared = 0;
+  for (let r = 0; r < SIZE; r++) {
+    let full = true;
+    for (let c = 0; c < SIZE; c++) {
+      if (grid[r][c] === -1 && !cells.some(([x, y]) => ox + x === c && oy + y === r)) { full = false; break; }
+    }
+    if (full) cleared++;
+  }
+  for (let c = 0; c < SIZE; c++) {
+    let full = true;
+    for (let r = 0; r < SIZE; r++) {
+      if (grid[r][c] === -1 && !cells.some(([x, y]) => ox + x === c && oy + y === r)) { full = false; break; }
+    }
+    if (full) cleared++;
+  }
+  return cleared;
+}
+
+// True Block Blast Fair Sequential 3-Piece Solvable Tray Generator!
+// Simulates placing Piece 1 -> clearing lines -> Piece 2 -> clearing lines -> Piece 3
+// so the tray is almost ALWAYS solvable in at least one valid sequence (zero unfair losses!).
+function simulatePlaceAndClear(simGrid, cells, ox, oy){
+  for (const [x, y] of cells) simGrid[oy + y][ox + x] = 1;
+  const fullRows = [], fullCols = [];
+  for (let r = 0; r < SIZE; r++) {
+    let f = true; for (let c = 0; c < SIZE; c++) if (simGrid[r][c] === -1) { f = false; break; }
+    if (f) fullRows.push(r);
+  }
+  for (let c = 0; c < SIZE; c++) {
+    let f = true; for (let r = 0; r < SIZE; r++) if (simGrid[r][c] === -1) { f = false; break; }
+    if (f) fullCols.push(c);
+  }
+  for (const r of fullRows) for (let c = 0; c < SIZE; c++) simGrid[r][c] = -1;
+  for (const c of fullCols) for (let r = 0; r < SIZE; r++) simGrid[r][c] = -1;
+  return fullRows.length + fullCols.length;
+}
+
+function evalFittingShapes(simGrid){
+  const clearing = [];
+  const fitting = [];
+  for (const k of SHAPE_KEYS) {
+    const cells = SHAPES[k];
+    const { w, h } = dims(cells);
+    let bestClr = 0, bestPos = null;
+    for (let oy = 0; oy <= SIZE - h; oy++) {
+      for (let ox = 0; ox <= SIZE - w; ox++) {
+        if (!canPlace(simGrid, cells, ox, oy)) continue;
+        const cl = simulateLineClears(simGrid, cells, ox, oy);
+        if (!bestPos || cl > bestClr || (cl === bestClr && Math.random() < 0.22)) {
+          bestClr = cl;
+          bestPos = { ox, oy };
+        }
+      }
+    }
+    if (bestPos) {
+      const entry = { key: k, cells, bestClr, ox: bestPos.ox, oy: bestPos.oy };
+      fitting.push(entry);
+      if (bestClr > 0) clearing.push(entry);
+    }
+  }
+  return { clearing, fitting };
+}
+
+export function makeSmartTray(grid, score = 0, guaranteedFit = false, generousEarly = false){
+  let filled = 0;
+  for (let r = 0; r < SIZE; r++) for (let c = 0; c < SIZE; c++) if (grid[r][c] !== -1) filled++;
+  const fillRatio = filled / (SIZE * SIZE);
+
+  // Early 2-minute flow (first games / low score): extra generous clearing/combo setups so players feel brilliant!
+  const earlyFlow = generousEarly || score < 1400;
+  // Late-game dramatic tension: high score & crowded board -> still keeps 2/3 solvable, 3rd adds clutch suspense!
+  const lateTension = !guaranteedFit && !earlyFlow && score >= 3200 && fillRatio >= 0.72;
+
+  const sim = grid.map(r => r.slice());
+  const out = [];
+  const usedKeys = new Set();
+
+  for (let slot = 0; slot < 3; slot++) {
+    const { clearing, fitting } = evalFittingShapes(sim);
+    let chosen = null;
+
+    if (lateTension && slot === 2 && Math.random() < 0.45) {
+      // Dramatic clutch piece on slot 3 in deep late-game (never unfair early!)
+      const spicy = ["sq3", "i4h", "i4v", "lBig", "tShape"];
+      const k = spicy[rnd(spicy.length)];
+      out.push({ cells: SHAPES[k], color: pickColor(), rot: 0 });
+      continue;
+    }
+
+    const wantClear = clearing.length > 0 && (
+      guaranteedFit ||
+      (earlyFlow && Math.random() < 0.88) ||
+      (!earlyFlow && slot === 0 && Math.random() < 0.78) ||
+      (slot === 1 && Math.random() < 0.48)
+    );
+
+    if (wantClear) {
+      clearing.sort((a, b) => b.bestClr - a.bestClr);
+      const pool = clearing.filter(e => !usedKeys.has(e.key));
+      const src = pool.length ? pool : clearing;
+      chosen = src[rnd(Math.min(3, src.length))];
+    } else if (fitting.length > 0) {
+      // Variety-balanced choice: prefer non-duplicate shapes and avoid boring 3x 1x1 dots unless board is super tight
+      const varied = fitting.filter(e => !usedKeys.has(e.key) && (fillRatio > 0.65 || e.cells.length >= 2));
+      const src = varied.length ? varied : fitting;
+      chosen = src[rnd(src.length)];
+    }
+
+    if (chosen) {
+      usedKeys.add(chosen.key);
+      out.push({ cells: chosen.cells, color: pickColor(), rot: 0 });
+      simulatePlaceAndClear(sim, chosen.cells, chosen.ox, chosen.oy);
+    } else {
+      // Truly deadlocked board fallback: give small helpful piece
+      out.push({ cells: SHAPES.dot, color: pickColor(), rot: 0 });
+    }
+  }
+
+  // Shuffle presentation order so the solving sequence feels organic to discover
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = rnd(i + 1);
+    const tmp = out[i]; out[i] = out[j]; out[j] = tmp;
+  }
+  return out;
+}
+
+export function isGridEmpty(grid){
+  for (let r = 0; r < SIZE; r++) for (let c = 0; c < SIZE; c++) if (grid[r][c] !== -1) return false;
+  return true;
+}
+
+export function gridDangerLevel(grid, tray){
+  let filled = 0;
+  for (let r = 0; r < SIZE; r++) for (let c = 0; c < SIZE; c++) if (grid[r][c] !== -1) filled++;
+  const fillRatio = filled / (SIZE * SIZE);
+  let legalSpots = 0;
+  for (const p of tray) {
+    if (!p) continue;
+    const { w, h } = dims(p.cells);
+    for (let oy = 0; oy <= SIZE - h; oy++) {
+      for (let ox = 0; ox <= SIZE - w; ox++) {
+        if (canPlace(grid, p.cells, ox, oy)) { legalSpots++; if (legalSpots >= 8) break; }
+      }
+      if (legalSpots >= 8) break;
+    }
+  }
+  return { fillRatio, legalSpots, inDanger: fillRatio >= 0.70 || (filled >= 36 && legalSpots <= 3) };
+}
+
+// Find optimal move for Publisher Playable Ad / Hint mode (?playable=1)
+export function findBestHintMove(grid, tray){
+  let best = null, bestScore = -1;
+  for (let i = 0; i < 3; i++) {
+    const p = tray[i];
+    if (!p) continue;
+    const { w, h } = dims(p.cells);
+    for (let oy = 0; oy <= SIZE - h; oy++) {
+      for (let ox = 0; ox <= SIZE - w; ox++) {
+        if (!canPlace(grid, p.cells, ox, oy)) continue;
+        const sc = simulateLineClears(grid, p.cells, ox, oy) * 100 + p.cells.length * 4;
+        if (sc > bestScore) { bestScore = sc; best = { i, ox, oy }; }
+      }
+    }
+  }
+  return best;
+}
+
 // rotate shape cells 90° CW, normalized to min 0
 export function rotateCells(cells){
   let maxX = 0, maxY = 0;

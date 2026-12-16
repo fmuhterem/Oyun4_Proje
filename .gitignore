@@ -9,3 +9,9 @@ android/capacitor-cordova-android-plugins/build/
 cdp*.mjs
 shot*.png
 rocket*.png
+
+# Release signing secrets (NEVER commit!)
+*.keystore
+*.jks
+keystore.properties
+android/keystore.properties

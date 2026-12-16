@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "themes": [
+    {
+      "id": "theme_royal_purple",
+      "cssClass": "theme-0",
+      "nameTr": "Kraliyet Moru",
+      "nameEn": "Royal Purple",
+      "productId": null,
+      "type": "free"
+    },
+    {
+      "id": "theme_sapphire_night",
+      "cssClass": "theme-1",
+      "nameTr": "Safir Gece",
+      "nameEn": "Sapphire Night",
+      "productId": "com.rocketblock.game.bg_sapphire",
+      "type": "non_consumable",
+      "price": "$0.99"
+    },
+    {
+      "id": "theme_teal_aurora",
+      "cssClass": "theme-2",
+      "nameTr": "Turkuaz Aurora",
+      "nameEn": "Teal Aurora",
+      "productId": "com.rocketblock.game.bg_aurora",
+      "type": "non_consumable",
+      "price": "$0.99"
+    },
+    {
+      "id": "theme_crimson_plum",
+      "cssClass": "theme-3",
+      "nameTr": "Bordo Galaksi",
+      "nameEn": "Plum Galaxy",
+      "productId": "com.rocketblock.game.bg_plum",
+      "type": "non_consumable",
+      "price": "$0.99"
+    }
+  ],
+  "bundles": [
+    {
+      "id": "bg_all_pack",
+      "nameTr": "Tüm Arka Planlar Paketi",
+      "nameEn": "All Backgrounds Pack",
+      "productId": "com.rocketblock.game.bg_all_pack",
+      "type": "non_consumable",
+      "price": "$2.49",
+      "unlocks": ["theme_sapphire_night", "theme_teal_aurora", "theme_crimson_plum"]
+    }
+  ]
+}

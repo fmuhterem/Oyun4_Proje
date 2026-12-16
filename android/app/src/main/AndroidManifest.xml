@@ -36,13 +36,26 @@
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
 
-        <!-- AdMob App ID -->
+        <!-- Rich Colored Daily Notifications Receiver (3x/day + reboot recovery) -->
+        <receiver
+            android:name=".DailyNotifyReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Google AdMob Test App ID (replace with your production App ID only right before Play Store upload!) -->
         <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="ca-app-pub-1981864744211677~8530915374" />
+            android:value="ca-app-pub-3940256099942544~3347511713" />
     </application>
 
-    <!-- Permissions -->
-
+    <!-- Minimal required permissions ONLY -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="com.google.android.gms.permission.AD_ID" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 </manifest>

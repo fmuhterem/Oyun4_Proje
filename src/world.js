@@ -12,6 +12,7 @@ import {
 import { gsap } from "gsap";
 import { sfx } from "./audio.js";
 import { t as tr, getLang, getChatPairs } from "./i18n.js";
+import { createVoxelDragon } from "./dragon_voxel.js";
 
 export const COLS = 8, ROWS = 8;
 
@@ -113,16 +114,18 @@ export function makeRenderer(container){
     stencil: false,
     powerPreference: "high-performance"
   });
-  renderer.setPixelRatio(profileMaxDpr(INITIAL_PROFILE));
+  // Always crisp up to 2.0x DPR (zero blurry downscaling!)
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.0));
   renderer.setClearColor(0x000000, 0);
-  renderer.shadowMap.enabled = !qs.has("noshadow") && INITIAL_PROFILE !== "low";
+  // Zero blurry/heavy shadow maps on mobile GPUs -> crisp Contact Shadows + baked AO = 60 FPS locked!
+  renderer.shadowMap.enabled = !IS_MOBILE_GPU && !qs.has("noshadow") && INITIAL_PROFILE !== "low";
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
-  renderer.shadowMap.type = IS_MOBILE_GPU ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.0;
+  renderer.toneMappingExposure = 1.06;
   renderer.domElement.style.touchAction = "none";
   // Verify real hardware MSAA sample count
   const gl = renderer.getContext();
@@ -132,8 +135,9 @@ export function makeRenderer(container){
   container.appendChild(renderer.domElement);
   return renderer;
 }
-// Static RoomEnvironment PMREM — glossy toy-plastic sheen via MeshStandardMaterial
+// Static RoomEnvironment PMREM (desktop only — mobile uses ultra-fast glossy Phong -> locked 60 FPS!)
 export function applyStudioEnvironment(renderer, scene){
+  if (IS_MOBILE_GPU) return;
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environment = envTex;
@@ -164,11 +168,11 @@ export function makeCamera(){
   return cam;
 }
 export function makeLights(scene){
-  const hemi = new THREE.HemisphereLight(0xf2f7ff, 0x1b2740, 0.42);
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x2b3e72, 0.78);
   scene.add(hemi);
-  const key = new THREE.DirectionalLight(0xfffaf0, 2.25);
-  key.position.set(10.5, 13.0, 5.0);
-  key.castShadow = INITIAL_PROFILE !== "low";
+  const key = new THREE.DirectionalLight(0xfffdf8, 1.55);
+  key.position.set(7.5, 14.5, 6.5);
+  key.castShadow = !IS_MOBILE_GPU && INITIAL_PROFILE !== "low";
   const sz = INITIAL_PROFILE === "high" && !IS_MOBILE_GPU ? 2048 : 1024;
   key.shadow.mapSize.set(sz, sz);
   key.shadow.camera.near = 4;
@@ -178,10 +182,11 @@ export function makeLights(scene){
   key.shadow.camera.top = d; key.shadow.camera.bottom = -d;
   key.shadow.bias = -0.0005;
   key.shadow.normalBias = 0.02;
-  key.shadow.radius = IS_MOBILE_GPU ? 2.0 : 2.8;
+  key.shadow.radius = 2.4;
   scene.add(key);
-  const fill = new THREE.DirectionalLight(0xb8d4ff, 0.22);
-  fill.position.set(-8, 6, -6);
+  // Crisp cool-sky fill light aimed across board & lower 3-slot tray so tray blocks gleam vividly!
+  const fill = new THREE.DirectionalLight(0xd4ebff, 0.52);
+  fill.position.set(-7.5, 9.5, 5.5);
   scene.add(fill);
   return { key, rim: fill, hemi, spot: null };
 }
@@ -435,15 +440,14 @@ function bakeBlockVertexColors(geo, isStud = false){
     const py = pos.getY(i);
     let shade = 1.0;
     if (isStud) {
-      // Crisp dark collar outline (0.50), shaded sides (0.76), bright gleaming stud top (1.16)!
+      // Crisp dark collar outline (0.54), rich shaded sides (0.80), gleaming bright stud crown (1.18)!
       const localY = py - CELL * 0.71;
-      shade = localY < CELL * 0.022 ? 0.50 : (ny > 0.65 ? 1.16 : 0.76);
+      shade = localY < CELL * 0.022 ? 0.54 : (ny > 0.65 ? 1.18 : 0.80);
     } else {
-      // Bright top (1.04), crisp dark chamfer outline (0.80), distinctly darker shaded vertical sides (0.66) for strong separation!
-      shade = ny > 0.78 ? 1.04 : (ny > 0.25 ? 0.80 : 0.66);
-      // Baked ambient occlusion: darken toward the bottom edge so stacked blocks ground visually
+      // Bright glossy top (1.08), crisp bevel highlight/edge (0.86), cleanly shaded vertical sides (0.70)!
+      shade = ny > 0.78 ? 1.08 : (ny > 0.25 ? 0.86 : 0.70);
       const ao = Math.min(1, Math.max(0, py / (CELL * 0.5)));
-      shade *= 0.80 + 0.20 * ao * ao;
+      shade *= 0.84 + 0.16 * ao * ao;
     }
     cols[i * 3] = shade;
     cols[i * 3 + 1] = shade;
@@ -557,12 +561,12 @@ function rbox(w, h, d, r, mat, x = 0, y = 0, z = 0){
   return m;
 }
 
-// ---------- Pooled Rocket Smoke (dark-gray, growing/fading) & Flame (orange-yellow, additive, shrinking) Engine (max 150 total, ZERO allocations) ----------
-const R_MAX = 75; // 75 smoke + 75 flame = 150 max total
+// ---------- Pooled Rocket Smoke (dark-gray, growing/fading) & Flame (orange-yellow, additive, shrinking) Engine (ZERO allocations) ----------
+const R_MAX = 115; // 115 smoke + 115 flame -> lush volumetric dragon breath + zero-hitch rocket trails!
 const _rDummy = new THREE.Object3D();
 const _rCol = new THREE.Color();
-const FLAME_COLS = [0xfff59d, 0xffd54f, 0xff9800, 0xff5722, 0xff3d00];
-const SMOKE_COLS = [0x58627a, 0x485168, 0x6c7791, 0x3a4256];
+const FLAME_COLS = [0xfff8b8, 0xffd54f, 0xff9800, 0xff5722, 0xe62200];
+const SMOKE_COLS = [0x3d465c, 0x2f374a, 0x525d78, 0x252c3d];
 
 export class RocketParticlePool {
   constructor(scene){
@@ -669,19 +673,53 @@ export class RocketParticlePool {
     }
   }
 
-  emitDragonFire(ox, oy, oz, tx, ty, tz, count = 7){
+  emitDragonFire(ox, oy, oz, tx, ty, tz, count = 8){
     const dx = tx - ox, dy = ty - oy, dz = tz - oz;
-    const len = Math.max(0.1, Math.hypot(dx, dy, dz));
+    const len = Math.max(0.15, Math.hypot(dx, dy, dz));
     const nx = dx / len, ny = dy / len, nz = dz / len;
+    // Perpendicular basis for organic swirling flame turbulence (NEVER a rigid straight beam!)
+    const px = -nz, pz = nx;
     for (let i = 0; i < count; i++) {
-      const spd = 6.5 + Math.random() * 4.5;
+      const frac = i / Math.max(1, count); // 0=near mouth (white-gold hot), 1=toward impact (rolling orange-red billow)
+      const spd = 4.6 + Math.random() * 3.8;
+      const swirl = (Math.random() - 0.5) * (1.5 + frac * 2.2);
+      const lift = (Math.random() - 0.35) * 1.4;
+      const colIdx = Math.min(FLAME_COLS.length - 1, Math.floor(frac * 3.2 + Math.random() * 1.8));
       this.emitFlame(
-        ox + (Math.random() - 0.5) * 0.25, oy + (Math.random() - 0.5) * 0.2, oz + (Math.random() - 0.5) * 0.25,
-        nx * spd + (Math.random() - 0.5) * 1.8, ny * spd + (Math.random() - 0.5) * 1.4, nz * spd + (Math.random() - 0.5) * 1.8,
-        1.15 + Math.random() * 0.7, 0.38 + Math.random() * 0.24, FLAME_COLS[i % FLAME_COLS.length]
+        ox + nx * (frac * 0.35) + px * (Math.random() - 0.5) * 0.28,
+        oy + ny * (frac * 0.35) + (Math.random() - 0.5) * 0.22,
+        oz + nz * (frac * 0.35) + pz * (Math.random() - 0.5) * 0.28,
+        nx * spd + px * swirl,
+        ny * spd + lift,
+        nz * spd + pz * swirl,
+        1.15 + Math.random() * 0.95,
+        0.34 + Math.random() * 0.24,
+        FLAME_COLS[colIdx]
       );
     }
-    this.emitSmoke(ox, oy, oz, nx * 2.2 + (Math.random() - 0.5), ny * 2.2 + 0.6, nz * 2.2 + (Math.random() - 0.5), 1.0, 0.5, 0xd8dce6);
+    // Splash blazing fireballs rolling outward directly at the impact site on the blocks!
+    for (let k = 0; k < 3; k++) {
+      const a = Math.random() * 6.283;
+      const rSpd = 1.2 + Math.random() * 1.8;
+      this.emitFlame(
+        tx + Math.cos(a) * 0.28, ty + 0.10, tz + Math.sin(a) * 0.28,
+        Math.cos(a) * rSpd, 0.75 + Math.random() * 1.15, Math.sin(a) * rSpd,
+        1.45 + Math.random() * 0.75, 0.32 + Math.random() * 0.20,
+        FLAME_COLS[1 + ((Math.random() * 4) | 0)]
+      );
+    }
+    // Warm rising smoke curls right off the flame edges
+    this.emitSmoke(
+      ox + nx * 0.4 + px * (Math.random() - 0.5) * 0.35,
+      oy + ny * 0.4 + 0.08,
+      oz + nz * 0.4 + pz * (Math.random() - 0.5) * 0.35,
+      nx * 1.6 + px * (Math.random() - 0.5) * 1.4,
+      0.85 + Math.random() * 0.9,
+      nz * 1.6 + pz * (Math.random() - 0.5) * 1.4,
+      1.10 + Math.random() * 0.55,
+      0.56 + Math.random() * 0.26,
+      SMOKE_COLS[(Math.random() * SMOKE_COLS.length) | 0]
+    );
   }
 
   isActive(){ return this.sCount > 0 || this.fCount > 0; }
@@ -900,25 +938,27 @@ export function buildBoard(scene){
   }
   const RB = (w, h, d, r) => new RoundedBoxGeometry(w, h, d, 2, r);
   const BG = (w, h, d) => new THREE.BoxGeometry(w, h, d);
-  // --- base slab + 4 gold rails + top trim crown (gold mesh) ---
-  addPart(darkParts, BG(outerW, 0.56, outerW), 0, -0.45, 0, { tint: 0x101a30, ao: 0.35 });
+  // --- base slab + sleek Royal Sapphire-Navy outer frame + gleaming pearl-gold inner trim ---
+  // Modern Color Block Jam / Toy-Studio casing: smooth rounded royal-sapphire rails + crisp luminous trim lip!
+  const accentParts = []; // slim glossy metallic gold/pearl trim (1 draw call)
+  addPart(darkParts, RB(outerW + 0.08, 0.56, outerW + 0.08, 0.14), 0, -0.44, 0, { tint: 0x16244d, ao: 0.30 });
   const railParts = [
-    [outerW, 0.42, rail, 0, 0.03, -railOff], [outerW, 0.42, rail, 0, 0.03,  railOff],
-    [rail, 0.42, outerW, -railOff, 0.03, 0], [rail, 0.42, outerW,  railOff, 0.03, 0]
+    [outerW, 0.44, rail, 0, 0.04, -railOff], [outerW, 0.44, rail, 0, 0.04,  railOff],
+    [rail, 0.44, outerW, -railOff, 0.04, 0], [rail, 0.44, outerW,  railOff, 0.04, 0]
   ];
   railParts.forEach(([w, h, d, x, y, z]) =>
-    addPart(goldParts, RB(w, h, d, 0.09), x, y, z, { tint: 0xffffff, tileUV: true, ao: 0.22 }));
-  // raised bright gold trim crown
+    addPart(goldParts, RB(w, h, d, 0.12), x, y, z, { tint: 0x2c468c, topK: 1.24, sideK: 0.76, ao: 0.18 }));
+  // Sleek raised luminous champagne-gold inner bevel trim framing the 8x8 board
   [
-    [outerW - 0.24, 0.07, trim, 0, 0.235, -trimOff], [outerW - 0.24, 0.07, trim, 0, 0.235,  trimOff],
-    [trim, 0.07, outerW - 0.24, -trimOff, 0.235, 0], [trim, 0.07, outerW - 0.24,  trimOff, 0.235, 0]
+    [outerW - 0.18, 0.065, trim * 1.15, 0, 0.245, -trimOff], [outerW - 0.18, 0.065, trim * 1.15, 0, 0.245,  trimOff],
+    [trim * 1.15, 0.065, outerW - 0.18, -trimOff, 0.245, 0], [trim * 1.15, 0.065, outerW - 0.18,  trimOff, 0.245, 0]
   ].forEach(([w, h, d, x, y, z]) =>
-    addPart(goldParts, RB(w, h, d, 0.025), x, y, z, { tint: 0xffedb8, tileUV: true, topK: 1.22, ao: 0.1 }));
-  // raised corner bezels the crystal gems sit on
+    addPart(accentParts, RB(w, h, d, 0.028), x, y, z, { tint: 0xffde70, topK: 1.22, sideK: 0.84, ao: 0.08 }));
+  // Smooth rounded metallic corner caps holding the ice-diamond accents
   for (const sx of [-1, 1]) for (const sz of [-1, 1])
-    addPart(goldParts, RB(0.44, 0.16, 0.44, 0.05), sx * (W / 2 + rail * 0.44), 0.16, sz * (W / 2 + rail * 0.44), { tint: 0xffe9a8, tileUV: true, topK: 1.18, ao: 0.15 });
-  // --- REAL inset pit: sloped dark inner walls dropping to the recessed floor ---
-  const wallL = 0.30, wallT = 0.34; // length along slope / thickness
+    addPart(accentParts, RB(0.42, 0.16, 0.42, 0.07), sx * (W / 2 + rail * 0.42), 0.17, sz * (W / 2 + rail * 0.42), { tint: 0xffd75e, topK: 1.20, ao: 0.10 });
+  // --- REAL inset pit: crisp sloped indigo walls dropping cleanly to the 8x8 floor ---
+  const wallL = 0.30, wallT = 0.34;
   const wallAng = 0.62;
   const wallDefs = [
     { x: 0, z: -(W / 2 + 0.03), rz: 0, rx: -wallAng },
@@ -929,100 +969,82 @@ export function buildBoard(scene){
   for (const wd of wallDefs) {
     const horiz = wd.rx !== 0;
     addPart(darkParts, horiz ? BG(W + 0.30, wallL, wallT) : BG(wallT, wallL, W + 0.30),
-      wd.x, -0.045, wd.z, { rx: wd.rx, rz: wd.rz, tint: 0x0d1526, ao: 0.5, sideK: 0.9 });
+      wd.x, -0.045, wd.z, { rx: wd.rx, rz: wd.rz, tint: 0x162248, ao: 0.42, sideK: 0.92 });
   }
-  // soft dark apron ring under the frame edge (fake AO onto the table)
-  addPart(darkParts, BG(outerW + 0.7, 0.05, outerW + 0.7), 0, -0.74, 0, { tint: 0x0a0f1e, ao: 0 });
-  // --- tray base + plate (gold) ---
-  addPart(darkParts, BG(outerW - 0.28, 0.22, 1.62), 0, -0.40, padZ - 0.06, { tint: 0x131d33, ao: 0.4 });
-  addPart(goldParts, RB(outerW - 0.16, 0.30, 1.72, 0.08), 0, -0.20, padZ - 0.06, { tint: 0xffffff, tileUV: true, ao: 0.25 });
-  // --- 3 pad static trims + dark shafts (doors & hit-boxes stay dynamic meshes) ---
+  // Clean soft drop-shadow apron directly under the casing (grounds board onto sky-blue backdrop!)
+  addPart(darkParts, RB(outerW + 0.42, 0.05, outerW + 0.42, 0.16), 0, -0.73, 0.06, { tint: 0x142654, ao: 0 });
+  // --- Unified sleek royal-sapphire 3-slot tray dock ---
+  addPart(darkParts, RB(outerW - 0.24, 0.24, 1.68, 0.10), 0, -0.39, padZ - 0.04, { tint: 0x16244d, ao: 0.32 });
+  addPart(goldParts, RB(outerW - 0.10, 0.30, 1.78, 0.11), 0, -0.19, padZ - 0.04, { tint: 0x2c468c, topK: 1.24, sideK: 0.78, ao: 0.18 });
+  // --- 3 crisp luminous pad rims + bright-trimmed shafts (blocks stand out cleanly!) ---
   const _noRay = () => {};
   for (let i = 0; i < 3; i++) {
     const px = (i - 1) * padSpacing;
-    addPart(goldParts, RB(1.44, 0.07, 1.44, 0.04), px, -0.06, padZ, { tint: 0xffedb8, tileUV: true, ao: 0.15 });
-    addPart(darkParts, BG(1.26, 0.22, 1.26), px, -0.19, padZ, { tint: 0x0a1020, ao: 0.3 });
+    addPart(accentParts, RB(1.50, 0.07, 1.50, 0.055), px, -0.055, padZ, { tint: 0x9ac6ff, topK: 1.24, sideK: 0.84, ao: 0.10 });
+    addPart(darkParts, BG(1.32, 0.20, 1.32), px, -0.18, padZ, { tint: 0x16244d, ao: 0.22 });
   }
-  // --- booster console: thick gold base block continuing the tray body ---
-  addPart(goldParts, RB(outerW - 0.5, 0.55, consoleD, 0.08), 0, -0.45, consoleZ, { tint: 0xe8b84a, tileUV: true, ao: 0.3 });
-  addPart(goldParts, RB(outerW - 0.66, 0.07, consoleD - 0.14, 0.03), 0, -0.155, consoleZ, { tint: 0xffedb8, tileUV: true, topK: 1.2, ao: 0.1 });
-  // 5 recessed socket pits with gold rims (HTML buttons sit inside via projection)
+  // --- Sleek integrated booster console continuing the royal-sapphire body ---
+  addPart(goldParts, RB(outerW - 0.42, 0.52, consoleD, 0.11), 0, -0.44, consoleZ, { tint: 0x243a78, topK: 1.22, sideK: 0.76, ao: 0.24 });
+  addPart(accentParts, RB(outerW - 0.60, 0.06, consoleD - 0.12, 0.04), 0, -0.155, consoleZ, { tint: 0x7cb0ff, topK: 1.20, ao: 0.08 });
+  // 5 recessed socket pits with crisp pearl-gold rims (HTML buttons sit inside via projection)
   const sockets = [];
   const sockSpacing = 1.04;
   for (let i = 0; i < 5; i++) {
     const sx = (i - 2) * sockSpacing;
-    addPart(goldParts, RB(1.10, 0.07, 1.10, 0.05), sx, -0.15, consoleZ, { tint: 0xffedb8, tileUV: true, ao: 0.15 });
-    addPart(darkParts, BG(0.92, 0.42, 0.92), sx, -0.45, consoleZ, { tint: 0x05080f, ao: 0.2, sideK: 0.85 });
+    addPart(accentParts, RB(1.10, 0.07, 1.10, 0.055), sx, -0.145, consoleZ, { tint: 0xffdf78, topK: 1.22, ao: 0.10 });
+    addPart(darkParts, BG(0.92, 0.40, 0.92), sx, -0.44, consoleZ, { tint: 0x0e1836, ao: 0.18, sideK: 0.85 });
     sockets.push({ x: sx, y: -0.235, z: consoleZ });
   }
-  // tiny gold rivets on console corners
-  const rivetGeo = new THREE.SphereGeometry(0.05, 8, 6);
-  for (const sx of [-1, 1]) for (const sz of [-1, 1])
-    addPart(goldParts, rivetGeo.clone(), sx * (outerW / 2 - 0.55), -0.16, consoleZ + sz * (consoleD / 2 - 0.18), { tint: 0xfff0b8, ao: 0.1 });
-  rivetGeo.dispose();
 
-  // merge the two static meshes (1 draw call each)
+  // Merge static frame meshes (only 3 clean draw calls total, ZERO noisy textures, ultra-fast glossy Phong!)
   const goldGeo = mergeGeometries(goldParts, false);
   goldParts.forEach(p => p.dispose());
+  const accentGeo = mergeGeometries(accentParts, false);
+  accentParts.forEach(p => p.dispose());
   const darkGeo = mergeGeometries(darkParts, false);
   darkParts.forEach(p => p.dispose());
-  const frameTex = (() => {
-    const cv = document.createElement("canvas"); cv.width = cv.height = 256;
-    const x = cv.getContext("2d");
-    x.fillStyle = "#d9a83f"; x.fillRect(0, 0, 256, 256);
-    // fine engraved diagonal hatch
-    x.strokeStyle = "rgba(122,84,20,0.35)"; x.lineWidth = 1.4;
-    for (let i = -256; i < 512; i += 18) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i + 256, 256); x.stroke(); }
-    // damask diamond motifs on a 64px grid
-    x.strokeStyle = "rgba(255,236,170,0.5)"; x.lineWidth = 2;
-    for (let gy = 32; gy < 256; gy += 64) for (let gx = 32; gx < 256; gx += 64) {
-      x.beginPath(); x.moveTo(gx, gy - 12); x.lineTo(gx + 12, gy); x.lineTo(gx, gy + 12); x.lineTo(gx - 12, gy); x.closePath(); x.stroke();
-      x.fillStyle = "rgba(122,84,20,0.4)"; x.beginPath(); x.arc(gx, gy, 3, 0, 6.283); x.fill();
-    }
-    // subtle noise speckle
-    for (let i = 0; i < 900; i++) {
-      x.fillStyle = `rgba(${Math.random() > 0.5 ? "255,240,190" : "90,60,10"},${0.05 + Math.random() * 0.08})`;
-      x.fillRect(Math.random() * 256, Math.random() * 256, 1.6, 1.6);
-    }
-    const t = new THREE.CanvasTexture(cv);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = 4;
-    return t;
-  })();
-  const goldMat = new THREE.MeshStandardMaterial({
-    map: frameTex, vertexColors: true, metalness: 0.6, roughness: 0.3, envMapIntensity: 1.0
-  });
-  const darkMat = new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.62, metalness: 0.28, envMapIntensity: 0.7
-  });
-  const goldMesh = new THREE.Mesh(goldGeo, goldMat);
-  const darkMesh = new THREE.Mesh(darkGeo, darkMat);
-  goldMesh.castShadow = goldMesh.receiveShadow = true;
-  darkMesh.castShadow = darkMesh.receiveShadow = true;
-  g.add(goldMesh, darkMesh);
 
-  // 4 faceted ice-diamond corner ornaments (bezel merged above; gems stay dynamic for spin)
-  const crystalMat = new THREE.MeshStandardMaterial({
-    color: 0x80e5ff, roughness: 0.12, metalness: 0.25,
-    emissive: 0x2299dd, emissiveIntensity: 0.45
+  const frameMat = new THREE.MeshPhongMaterial({
+    color: 0xffffff, vertexColors: true, shininess: 95,
+    specular: new THREE.Color(0x88b4ff), emissive: new THREE.Color(0x0c193d), emissiveIntensity: 0.22
+  });
+  const accentMat = new THREE.MeshPhongMaterial({
+    color: 0xffffff, vertexColors: true, shininess: 145,
+    specular: new THREE.Color(0xffffff), emissive: new THREE.Color(0x2e2408), emissiveIntensity: 0.24
+  });
+  const darkMat = new THREE.MeshPhongMaterial({
+    color: 0xffffff, vertexColors: true, shininess: 35,
+    specular: new THREE.Color(0x3a528a)
+  });
+  const goldMesh = new THREE.Mesh(goldGeo, frameMat);
+  const accentMesh = new THREE.Mesh(accentGeo, accentMat);
+  const darkMesh = new THREE.Mesh(darkGeo, darkMat);
+  goldMesh.castShadow = goldMesh.receiveShadow = !IS_MOBILE_GPU;
+  accentMesh.castShadow = accentMesh.receiveShadow = false;
+  darkMesh.castShadow = darkMesh.receiveShadow = !IS_MOBILE_GPU;
+  g.add(goldMesh, accentMesh, darkMesh);
+
+  // 4 faceted ice-diamond corner ornaments (gems stay dynamic for gentle shimmer)
+  const crystalMat = new THREE.MeshPhongMaterial({
+    color: 0x7ae8ff, shininess: 180, specular: 0xffffff,
+    emissive: 0x26b4ff, emissiveIntensity: 0.45
   });
   const crystals = [];
   [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([sx,sz])=>{
-    const cx = sx * (W / 2 + rail * 0.44), cz = sz * (W / 2 + rail * 0.44);
-    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), crystalMat);
+    const cx = sx * (W / 2 + rail * 0.42), cz = sz * (W / 2 + rail * 0.42);
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.125, 0), crystalMat);
     gem.position.set(cx, 0.34, cz);
     gem.scale.set(1, 1.15, 1);
     g.add(gem);
     crystals.push(gem);
   });
 
-  // Single crisp 1024px CanvasTexture 8x8 grid plane: deep saturated navy-purple checkerboard (#2B2F6B / #30357A) + crisp #4A50A8 lines + recessed inner cell shadow (ZERO extra draw calls!)
+  // Single razor-sharp 1024px CanvasTexture 8x8 grid plane: modern crisp slate-indigo recessed cushions (high contrast for vivid LEGO blocks!)
   const gridTex = (() => {
     const sz = 1024;
     const cv = document.createElement("canvas"); cv.width = cv.height = sz;
     const x = cv.getContext("2d");
-    x.fillStyle = "#191c48";
+    x.fillStyle = "#1c2852";
     x.fillRect(0, 0, sz, sz);
     const step = sz / SIZE;
     const pad = 4;
@@ -1030,55 +1052,44 @@ export function buildBoard(scene){
       for (let c = 0; c < SIZE; c++) {
         const px = c * step + pad, py = r * step + pad, w = step - pad * 2;
         const alt = (r + c) % 2 === 1;
-        // Subtle recessed inner shadow gradient inside each cell
         const cg = x.createLinearGradient(px, py, px, py + w);
         if (alt) {
-          cg.addColorStop(0, "#242862");
-          cg.addColorStop(0.16, "#30357A");
-          cg.addColorStop(0.88, "#30357A");
-          cg.addColorStop(1, "#373d88");
+          cg.addColorStop(0, "#33467d");
+          cg.addColorStop(0.18, "#3e5391");
+          cg.addColorStop(0.86, "#405696");
+          cg.addColorStop(1, "#4a62a8");
         } else {
-          cg.addColorStop(0, "#212556");
-          cg.addColorStop(0.16, "#2B2F6B");
-          cg.addColorStop(0.88, "#2B2F6B");
-          cg.addColorStop(1, "#32377a");
+          cg.addColorStop(0, "#2d3e72");
+          cg.addColorStop(0.18, "#364982");
+          cg.addColorStop(0.86, "#384c87");
+          cg.addColorStop(1, "#425899");
         }
         x.fillStyle = cg;
         x.beginPath();
-        if (x.roundRect) x.roundRect(px, py, w, w, 10); else x.rect(px, py, w, w);
+        if (x.roundRect) x.roundRect(px, py, w, w, 14); else x.rect(px, py, w, w);
         x.fill();
-        // Subtle inner top-left dark bevel for recessed well feel
-        x.strokeStyle = "rgba(10,12,34,0.42)";
-        x.lineWidth = 4;
+        // Clean recessed inner shadow & bright lower catch-light lip
+        x.strokeStyle = "rgba(12,18,46,0.48)";
+        x.lineWidth = 3.5;
         x.stroke();
-        // Crisp thin #4A50A8 grid border
-        x.strokeStyle = "#4A50A8";
-        x.lineWidth = 2.5;
+        x.strokeStyle = "rgba(120,156,245,0.34)";
+        x.lineWidth = 2;
         x.stroke();
-        // faint cool top-edge catch-light on each recessed cell rim
-        x.strokeStyle = "rgba(160,170,255,0.20)";
-        x.lineWidth = 1.6;
-        x.strokeRect(px + 3.5, py + 3.5, w - 7, w - 7);
       }
     }
-    // Deep baked AO: darkening gradient toward every pit edge (frame shadow feel)
-    const shN = x.createLinearGradient(0, 0, 0, 120);
-    shN.addColorStop(0, "rgba(6,8,26,0.72)"); shN.addColorStop(1, "rgba(6,8,26,0)");
-    x.fillStyle = shN; x.fillRect(0, 0, sz, 120);
-    const shS = x.createLinearGradient(0, sz, 0, sz - 120);
-    shS.addColorStop(0, "rgba(6,8,26,0.62)"); shS.addColorStop(1, "rgba(6,8,26,0)");
-    x.fillStyle = shS; x.fillRect(0, sz - 120, sz, 120);
-    const shW = x.createLinearGradient(0, 0, 120, 0);
-    shW.addColorStop(0, "rgba(6,8,26,0.62)"); shW.addColorStop(1, "rgba(6,8,26,0)");
-    x.fillStyle = shW; x.fillRect(0, 0, 120, sz);
-    const shE = x.createLinearGradient(sz, 0, sz - 120, 0);
-    shE.addColorStop(0, "rgba(6,8,26,0.62)"); shE.addColorStop(1, "rgba(6,8,26,0)");
-    x.fillStyle = shE; x.fillRect(sz - 120, 0, 120, sz);
-    // faint leather/cloth noise over the whole floor
-    for (let i = 0; i < 2600; i++) {
-      x.fillStyle = `rgba(${Math.random() > 0.5 ? "140,150,220" : "8,10,30"},${0.03 + Math.random() * 0.05})`;
-      x.fillRect(Math.random() * sz, Math.random() * sz, 2, 2);
-    }
+    // Crisp soft edge AO from the 4 frame walls (adds deep 3D recessed pit feel!)
+    const shN = x.createLinearGradient(0, 0, 0, 92);
+    shN.addColorStop(0, "rgba(10,16,44,0.62)"); shN.addColorStop(1, "rgba(10,16,44,0)");
+    x.fillStyle = shN; x.fillRect(0, 0, sz, 92);
+    const shS = x.createLinearGradient(0, sz, 0, sz - 92);
+    shS.addColorStop(0, "rgba(10,16,44,0.50)"); shS.addColorStop(1, "rgba(10,16,44,0)");
+    x.fillStyle = shS; x.fillRect(0, sz - 92, sz, 92);
+    const shW = x.createLinearGradient(0, 0, 92, 0);
+    shW.addColorStop(0, "rgba(10,16,44,0.50)"); shW.addColorStop(1, "rgba(10,16,44,0)");
+    x.fillStyle = shW; x.fillRect(0, 0, 92, sz);
+    const shE = x.createLinearGradient(sz, 0, sz - 92, 0);
+    shE.addColorStop(0, "rgba(10,16,44,0.50)"); shE.addColorStop(1, "rgba(10,16,44,0)");
+    x.fillStyle = shE; x.fillRect(sz - 92, 0, 92, sz);
 
     const t = new THREE.CanvasTexture(cv);
     t.colorSpace = THREE.SRGBColorSpace;
@@ -1088,15 +1099,15 @@ export function buildBoard(scene){
     t.anisotropy = 8;
     return t;
   })();
-  const gridMat = new THREE.MeshStandardMaterial({
-    map: gridTex, roughness: 0.60, metalness: 0.08,
-    emissive: 0x1a1e4d, emissiveIntensity: 0.0,
+  const gridMat = new THREE.MeshPhongMaterial({
+    map: gridTex, shininess: 28, specular: new THREE.Color(0x3a528f),
+    emissive: 0x263875, emissiveIntensity: 0.0,
     polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
   });
   const gridPlane = new THREE.Mesh(new THREE.PlaneGeometry(W + 0.04, W + 0.04), gridMat);
   gridPlane.rotation.x = -Math.PI / 2;
-  gridPlane.position.y = -0.12; // recessed pit floor (~0.17 cell deep)
-  gridPlane.receiveShadow = true;
+  gridPlane.position.y = -0.12;
+  gridPlane.receiveShadow = !IS_MOBILE_GPU;
   g.add(gridPlane);
 
   // invisible raycast play surface
@@ -1112,20 +1123,21 @@ export function buildBoard(scene){
   const cellPos = (c, r) => new THREE.Vector3((c - (SIZE-1)/2) * CELL, 0, (r - (SIZE-1)/2) * CELL);
   const cellToLocal = (c, r) => ({ x: (c - (SIZE-1)/2) * CELL, z: (r - (SIZE-1)/2) * CELL });
 
-  // ---- Attached Unified Royal Gold 3-Slot Block Tray (static trim/plate merged above!) ----
+  // ---- Attached Unified 3-Slot Block Tray (clean bright periwinkle-slate pads so blocks POP!) ----
   const pads = [];
   const hitMat = new THREE.MeshBasicMaterial({ visible: false });
-  // Solid matte dark-navy lid material for the sliding doors (NO white spotlight/beam/glow effects!)
-  const padLidMat = new THREE.MeshLambertMaterial({ color: 0x182542 });
+  const padLidMat = new THREE.MeshPhongMaterial({
+    color: 0x3a5296, shininess: 55, specular: new THREE.Color(0x7aa4f0),
+    emissive: new THREE.Color(0x16244f), emissiveIntensity: 0.26
+  });
   for(let i=0;i<3;i++){
     const px = (i - 1) * padSpacing;
     const pad = new THREE.Group();
     pad.position.set(px, -0.10, padZ);
 
-    const doorL = box(0.63, 0.06, 1.26, padLidMat, -0.315, 0.068, 0);
-    const doorR = box(0.63, 0.06, 1.26, padLidMat,  0.315, 0.068, 0);
+    const doorL = box(0.66, 0.06, 1.32, padLidMat, -0.33, 0.072, 0);
+    const doorR = box(0.66, 0.06, 1.32, padLidMat,  0.33, 0.072, 0);
     doorL.receiveShadow = doorR.receiveShadow = false;
-    // Decorative pad parts NEVER intercept raycast — only the generous invisible hit-box does!
     doorL.raycast = doorR.raycast = _noRay;
     const hit = box(1.86, 1.35, 1.86, hitMat, 0, 0.52, 0);
     hit.userData.padIndex = i;
@@ -1163,9 +1175,7 @@ export function buildBoard(scene){
         crystals[i].position.y = 0.35 + Math.sin(t * 2.4 + i * 1.5) * 0.025;
       }
     },
-    setBoardHighlight(on){
-      gridMat.emissiveIntensity = on ? 0.32 : 0.0;
-    },
+    setBoardHighlight(){}, // Board brightness stays 100% steady while dragging (no sudden flash/brighten!)
     setPadGlow(){}, // White/cyan pad glow removed per design
     // Clean mechanical sliding doors (220ms open -> 380ms staggered piece rise -> 200ms close, ZERO spotlight/white effects!)
     animatePadsOpen(onOpen, onClosed, indices = [0, 1, 2]){
@@ -1181,8 +1191,8 @@ export function buildBoard(scene){
         tl.to(dR.position, { x:  0.74, duration: 0.22, ease: "power2.out" }, 0);
         // 2) Close doors cleanly (~200ms) right after pieces finish rising (0.22 + 0.38 + stagger)
         const closeAt = 0.22 + 0.38 + (order * 0.07) + 0.04;
-        tl.to(dL.position, { x: -0.315, duration: 0.20, ease: "power2.inOut" }, closeAt);
-        tl.to(dR.position, { x:  0.315, duration: 0.20, ease: "power2.inOut" }, closeAt);
+        tl.to(dL.position, { x: -0.33, duration: 0.20, ease: "power2.inOut" }, closeAt);
+        tl.to(dR.position, { x:  0.33, duration: 0.20, ease: "power2.inOut" }, closeAt);
       });
       if (onOpen) gsap.delayedCall(0.22, onOpen);
       const totalDur = 0.22 + 0.38 + Math.max(0, count - 1) * 0.07 + 0.26;
@@ -1200,16 +1210,17 @@ function vmat(color, opts={}){
     envMapIntensity: opts.env ?? 1.0,
     emissive: opts.emissive ?? 0x000000, emissiveIntensity: opts.ei ?? 0 });
 }
-// Fast MeshStandardMaterial with vertexColors:true (darker shaded sides + crisp dark stud collar -> ZERO extra draw calls!)
+// Ultra-fast glossy Color Block Jam Toy Plastic shader (MeshPhongMaterial + vertexColors -> 3x faster on Mali-G51, ultra-vivid & razor-sharp!)
 function pmat(color, opts={}){
-  return new THREE.MeshStandardMaterial({
+  const shiny = opts.shininess ?? (opts.rough !== undefined ? Math.round(170 - opts.rough * 260) : 135);
+  const specHex = opts.specular ?? 0x9aa4b8;
+  return new THREE.MeshPhongMaterial({
     color,
     vertexColors: true,
-    roughness: opts.rough ?? 0.24,
-    metalness: opts.metal ?? 0.06,
-    envMapIntensity: opts.env ?? 0.85,
-    emissive: opts.emissive ?? 0x000000,
-    emissiveIntensity: opts.ei ?? 0
+    shininess: Math.max(30, shiny),
+    specular: new THREE.Color(specHex),
+    emissive: new THREE.Color(opts.emissive !== undefined ? opts.emissive : color),
+    emissiveIntensity: opts.ei !== undefined ? opts.ei : 0.11
   });
 }
 const SKIN_MATS = {};
@@ -1232,7 +1243,7 @@ export function blockMat(skin, colorIdx){
   let m;
   switch(skin){
     case "neon":   m = pmat(base, { emissive: base, ei: 0.45, rough: 0.20, cc: 0.85 }); break;
-    case "diamond":m = new THREE.MeshPhysicalMaterial({ color: base, roughness: 0.06, metalness: 0.12, clearcoat: 1.0, clearcoatRoughness: 0.05, transmission: 0.32, thickness: 0.6 }); break;
+    case "diamond":m = pmat(shiftHex(base, 1.15), { shininess: 210, specular: 0xffffff, ei: 0.20 }); break;
     case "gold":   m = pmat(0xe6a800, { metal: 0.82, rough: 0.20, cc: 0.85, emissive: 0x3a2400, ei: 0.12 }); break;
     case "lava":   m = pmat(0xd93800, { emissive: 0xff2a00, ei: 0.65, rough: 0.28, cc: 0.65 }); break;
     case "sugar":  m = pmat(shiftHex(base, 1.14), { rough: 0.42, metal: 0.0, cc: 0.35 }); break;
@@ -1249,7 +1260,7 @@ export function blockTopMat(skin, colorIdx){
   let m;
   switch(skin){
     case "neon":   m = pmat(base, { emissive: base, ei: 0.65, rough: 0.14, cc: 0.96 }); break;
-    case "diamond":m = new THREE.MeshPhysicalMaterial({ color: shiftHex(base, 1.12), roughness: 0.04, metalness: 0.14, clearcoat: 1.0, clearcoatRoughness: 0.04, transmission: 0.28, thickness: 0.45 }); break;
+    case "diamond":m = pmat(shiftHex(base, 1.20), { shininess: 230, specular: 0xffffff, ei: 0.24 }); break;
     case "gold":   m = pmat(0xf5be1a, { metal: 0.85, rough: 0.14, cc: 0.96, emissive: 0x452b00, ei: 0.14 }); break;
     case "lava":   m = pmat(0xff7700, { emissive: 0xff5500, ei: 0.78, rough: 0.20, cc: 0.85 }); break;
     case "sugar":  m = pmat(shiftHex(base, 1.14), { rough: 0.34, metal: 0.0, cc: 0.50 }); break;
@@ -2210,19 +2221,18 @@ export function createShopPreview(canvas){
   const cam = new THREE.PerspectiveCamera(40, (canvas.clientWidth || 260) / (canvas.clientHeight || 210), 0.1, 50);
   cam.position.set(0, 1.35, 4.1); cam.lookAt(0, 0.25, 0);
 
-  let current = null, mode = "dragon", raf = 0;
+  let current = null, voxelPreview = null, mode = "dragon", raf = 0, lastT = performance.now();
 
   function tick(){
     raf = requestAnimationFrame(tick);
-    const t = performance.now() * 0.001;
+    const now = performance.now();
+    const dt = Math.min(0.05, (now - lastT) * 0.001);
+    lastT = now;
+    const t = now * 0.001;
     if (current) {
-      if (mode === "dragon") {
-        if (current.userData.wingL) {
-          current.userData.wingL.rotation.z = 0.5 + Math.sin(t * 7) * 0.55;
-          current.userData.wingR.rotation.z = -0.5 - Math.sin(t * 7) * 0.55;
-        }
-        current.rotation.y = Math.sin(t * 0.9) * 0.65;
-        current.position.y = -0.25 + Math.sin(t * 1.8) * 0.09;
+      if (mode === "dragon" && voxelPreview) {
+        voxelPreview.update(dt, t);
+        current.rotation.y = t * 0.85; // Full 360° showcase spin of the new voxel LEGO dragon!
       } else {
         current.rotation.y = t * 0.95;
         current.rotation.x = 0.28 + Math.sin(t * 1.2) * 0.1;
@@ -2236,11 +2246,13 @@ export function createShopPreview(canvas){
     showDragon(colorHex){
       cancelAnimationFrame(raf);
       if (current) scene.remove(current);
+      voxelPreview = null;
       mode = "dragon";
-      current = buildBlockDragon(colorHex);
-      current.scale.setScalar(0.92);
-      current.position.y = -0.25;
-      scene.add(current);
+      voxelPreview = createVoxelDragon(scene, colorHex);
+      current = voxelPreview.group;
+      current.scale.setScalar(1.02);
+      voxelPreview.setBaseY(-0.62);
+      lastT = performance.now();
       tick();
     },
     showBlockSkin(skinId){

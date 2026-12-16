@@ -9,22 +9,20 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
 <script>if(location.protocol==="file:" && !/\/dist\//.test(location.pathname.replace(/\\/g,"/"))){ location.replace("dist/index.html"); }</script>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-<title>Rocket Block 3D</title>
+<title>EmberBrick 3D</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html,body { width:100%; height:100%; overflow:hidden;
-    background:#cfe6ff;
+    background:#9cc8ff;
     font-family:'Trebuchet MS','Segoe UI',system-ui,sans-serif; user-select:none; -webkit-user-select:none; touch-action:none; }
-  /* Static data-driven backdrop: 2 stacked theme layers, 250ms opacity crossfade on theme
-     change ONLY. Zero animations, zero blur, zero WebGL cost — drag frames stay cheap. */
+  /* Bright, crisp Color Block Jam studio sky-blue backdrop (0 3D meshes, 0 WebGL cost!) */
   #bgFX { position:fixed; inset:0; overflow:hidden; pointer-events:none; z-index:0;
-    background:#bcd9f7; }
+    background:
+      radial-gradient(ellipse 78% 52% at 50% 34%, #dceeff 0%, rgba(220,238,255,0) 70%),
+      linear-gradient(180deg, #99c6ff 0%, #badbff 48%, #85b8fc 100%); }
   .bg-stack { position:absolute; inset:0; opacity:0; }
   .bg-stack-inner { position:absolute; inset:0; }
   .bg-layer { position:absolute; inset:0; }
-  /* subtle dark contour behind the board so it pops on light themes */
-  #bgFX::after { content:""; position:absolute; inset:0; pointer-events:none;
-    background:radial-gradient(ellipse 78% 66% at 50% 46%, rgba(20,30,60,0) 58%, rgba(20,30,60,0.16) 100%); }
   /* ?debug pad hit-area overlay */
   .pad-debug { position:fixed; z-index:80; pointer-events:none; display:none;
     border:2px dashed rgba(77,255,158,.75); background:rgba(77,255,158,.10); border-radius:10px; }
@@ -50,10 +48,10 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   .btn-green { background:linear-gradient(180deg,#4ee045,#179e20); box-shadow:0 4px 0 #0c6312,0 6px 14px rgba(0,0,0,.3); border:2px solid #c7ff99; color:#fff; }
   .overlay { position:fixed; inset:0; background:rgba(12,18,38,.55); display:flex; align-items:center;
     justify-content:center; z-index:50; pointer-events:none; opacity:0; visibility:hidden;
-    transition:opacity .16s cubic-bezier(.22,1,.36,1), visibility .16s ease;
+    transition:opacity .07s ease-out, visibility .07s ease-out;
     will-change:opacity; }
   .overlay.show { opacity:1; visibility:visible; pointer-events:auto; }
-  .overlay .panel { transform:scale(.93) translate3d(0,10px,0); transition:transform .18s cubic-bezier(.22,1,.36,1); }
+  .overlay .panel { transform:scale(.97) translate3d(0,4px,0); transition:transform .08s ease-out; }
   .overlay.show .panel { transform:scale(1) translate3d(0,0,0); }
 
   /* ---------- boot loader ---------- */
@@ -242,6 +240,18 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     transition:transform .24s cubic-bezier(.22,1.4,.36,1), opacity .24s ease-out;
   }
   #comboBanner.show { opacity:1; transform:translate(-50%,-50%) scale(1.08); }
+  /* FEVER MODE gauge & golden screen aura (pure GPU transform/opacity) */
+  #feverWrap { position:fixed; left:50%; top:calc(52px + env(safe-area-inset-top)); transform:translateX(-50%);
+    width:min(62vw, 220px); height:14px; border-radius:999px; background:rgba(15,23,48,0.68);
+    border:2px solid #ffd24a; overflow:hidden; pointer-events:none; z-index:20; }
+  #feverFill { width:100%; height:100%; transform-origin:left center; transform:scaleX(0);
+    background:linear-gradient(90deg,#ff8c00,#ff3d00,#ffe042); transition:transform .22s ease-out; }
+  #feverLbl { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    font-size:9.5px; font-weight:900; letter-spacing:1px; color:#fff8dc; text-shadow:0 1px 2px #000; }
+  body.fever-mode #feverWrap { border-color:#fff080; box-shadow:0 0 14px rgba(255,140,0,0.85); }
+  body.fever-mode #bgFX { background:
+    radial-gradient(ellipse 76% 52% at 50% 42%, #fff6d1 0%, rgba(255,224,130,0) 70%),
+    linear-gradient(180deg, #ffe0b5 0%, #ffd29e 50%, #ffbe88 100%); }
   .score-pop {
     position:fixed; left:0; top:0; pointer-events:none; z-index:44;
     font-weight:900; font-size:20px; color:#fff7b8; text-shadow:0 2px 0 #1b1846;
@@ -259,29 +269,59 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     .home-main-row .btn-shop-giant { padding: 11px 20px; font-size: 16px; border-radius: 22px; }
     .skin-grid { grid-template-columns:repeat(3,1fr); }
   }
+  /* Near-miss tension vignette, visual finger tutorial, Evolution bar & Dragon comic bubble */
+  #dangerVignette { position:fixed; inset:0; pointer-events:none; z-index:8; opacity:0;
+    box-shadow:inset 0 0 70px 18px rgba(235,35,55,.68); transition:opacity .35s ease; }
+  #dangerVignette.show { opacity:1; animation:dangerPulse 1.05s ease-in-out infinite; }
+  @keyframes dangerPulse { 0%,100%{opacity:.45} 50%{opacity:.95} }
+  #tutHand { position:fixed; left:0; top:0; z-index:45; pointer-events:none; font-size:42px;
+    filter:drop-shadow(0 6px 8px rgba(0,0,0,.45)); opacity:0; will-change:transform,opacity; }
+  #tutHand.show { opacity:1; }
+  #evoHudBar { position:fixed; top:calc(54px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%);
+    display:none; align-items:center; gap:7px; padding:4px 12px; border-radius:999px; z-index:16; pointer-events:none;
+    background:rgba(20,28,62,.88); border:2px solid #ffd24a; box-shadow:0 3px 10px rgba(0,0,0,.35); }
+  #evoHudBar.show { display:flex; }
+  #evoTrack { width:84px; height:9px; border-radius:999px; background:rgba(255,255,255,.16); overflow:hidden; }
+  #evoFill { height:100%; width:100%; transform:scaleX(0); transform-origin:left center;
+    background:linear-gradient(90deg,#ffd24a,#ff6b00); transition:transform .25s ease; }
+  #evoTxt { font-size:11.5px; font-weight:900; color:#ffe98a; white-space:nowrap; }
+  #dragonBubble { position:fixed; left:50%; top:calc(88px + env(safe-area-inset-top)); transform:translateX(-50%) scale(.85);
+    z-index:28; pointer-events:none; opacity:0; padding:6px 14px; border-radius:18px;
+    background:#fff; color:#1c2544; font-weight:900; font-size:13.5px; border:2.5px solid #ff6b00;
+    box-shadow:0 6px 16px rgba(0,0,0,.32); transition:opacity .16s ease, transform .18s ease; white-space:nowrap; }
+  #dragonBubble.show { opacity:1; transform:translateX(-50%) scale(1); }
+  .mode-switch { display:flex; gap:8px; background:rgba(16,24,56,.62); padding:5px; border-radius:20px;
+    border:2px solid rgba(255,214,90,.65); margin-bottom:6px; }
+  .mode-pill { border:none; border-radius:15px; padding:8px 15px; font-weight:900; font-size:13.5px;
+    color:#dce8ff; background:transparent; cursor:pointer; transition:transform .08s ease; }
+  .mode-pill.active { background:linear-gradient(180deg,#ffde59,#f59e0b); color:#361900;
+    box-shadow:0 3px 0 #9a5200; }
+  .mode-tagline { font-size:12.5px; font-weight:800; color:#fff; background:rgba(22,32,74,.74);
+    padding:4px 12px; border-radius:999px; border:1.5px solid rgba(255,220,100,.55); margin-bottom:6px; }
 </style>
 </head>
 <body>
-<div id="bootLoader">
-  <div class="boot-stage">
-    <span class="boot-jelly" style="left:-64px;top:10px;animation-delay:0s">🧱</span>
-    <span class="boot-jelly" style="right:-66px;top:36px;animation-delay:.55s">🚀</span>
-    <span class="boot-jelly" style="left:-44px;bottom:6px;animation-delay:1s">⭐</span>
-    <span class="boot-jelly" style="right:-52px;bottom:28px;animation-delay:1.4s">🔥</span>
-    <div class="boot-art">🐲</div>
+<div id="bootLoader" style="background:radial-gradient(100% 80% at 50% 35%,#eef5ff 0%,#cde0ff 55%,#9ac2fb 100%)">
+  <div class="boot-stage" style="display:flex;align-items:center;justify-content:center">
+    <img src="/app-icon.png" alt="EmberBrick 3D" style="width:152px;height:152px;border-radius:36px;border:4px solid #ffffff;box-shadow:0 12px 30px rgba(20,50,120,0.30);object-fit:cover" />
   </div>
-  <div class="boot-title">ROCKET BLOCK 3D</div>
+  <div class="boot-title" style="letter-spacing:2px;color:#17326e;text-shadow:0 2px 0 rgba(255,255,255,0.85)">EMBERBRICK 3D</div>
   <div class="boot-bar"><div id="bootFill"></div></div>
-  <div class="boot-label">YÜKLENİYOR…</div>
+  <div class="boot-label" id="bootLoading" style="color:#2b4a8c">YÜKLENİYOR…</div>
 </div>
 <div id="bgFX">
   <div class="bg-stack" id="bgStackA"></div>
   <div class="bg-stack" id="bgStackB"></div>
 </div>
+<div id="dangerVignette"></div>
 <div id="app"></div>
+<div id="tutHand">👆</div>
+<div id="dragonBubble"></div>
 <div id="hud" style="display:none">
   <div id="perfHud"></div>
   <div id="comboBanner"></div>
+  <div id="feverWrap"><div id="feverFill"></div><div id="feverLbl">🔥 FEVER</div></div>
+  <div id="evoHudBar"><span id="evoIcon">🥚</span><div id="evoTrack"><div id="evoFill"></div></div><span id="evoTxt">0/30</span></div>
   <div class="score-pop" id="sp0"></div><div class="score-pop" id="sp1"></div><div class="score-pop" id="sp2"></div><div class="score-pop" id="sp3"></div>
   <div class="bar" style="gap:6px">
     <div class="pill-stat" id="scorePillTap" style="cursor:pointer;pointer-events:auto">🏆 <b id="scoreBig">0</b></div>
@@ -324,6 +364,11 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   <div class="best-chip" id="menuBest">🏆 BEST: 0</div>
   <div style="flex:1"></div>
   <div class="home-actions">
+    <div class="mode-switch">
+      <button class="mode-pill active" id="btnModeEndless">♾️ Sonsuz Mod</button>
+      <button class="mode-pill" id="btnModeEvo">🥚 Evrim Modu</button>
+    </div>
+    <div class="mode-tagline" id="modeTagline">Blokları yerleştir, rekorları kır!</div>
     <div class="home-main-row">
       <button class="btn-play-giant" id="btnPlay">▶ OYNA</button>
       <button class="btn-shop-giant" id="btnShop">🛒 MAĞAZA</button>
@@ -332,16 +377,18 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
 </div>
 
 <div class="overlay" id="gameOverOverlay">
-  <div class="panel royal">
-    <h1 id="go_title">Game Over</h1>
+  <div class="panel royal" style="max-width:min(90vw,360px)">
+    <h1 id="go_title">Oyun Bitti</h1>
     <div class="go-score" id="go_score">0</div>
     <div class="go-best" id="go_best"></div>
-    <div class="go-new" id="go_new">★ NEW RECORD ★</div>
-    <div class="row">
-      <button class="btn btn-green" id="btnRetry" style="flex:1">↻ PLAY AGAIN</button>
-      <button class="btn secondary" id="btnGoMenu">🏠</button>
+    <div class="go-new" id="go_new">★ YENİ REKOR ★</div>
+    <div id="go_evoSummary" style="display:none;margin:8px 0;padding:8px 12px;border-radius:14px;background:rgba(255,210,74,.14);border:1.5px solid #ffd24a;font-size:13px;font-weight:800;color:#ffe98a"></div>
+    <div id="go_firstGift" style="display:none;margin:8px 0;padding:8px 12px;border-radius:14px;background:linear-gradient(180deg,#ff9f1c,#e05300);color:#fff;font-size:13px;font-weight:900">🐉 Ejderhanın İlk Hediyesi: +100 🪙</div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn btn-green" id="btnRetry" style="flex:1;font-size:18px;padding:14px 12px">▶ TEKRAR OYNA</button>
+      <button class="btn secondary" id="btnGoMenu" style="padding:14px 14px">🏠</button>
     </div>
-    <div class="row">
+    <div class="row" style="margin-top:8px">
       <button class="btn" id="btnGoShop" style="flex:1;background:linear-gradient(180deg,#d946ef,#6b21a8);border:2px solid #f0abfc">🛒 MAĞAZA</button>
     </div>
   </div>
@@ -448,43 +495,51 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
 </div>
 
 <div class="overlay" id="skinPreviewOverlay">
-  <div class="panel royal" style="max-width:min(92vw,390px);position:relative">
+  <div class="panel royal" style="max-width:min(90vw,350px);position:relative;padding:18px 18px 16px">
     <button id="btnSkinClose" style="position:absolute;top:12px;right:12px;width:36px;height:36px;border-radius:50%;border:2px solid #ffd24a;background:#c7002b;color:#fff;font-weight:900;font-size:18px;cursor:pointer">✕</button>
-    <h2 id="sp_title" style="margin-top:0">🐉 Dragon</h2>
-    <p id="sp_desc" style="margin:2px 0 6px;font-size:12.5px"></p>
-    <canvas id="skinPreviewCanvas" width="260" height="210"></canvas>
-    <div class="row" style="gap:8px;margin-top:8px">
-      <button class="btn secondary" id="btnSkinRent" style="flex:1;font-size:12.5px;padding:10px 8px">🎬 Ad (1 Game)</button>
-      <button class="btn" id="btnSkinGold" style="flex:1;font-size:12.5px;padding:10px 8px;background:linear-gradient(180deg,#f5c04e,#b8862f)"></button>
-      <button class="btn btn-green" id="btnSkinBuy" style="flex:1;font-size:12.5px;padding:10px 8px">💎 $1.99</button>
+    <h2 id="sp_title" style="margin:0 0 6px;font-size:20px">🐉 Dragon</h2>
+    <p id="sp_desc" style="display:none"></p>
+    <canvas id="skinPreviewCanvas" width="240" height="185" style="margin:0 auto"></canvas>
+    <div id="sp_status" style="margin-top:8px;font-size:14px;font-weight:900;color:#7ef7a5;min-height:18px"></div>
+    <div id="dsRow" style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+      <button class="btn" id="btnSkinGold" style="width:100%;font-size:15px;padding:12px 10px;background:linear-gradient(180deg,#f5c04e,#c8881e)"></button>
+      <button class="btn secondary" id="btnSkinRent" style="width:100%;font-size:15px;padding:12px 10px">🎬 Ücretsiz Dene</button>
+      <button class="btn btn-green" id="btnSkinBuy" style="width:100%;font-size:15px;padding:12px 10px">💎 Satın Al</button>
     </div>
-    <div class="row" id="bsRow" style="display:none;gap:8px;margin-top:8px">
-      <button class="btn" id="btnBsGold" style="flex:1;font-size:12.5px;padding:10px 8px;background:linear-gradient(180deg,#f5c04e,#b8862f)"></button>
-      <button class="btn secondary" id="btnBsAd" style="flex:1;font-size:12.5px;padding:10px 8px">🎬 Ad</button>
+    <div id="bsRow" style="display:none;flex-direction:column;gap:8px;margin-top:8px">
+      <button class="btn" id="btnBsGold" style="width:100%;font-size:15px;padding:12px 10px;background:linear-gradient(180deg,#f5c04e,#c8881e)"></button>
+      <button class="btn secondary" id="btnBsAd" style="width:100%;font-size:15px;padding:12px 10px">🎬 Reklamla Aç</button>
     </div>
   </div>
 </div>
 
 <div class="overlay" id="bgPreviewOverlay">
-  <div class="panel royal" style="max-width:min(94vw,560px);position:relative">
+  <div class="panel royal" style="max-width:min(90vw,350px);position:relative;padding:18px 18px 16px">
     <button id="btnBgClose" style="position:absolute;top:12px;right:12px;width:36px;height:36px;border-radius:50%;border:2px solid #ffd24a;background:#c7002b;color:#fff;font-weight:900;font-size:18px;cursor:pointer;z-index:2">✕</button>
-    <h2 id="bp_title" style="margin-top:0">🌄 Background</h2>
-    <p id="bp_desc" style="margin:2px 0 8px;font-size:12.5px"></p>
-    <div id="bp_preview" style="position:relative;border-radius:16px;overflow:hidden;border:2px solid rgba(255,210,74,.55);height:180px;margin-bottom:10px">
+    <h2 id="bp_title" style="margin:0 0 10px;font-size:20px">🎨 Renk</h2>
+    <p id="bp_desc" style="display:none"></p>
+    <div id="bp_preview" style="position:relative;border-radius:16px;overflow:hidden;border:2px solid rgba(255,210,74,.65);height:130px;margin-bottom:8px">
       <div id="bp_preview_bg" style="position:absolute;inset:0"></div>
-      <div style="position:absolute;left:50%;bottom:8px;transform:translateX(-50%);display:flex;gap:5px">
-        <div style="width:34px;height:34px;border-radius:9px;background:linear-gradient(180deg,#3fa9f5,#1c64c8);border:2px solid #fff3b0;box-shadow:0 3px 8px rgba(0,0,0,.4)"></div>
-        <div style="width:34px;height:34px;border-radius:9px;background:linear-gradient(180deg,#ff8a5c,#d63a6e);border:2px solid #fff3b0;box-shadow:0 3px 8px rgba(0,0,0,.4)"></div>
-        <div style="width:34px;height:34px;border-radius:9px;background:linear-gradient(180deg,#7ee08a,#1d9e57);border:2px solid #fff3b0;box-shadow:0 3px 8px rgba(0,0,0,.4)"></div>
-      </div>
     </div>
-    <button class="btn secondary" id="btnBgTry" style="width:100%;font-size:12.5px;padding:9px 8px;margin-top:8px">▶ Dene (14s)</button>
-    <div class="row" style="gap:8px;margin-top:8px">
-      <button class="btn secondary" id="btnBgRent" style="flex:1;font-size:12.5px;padding:10px 8px">🎬 Ad +3h</button>
-      <button class="btn" id="btnBgBuy" style="flex:1;font-size:12.5px;padding:10px 8px"></button>
-      <button class="btn btn-green" id="btnBgSelect" style="flex:1;font-size:12.5px;padding:10px 8px">✔ Select</button>
+    <div id="bp_status" style="margin:4px 0 8px;font-size:14px;font-weight:900;color:#7ef7a5;min-height:18px"></div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <button class="btn btn-green" id="btnBgSelect" style="width:100%;font-size:15px;padding:12px 10px">✔ Seç</button>
+      <button class="btn secondary" id="btnBgRent" style="width:100%;font-size:15px;padding:12px 10px">🎬 Reklamla 3 Saat Aç</button>
+      <button class="btn" id="btnBgBuy" style="width:100%;font-size:15px;padding:12px 10px;background:linear-gradient(180deg,#f5c04e,#c8881e)"></button>
     </div>
-    <div id="bp_status" style="margin-top:8px;font-size:12px;font-weight:800;color:#ffe055;min-height:15px"></div>
+  </div>
+</div>
+
+<div id="playableBanner" style="display:none;position:fixed;top:58px;left:50%;transform:translateX(-50%);z-index:46;background:linear-gradient(180deg,#ffca28,#f57c00);color:#281000;font-weight:900;font-size:13px;padding:6px 14px;border-radius:999px;border:2px solid #fff4b8;pointer-events:auto;cursor:pointer">🚀 PLAYABLE DEMO — TAP TO PLAY!</div>
+<div class="overlay" id="rescueOverlay">
+  <div class="panel royal" style="max-width:min(92vw,370px)">
+    <h1 style="margin:0 0 6px;font-size:26px">🔥 <span id="rscTitle">DEVAM ET!</span></h1>
+    <p id="rscSub" style="margin:0 0 14px;font-size:13.5px;color:#e2e8f0">Tahtada yer kalmadı — hemen kurtar ve rekorunu koru!</p>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <button class="btn btn-green" id="btnRescueAd" style="width:100%;padding:13px 12px;font-size:14.5px">🎬 REKLAM İZLE — 12 BLOK TEMİZLE + 3 PARÇA</button>
+      <button class="btn" id="btnRescueMega" style="width:100%;padding:13px 12px;font-size:14.5px;background:linear-gradient(180deg,#ffb822,#d97706)">💎 MEGA KURTARMA (150 🪙) — %50 TEMİZLE + GÜÇ</button>
+      <button class="btn secondary small" id="btnRescueSkip" style="width:100%;opacity:.82">Hayır, oyunu bitir</button>
+    </div>
   </div>
 </div>
 
@@ -493,7 +548,14 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     <h1 id="set_title">⚙️ Settings</h1>
     <p id="set_langLbl">Language</p>
     <div id="langRow"></div>
-    <div class="row" style="margin-top:18px">
+    <div class="row" style="margin-top:14px;gap:8px">
+      <button class="btn secondary small" id="btnPrivacyPolicy" style="flex:1">🔒 Gizlilik Politikası</button>
+      <button class="btn secondary small" id="btnAdPrefs" style="flex:1">⚙️ Reklam Tercihleri</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn small" id="btnTestNotify" style="width:100%;background:linear-gradient(180deg,#ff8a00,#e04800)">🔔 Bildirim Önizle (Renkli Ejderha)</button>
+    </div>
+    <div class="row" style="margin-top:10px">
       <button class="btn secondary small" id="btnSettingsRestore">↻ Restore</button>
       <button class="btn danger small" id="btnReset">🗑 Reset</button>
     </div>

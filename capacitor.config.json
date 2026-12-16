@@ -1,6 +1,6 @@
 {
   "appId": "com.rocketblock.game",
-  "appName": "Rocket Block 3D",
+  "appName": "EmberBrick 3D",
   "webDir": "dist",
   "android": {
     "allowMixedContent": false,
@@ -8,8 +8,8 @@
   },
   "plugins": {
     "AdMob": {
-      "androidAppId": "ca-app-pub-1981864744211677~8530915374",
-      "iosAppId": "ca-app-pub-XXXXXXXXXXXXXXXX~YYYYYYYYYY"
+      "androidAppId": "ca-app-pub-3940256099942544~3347511713",
+      "iosAppId": "ca-app-pub-3940256099942544~1458002511"
     }
   }
 }

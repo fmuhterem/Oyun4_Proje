@@ -15,7 +15,7 @@ FLAME_INNER_GEO.rotateX(Math.PI);
 const FLAME_OUTER_MAT = new THREE.MeshBasicMaterial({ color: 0xff6b00, transparent: true, opacity: 0.92, toneMapped: false });
 const FLAME_INNER_MAT = new THREE.MeshBasicMaterial({ color: 0xfff59d, transparent: true, opacity: 0.98, toneMapped: false });
 const NOZZLE_GEO = new THREE.CylinderGeometry(0.14, 0.20, 0.14, 8);
-const NOZZLE_MAT = new THREE.MeshStandardMaterial({ color: 0x2a3248, roughness: 0.35, metalness: 0.8 });
+const NOZZLE_MAT = new THREE.MeshPhongMaterial({ color: 0x2c3650, shininess: 95, specular: 0x8ea0c8 });
 
 // Cache of merged single BufferGeometry per piece shape (cells + studs + bridges -> 1 draw call!)
 const MERGED_PIECE_CACHE = new Map();

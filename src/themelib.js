@@ -178,7 +178,7 @@ function softDotTex(){
 
 // ---------- theme palette ----------
 const SKY = {
-  varsayilan_acik_mavi: ["#8fd0ff", "#eef8ff"],
+  varsayilan_acik_mavi: ["#dce8ff", "#eef4ff"],
   ejderha_dagi_magarasi: ["#120a24", "#3d2054"],
   zumrut_ova: ["#6fa8e8", "#ffd9a3"],
   volkan_kalbi: ["#2a0d12", "#ff8a4a"],
@@ -186,7 +186,7 @@ const SKY = {
   bulut_adalari: ["#c86bff", "#8ff2e4"]
 };
 const FOG = {
-  varsayilan_acik_mavi: ["#cfe6ff", 17, 44],
+  varsayilan_acik_mavi: null,
   ejderha_dagi_magarasi: ["#241533", 15, 40],
   zumrut_ova: ["#f5cf9e", 17, 46],
   volkan_kalbi: ["#571f16", 16, 44],
@@ -199,40 +199,9 @@ const FOG = {
 // Board stays clear: |x|<4.4 && -4.5<z<7.5 is kept free of tall props.
 // =====================================================================
 function buildVarsayilan(){
-  const r = mulberry32(101), solid = [], glow = [], anim = [];
-  solid.push(groundGeo(4.6, 22, -1.02, 0xdceeff, 0x9cc4f2, 11, 0.10));
-  // soft lavender platform disc under the board
-  solid.push(paint(xf(new THREE.CylinderGeometry(5.4, 5.8, 0.5, 26), 0, -1.18, 0), 0xcfe4ff, 0.03, r));
-  // distant soft hills
-  for(let i = 0; i < 7; i++){
-    const a = (i / 7) * Math.PI * 2 + r() * 0.5;
-    const rad = 12 + r() * 5;
-    const x = Math.cos(a) * rad, z = Math.sin(a) * rad - 2;
-    if(Math.abs(x) < 5 && z > -6 && z < 8) continue;
-    solid.push(blob(2.2 + r() * 1.6, i % 2 ? 0xa9c8f0 : 0x93b8e8, x, -0.7, z,
-      { sx: 1.4, sy: 0.42, sz: 1.1, ry: r() * 3 }));
-  }
-  // floating pastel cubes (toy blocks echoing the game, kept desaturated) —
-  // merged into ONE mesh that bobs/rotates as a group (+1 draw call total)
-  const fc = [0xffb3c8, 0xbfe3ff, 0xc9f2c7, 0xffe3a3];
-  const fcParts = [];
-  for(let i = 0; i < 6; i++){
-    fcParts.push(xf(new THREE.BoxGeometry(0.5 + r() * 0.4, 0.5 + r() * 0.4, 0.5 + r() * 0.4, 2),
-      (r()-0.5)*16, 3.5 + r() * 4.5, -7 - r() * 6, { ry: r() * 3 }));
-  }
-  const fcMesh = new THREE.Mesh(mergeVC(fcParts.map((p, i) => paint(p, fc[i % 4], 0.05, r))), lambert);
-  fcMesh.userData = { y0: 0, sp: 0.5, ph: 0, groupBob: true };
-  anim.push(fcMesh);
-  // clouds
-  const clouds = [];
-  for(let i = 0; i < 3; i++){
-    const m = new THREE.Mesh(cloudGeo(0xffffff, 300 + i), cloudMat);
-    m.position.set(-14 + i * 9 + r() * 3, 7.5 + r() * 3, -9 - r() * 5);
-    m.scale.setScalar(1.6 + r());
-    m.userData = { sp: 0.25 + r() * 0.3, x0: m.position.x };
-    clouds.push(m); anim.push(m);
-  }
-  return finish("varsayilan_acik_mavi", solid, glow, anim, { clouds });
+  // Default theme = PURE Color Block Jam studio ice-blue gradient (0 3D meshes, 0 draw calls, max 60 FPS!)
+  const g = new THREE.Group();
+  return { group: g, update(){}, fog: null };
 }
 
 function buildCave(){

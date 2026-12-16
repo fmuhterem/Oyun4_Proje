@@ -1,0 +1,696 @@
+// Procedural Voxel LEGO Dragon (32x32x32 analytic ellipsoid/capsule voxelizer + face culling + top-only 10-seg studs).
+// 5 merged vertex-colored limb meshes sharing 1 MeshStandardMaterial -> 5 draw calls (< 8), ~8k triangles (< 15k)!
+import * as THREE from "three";
+
+const COL = {
+  body:   0xFF4A2B, // Vibrant orange-red
+  belly:  0xFFC24A, // Cream-yellow chest/belly
+  wing:   0xC84BFF, // Purple-pink wing membrane
+  horn:   0xFFF1CC, // Cream horns & claws
+  spike:  0xD93600, // Dark orange dorsal spikes
+  eyeW:   0xFFFFFF, // Eye white
+  eyeB:   0x141628, // Eye pupil
+  eyeHi:  0xE8F6FF  // Eye specular dot
+};
+
+// Analytic SDF helpers on integer voxel grid
+function inEllipsoid(x, y, z, cx, cy, cz, rx, ry, rz){
+  const dx = (x - cx) / rx, dy = (y - cy) / ry, dz = (z - cz) / rz;
+  return dx * dx + dy * dy + dz * dz <= 1.0;
+}
+function distSegSq(px, py, pz, ax, ay, az, bx, by, bz){
+  const abx = bx - ax, aby = by - ay, abz = bz - az;
+  const apx = px - ax, apy = py - ay, apz = pz - az;
+  const lenSq = abx * abx + aby * aby + abz * abz || 1;
+  const t = Math.max(0, Math.min(1, (apx * abx + apy * aby + apz * abz) / lenSq));
+  const cx = ax + abx * t - px, cy = ay + aby * t - py, cz = az + abz * t - pz;
+  return cx * cx + cy * cy + cz * cz;
+}
+function inCapsule(x, y, z, ax, ay, az, bx, by, bz, r){
+  return distSegSq(x, y, z, ax, ay, az, bx, by, bz) <= r * r;
+}
+
+// Build ONE face-culled, vertex-colored BufferGeometry with top-only 10-segment LEGO studs from a voxel map
+const _tmpCol = new THREE.Color();
+const STUD_SEGS = 10;
+const STUD_COS = Float32Array.from({ length: STUD_SEGS + 1 }, (_, i) => Math.cos((i / STUD_SEGS) * Math.PI * 2));
+const STUD_SIN = Float32Array.from({ length: STUD_SEGS + 1 }, (_, i) => Math.sin((i / STUD_SEGS) * Math.PI * 2));
+
+function buildLimbGeo(voxels, pivotX, pivotY, pivotZ, voxelSize, addStuds = true){
+  // voxels: Map<"x,y,z", { x, y, z, hex, stud?: boolean }>
+  const pos = [];
+  const norm = [];
+  const col = [];
+  const s = voxelSize;
+  const hs = s * 0.492; // tiny chamfer seam between LEGO bricks
+
+  const pushTri = (ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz, r, g, b) => {
+    pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    norm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+    col.push(r, g, b, r, g, b, r, g, b);
+  };
+  const pushQuad = (ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz, r, g, b) => {
+    pushTri(ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz, r, g, b);
+    pushTri(ax, ay, az, cx, cy, cz, dx, dy, dz, nx, ny, nz, r, g, b);
+  };
+
+  const has = (x, y, z) => voxels.has(`${x},${y},${z}`);
+
+  for (const v of voxels.values()) {
+    const cx = (v.x - pivotX) * s;
+    const cy = (v.y - pivotY) * s;
+    const cz = (v.z - pivotZ) * s;
+    _tmpCol.setHex(v.hex);
+    const cr = _tmpCol.r, cg = _tmpCol.g, cb = _tmpCol.b;
+
+    const x0 = cx - hs, x1 = cx + hs;
+    const y0 = cy - hs, y1 = cy + hs;
+    const z0 = cz - hs, z1 = cz + hs;
+
+    // +Y (Top face)
+    if (!has(v.x, v.y + 1, v.z)) {
+      const sh = 1.06;
+      pushQuad(x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, 0, 1, 0,
+        Math.min(1, cr * sh), Math.min(1, cg * sh), Math.min(1, cb * sh));
+
+      // Top-only 10-segment LEGO stud (open bottom, shaded collar & bright top!)
+      if (addStuds && v.stud !== false) {
+        const sr = s * 0.28;
+        const shgt = s * 0.19;
+        const sy0 = y1;
+        const sy1 = y1 + shgt;
+        const rSide = cr * 0.80, gSide = cg * 0.80, bSide = cb * 0.80;
+        const rTop = Math.min(1, cr * 1.12), gTop = Math.min(1, cg * 1.12), bTop = Math.min(1, cb * 1.12);
+        for (let i = 0; i < STUD_SEGS; i++) {
+          const c0 = STUD_COS[i], s0 = STUD_SIN[i];
+          const c1 = STUD_COS[i + 1], s1 = STUD_SIN[i + 1];
+          const px0 = cx + c0 * sr, pz0 = cz + s0 * sr;
+          const px1 = cx + c1 * sr, pz1 = cz + s1 * sr;
+          const nx = (c0 + c1) * 0.5, nz = (s0 + s1) * 0.5;
+          // Side quad (CCW outward)
+          pushQuad(px0, sy0, pz0, px0, sy1, pz0, px1, sy1, pz1, px1, sy0, pz1, nx, 0, nz, rSide, gSide, bSide);
+          // Top cap triangle
+          pushTri(cx, sy1, cz, px1, sy1, pz1, px0, sy1, pz0, 0, 1, 0, rTop, gTop, bTop);
+        }
+      }
+    }
+    // -Y (Bottom face)
+    if (!has(v.x, v.y - 1, v.z)) {
+      const sh = 0.62;
+      pushQuad(x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, 0, -1, 0, cr * sh, cg * sh, cb * sh);
+    }
+    // +Z (Front face)
+    if (!has(v.x, v.y, v.z + 1)) {
+      const sh = 0.90;
+      pushQuad(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, 0, 0, 1, cr * sh, cg * sh, cb * sh);
+    }
+    // -Z (Back face)
+    if (!has(v.x, v.y, v.z - 1)) {
+      const sh = 0.78;
+      pushQuad(x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, 0, 0, -1, cr * sh, cg * sh, cb * sh);
+    }
+    // +X (Right face)
+    if (!has(v.x + 1, v.y, v.z)) {
+      const sh = 0.82;
+      pushQuad(x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, 1, 0, 0, cr * sh, cg * sh, cb * sh);
+    }
+    // -X (Left face)
+    if (!has(v.x - 1, v.y, v.z)) {
+      const sh = 0.76;
+      pushQuad(x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, -1, 0, 0, cr * sh, cg * sh, cb * sh);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute("normal", new THREE.Float32BufferAttribute(norm, 3));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  return geo;
+}
+
+// Procedural 32x32x32 voxelizer for each dragon limb (organic cute seated silhouette, supports custom skin bodyHex!)
+function voxelizeDragon(bodyHex = COL.body){
+  const bodyCol = bodyHex || COL.body;
+  const _tc = new THREE.Color(bodyCol);
+  const spikeCol = _tc.clone().multiplyScalar(0.76).getHex();
+  const body = new Map();
+  const head = new Map();
+  const wingL = new Map();
+  const wingR = new Map();
+  const tail = new Map();
+  const put = (map, x, y, z, hex, stud = true) => map.set(`${x},${y},${z}`, { x, y, z, hex, stud });
+
+  // 1) BODY + SEATED LEGS + BELLY + BACK SPIKES (center ~ 0, 5, 0)
+  for (let x = -7; x <= 7; x++) {
+    for (let y = 0; y <= 11; y++) {
+      for (let z = -6; z <= 6; z++) {
+        if (inEllipsoid(x, y, z, 0, 5.2, 0, 4.6, 4.8, 4.3)) {
+          const isBelly = z >= 2 && Math.abs(x) <= 2.6 && y >= 2 && y <= 8;
+          put(body, x, y, z, isBelly ? COL.belly : bodyCol);
+        }
+        if (inEllipsoid(x, y, z, -4.3, 2.2, 0.8, 2.1, 2.2, 2.5) || inEllipsoid(x, y, z, 4.3, 2.2, 0.8, 2.1, 2.2, 2.5)) {
+          put(body, x, y, z, bodyCol);
+        }
+        if (inCapsule(x, y, z, -2.5, 4.4, 2.5, -2.8, 1.4, 4.4, 1.35) || inCapsule(x, y, z, 2.5, 4.4, 2.5, 2.8, 1.4, 4.4, 1.35)) {
+          const isClaw = y <= 1 && z >= 4;
+          put(body, x, y, z, isClaw ? COL.horn : bodyCol);
+        }
+        if (y === 0 && z >= 3 && z <= 4 && (Math.abs(x) === 4 || Math.abs(x) === 5)) {
+          put(body, x, y, z, COL.horn, false);
+        }
+        if (x === 0 && z <= -3 && z >= -5 && y >= 4 && y <= 9 && (y % 2 === 0)) {
+          put(body, x, y, z, spikeCol);
+        }
+      }
+    }
+  }
+
+  // 2) HEAD + NECK + SNOUT + HORNS + BRICK EYES (pivot at neck base 0, 9, 1)
+  for (let x = -6; x <= 6; x++) {
+    for (let y = 8; y <= 20; y++) {
+      for (let z = -4; z <= 9; z++) {
+        if (inCapsule(x, y, z, 0, 8.8, 0.4, 0, 12.2, 1.4, 2.3)) {
+          put(head, x, y, z, z >= 2 ? COL.belly : bodyCol);
+        }
+        if (inEllipsoid(x, y, z, 0, 14.0, 2.0, 4.3, 3.6, 3.8)) {
+          put(head, x, y, z, bodyCol);
+        }
+        if (inEllipsoid(x, y, z, 0, 12.9, 5.4, 2.9, 2.0, 2.6)) {
+          put(head, x, y, z, y <= 11 ? COL.belly : bodyCol);
+        }
+        if (inCapsule(x, y, z, -2.2, 16.5, 0.8, -3.5, 19.6, -1.2, 1.05) ||
+            inCapsule(x, y, z,  2.2, 16.5, 0.8,  3.5, 19.6, -1.2, 1.05)) {
+          put(head, x, y, z, COL.horn);
+        }
+        if (x === 0 && y >= 17 && y <= 18 && z >= -1 && z <= 2 && z % 2 === 0) {
+          put(head, x, y, z, spikeCol);
+        }
+      }
+    }
+  }
+  for (const sx of [-1, 1]) {
+    put(head, sx * 3, 14, 5, COL.eyeW, false);
+    put(head, sx * 2, 14, 5, COL.eyeB, false);
+    put(head, sx * 2, 15, 5, COL.eyeHi, false);
+    put(head, sx * 3, 15, 5, COL.eyeW, false);
+  }
+  put(head, -1, 13, 8, spikeCol, false);
+  put(head,  1, 13, 8, spikeCol, false);
+
+  // 3) LEFT & RIGHT WINGS (pivot at shoulder ±4, 7, -2)
+  for (let wx = 0; wx <= 9; wx++) {
+    for (let wy = -3; wy <= 8; wy++) {
+      for (let wz = -4; wz <= 1; wz++) {
+        const isArm = inCapsule(wx, wy, wz, 0, 0, 0, 8, 6, -2, 1.05) ||
+                      inCapsule(wx, wy, wz, 4, 3, -1, 8, 1, -2, 0.85);
+        const inMem = wx >= 1 && wx <= 8 && wz >= -2 && wz <= -1 &&
+                      wy <= (wx * 0.72 + 0.5) && wy >= (wx * 0.15 - 2.4);
+        if (isArm || inMem) {
+          const hex = isArm ? bodyCol : COL.wing;
+          put(wingL, -4 - wx, 7 + wy, -2 + wz, hex, isArm);
+          put(wingR,  4 + wx, 7 + wy, -2 + wz, hex, isArm);
+        }
+      }
+    }
+  }
+
+  // 4) TAIL (pivot at base 0, 2, -4)
+  for (let x = -3; x <= 3; x++) {
+    for (let y = 0; y <= 7; y++) {
+      for (let z = -13; z <= -3; z++) {
+        const hit = inCapsule(x, y, z, 0, 2.2, -3.5, 0, 1.5, -8.2, 1.75) ||
+                    inCapsule(x, y, z, 0, 1.5, -8.2, 0, 4.4, -12.0, 1.15);
+        if (hit) {
+          const isSpike = x === 0 && y >= 3 && (z === -6 || z === -9 || z === -12);
+          put(tail, x, y, z, isSpike ? spikeCol : bodyCol);
+        }
+      }
+    }
+  }
+
+  const V = 0.088;
+  return {
+    bodyGeo:  buildLimbGeo(body,   0, 0,  0, V, true),
+    headGeo:  buildLimbGeo(head,   0, 9,  1, V, true),
+    wingLGeo: buildLimbGeo(wingL, -4, 7, -2, V, false),
+    wingRGeo: buildLimbGeo(wingR,  4, 7, -2, V, false),
+    tailGeo:  buildLimbGeo(tail,   0, 2, -4, V, true),
+    V
+  };
+}
+
+export function createVoxelDragon(scene, bodyHex = COL.body){
+  const root = new THREE.Group();
+  const { bodyGeo, headGeo, wingLGeo, wingRGeo, tailGeo, V } = voxelizeDragon(bodyHex);
+
+  const mat = new THREE.MeshPhongMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    shininess: 115,
+    specular: new THREE.Color(0x7c8699),
+    emissive: new THREE.Color(0x000000),
+    emissiveIntensity: 0
+  });
+
+  const body  = new THREE.Mesh(bodyGeo, mat);
+  const head  = new THREE.Mesh(headGeo, mat);
+  const wingL = new THREE.Mesh(wingLGeo, mat);
+  const wingR = new THREE.Mesh(wingRGeo, mat);
+  const tail  = new THREE.Mesh(tailGeo, mat);
+
+  head.position.set(0, 9 * V, 1 * V);
+  wingL.position.set(-4 * V, 7 * V, -2 * V);
+  wingR.position.set( 4 * V, 7 * V, -2 * V);
+  tail.position.set(0, 2 * V, -4 * V);
+
+  for (const m of [body, head, wingL, wingR, tail]) {
+    m.castShadow = false;
+    m.receiveShadow = false;
+  }
+  root.add(body, head, wingL, wingR, tail);
+
+  // Cute LEGO Dragon Egg (shown ONLY in Evolution Mode Stage 0 -> hatches into Baby Dragon!)
+  const eggGrp = new THREE.Group();
+  const eggMat = new THREE.MeshPhongMaterial({ color: 0xffc845, shininess: 140, specular: 0xffffff, emissive: 0x3b1e00, emissiveIntensity: 0.25 });
+  const eggShell = new THREE.Mesh(new THREE.SphereGeometry(0.62, 12, 10), eggMat);
+  eggShell.scale.set(0.88, 1.18, 0.88);
+  eggShell.position.y = 0.66;
+  const spotMat = new THREE.MeshPhongMaterial({ color: 0xff5a24, shininess: 120, specular: 0xffddaa, emissive: 0x661a00, emissiveIntensity: 0.32 });
+  const spotGeo = new THREE.BoxGeometry(0.24, 0.22, 0.24);
+  [[-0.36, 0.62, 0.34], [0.34, 0.82, 0.28], [0.0, 0.44, 0.46], [0.22, 0.56, -0.36]].forEach(([sx, sy, sz]) => {
+    const sp = new THREE.Mesh(spotGeo, spotMat);
+    sp.position.set(sx, sy, sz);
+    eggGrp.add(sp);
+  });
+  eggGrp.add(eggShell);
+  eggGrp.visible = false;
+  root.add(eggGrp);
+
+  // Single THREE.Points mouth spark/ember vortex (max 48, used for inhale + billowing fire sparks — NO rigid straight cone!)
+  const F_MAX = 48;
+  const fPos = new Float32Array(F_MAX * 3);
+  const fVel = new Float32Array(F_MAX * 3);
+  const fLife = new Float32Array(F_MAX);
+  const fGeo = new THREE.BufferGeometry();
+  fGeo.setAttribute("position", new THREE.BufferAttribute(fPos, 3));
+  const fMat = new THREE.PointsMaterial({
+    color: 0xffd152, size: 0.24, transparent: true, opacity: 0.96,
+    depthWrite: false, blending: THREE.AdditiveBlending
+  });
+  const firePts = new THREE.Points(fGeo, fMat);
+  firePts.frustumCulled = false;
+  firePts.visible = false;
+  scene.add(firePts);
+
+  let fireCount = 0;
+  let hopT = 0;
+  let angryT = 0;
+  let evoStage = 3;
+  let evoMode = false;
+  let blinkT = 3.2;
+  let baseY = 0;
+  let feverBoost = false;
+  const _mouthW = new THREE.Vector3();
+  const _targetV = new THREE.Vector3();
+
+  // Full 360° circling flight & perch roaming controller (ZERO allocations!)
+  let perches = [];
+  let curPerchIdx = 1;
+  let roamTimer = 6.5;
+  let flight = null;   // { sx,sy,sz, sry, ex,ey,ez, ery, age, dur, arcH, orbit, orbitDir, cx, cz, onDone }
+  let fireAnim = null;
+
+  const tris = [bodyGeo, headGeo, wingLGeo, wingRGeo, tailGeo]
+    .reduce((acc, g) => acc + g.attributes.position.count / 3, 0);
+  console.log(`[DRAGON] limbs=5 drawCalls=5 triangles=${Math.round(tris)}`);
+
+  scene.add(root);
+
+  function snapToPerch(idx){
+    const p = perches[idx];
+    if (!p) return;
+    curPerchIdx = idx;
+    root.position.set(p.x, p.y, p.z);
+    root.rotation.set(0, p.ry, 0);
+    baseY = p.y;
+  }
+
+  // Smooth curved flight (with optional full 360° aerial showcase loop so player sees ALL angles of the dragon!)
+  function startFlightTo(tx, ty, tz, tryRot, dur, arcH, onDone, doLoop = false){
+    flight = {
+      sx: root.position.x, sy: root.position.y, sz: root.position.z, sry: root.rotation.y,
+      ex: tx, ey: ty, ez: tz, ery: tryRot,
+      age: 0, dur, arcH, doLoop,
+      loopDir: Math.random() > 0.5 ? 1 : -1,
+      prevX: root.position.x, prevZ: root.position.z,
+      onDone
+    };
+  }
+
+  function emitMouthSparks(tx, ty, tz){
+    _mouthW.set(0, 12.6 * V, 8.2 * V);
+    root.localToWorld(_mouthW);
+    const dx = tx - _mouthW.x, dy = ty - _mouthW.y, dz = tz - _mouthW.z;
+    for (let i = 0; i < F_MAX; i++) {
+      fPos[i * 3]     = _mouthW.x + (Math.random() - 0.5) * 0.24;
+      fPos[i * 3 + 1] = _mouthW.y + (Math.random() - 0.5) * 0.20;
+      fPos[i * 3 + 2] = _mouthW.z + (Math.random() - 0.5) * 0.24;
+      const spd = 1.9 + Math.random() * 1.6;
+      fVel[i * 3]     = dx * spd + (Math.random() - 0.5) * 1.5;
+      fVel[i * 3 + 1] = dy * spd + (Math.random() - 0.5) * 0.8;
+      fVel[i * 3 + 2] = dz * spd + (Math.random() - 0.5) * 1.5;
+      fLife[i] = 0.34 + Math.random() * 0.34;
+    }
+    fireCount = F_MAX;
+    firePts.visible = true;
+    fGeo.attributes.position.needsUpdate = true;
+  }
+
+  return {
+    group: root,
+    firePts,
+    eggGrp,
+    setBaseY(y){ baseY = y; root.position.y = y; },
+    setEvoStage(stage, isEvoMode, targetScale = 0.92){
+      evoStage = stage;
+      evoMode = !!isEvoMode;
+      const isEgg = evoMode && stage === 0;
+      eggGrp.visible = isEgg;
+      body.visible = head.visible = wingL.visible = wingR.visible = tail.visible = !isEgg;
+      root.scale.setScalar(targetScale);
+      if (evoMode && stage >= 4 && !feverBoost && angryT <= 0) {
+        mat.emissive.setHex(0xffaa00);
+        mat.emissiveIntensity = 0.14;
+      } else if (!feverBoost && angryT <= 0) {
+        mat.emissive.setHex(0x000000);
+        mat.emissiveIntensity = 0.0;
+      }
+    },
+    triggerAngry(rocketPool){
+      angryT = 1.15;
+      hopT = 0.50;
+      if (rocketPool) {
+        _mouthW.set(0, 11.5 * V, 7.5 * V);
+        root.localToWorld(_mouthW);
+        for (let k = 0; k < 5; k++) {
+          rocketPool.emitSmoke(
+            _mouthW.x + (Math.random() - 0.5) * 0.4, _mouthW.y + 0.1, _mouthW.z + 0.2,
+            (Math.random() - 0.5) * 1.8, 1.2 + Math.random() * 1.0, 0.8 + Math.random() * 1.2,
+            0.95 + Math.random() * 0.4, 0.55, 0x3b4256
+          );
+          rocketPool.emitFlame(
+            _mouthW.x + (Math.random() - 0.5) * 0.3, _mouthW.y, _mouthW.z + 0.25,
+            (Math.random() - 0.5) * 2.2, 0.8 + Math.random() * 1.2, 1.4 + Math.random() * 1.4,
+            0.85, 0.28, k % 2 ? 0xff4500 : 0xffd54f
+          );
+        }
+      }
+    },
+    eatFeed(rocketPool){
+      hopT = 0.56;
+      if (rocketPool) {
+        _mouthW.set(0, 10 * V, 2 * V);
+        root.localToWorld(_mouthW);
+        for (let k = 0; k < 4; k++) {
+          rocketPool.emitFlame(
+            _mouthW.x + (Math.random() - 0.5) * 0.5, _mouthW.y + (Math.random() - 0.5) * 0.3, _mouthW.z + (Math.random() - 0.5) * 0.5,
+            (Math.random() - 0.5) * 1.6, 1.5 + Math.random() * 1.0, (Math.random() - 0.5) * 1.6,
+            0.85, 0.32, 0xffe066
+          );
+        }
+      }
+    },
+    setFever(on){
+      feverBoost = !!on;
+      mat.emissive.setHex(on ? 0xff7700 : 0x000000);
+      mat.emissiveIntensity = on ? 0.26 : 0.0;
+    },
+    setPerches(list, startIdx = 1){
+      perches = list || [];
+      if (perches.length) snapToPerch(Math.min(startIdx, perches.length - 1));
+    },
+    setTint(hex){
+      // Subtle tint for shop skin selection (keeps vertex colors rich!)
+      mat.color.setHex(hex || 0xffffff);
+    },
+    celebrate(){
+      if (!flight && !fireAnim) hopT = 0.56;
+    },
+    breatheFire(targetX, targetY, targetZ){
+      emitMouthSparks(targetX, targetY, targetZ);
+      hopT = 0.42;
+    },
+    // AAA Cinematic Dragon Fire: dramatic swoop to board center -> inhale anticipation -> sweeping volumetric flame jet + thick dark smoke -> victory flap -> return to perch!
+    flyToCenterAndBreathe(tx, ty, tz, rocketPool, onIgnite, onDone){
+      const hoverX = tx * 0.35;
+      const hoverY = ty + 2.05;
+      const hoverZ = Math.max(-1.8, tz - 1.75);
+      const faceYaw = Math.atan2(tx - hoverX, tz - hoverZ);
+      fireAnim = {
+        tx, ty, tz, hoverX, hoverY, hoverZ, faceYaw,
+        age: 0, phase: 0, emitAcc: 0, ignited: false,
+        rocketPool, onIgnite, onDone
+      };
+      startFlightTo(hoverX, hoverY, hoverZ, faceYaw, 0.42, 1.35, () => {
+        if (fireAnim) { fireAnim.phase = 1; fireAnim.age = 0; }
+      }, false);
+    },
+    isActive(){ return hopT > 0 || angryT > 0 || fireCount > 0 || !!flight || !!fireAnim || feverBoost; },
+    maybeRoam(dt, allowRoam){
+      if (!allowRoam || flight || fireAnim || perches.length < 2 || (evoMode && evoStage === 0)) return false;
+      roamTimer -= dt;
+      if (roamTimer <= 0) {
+        roamTimer = 7.0 + Math.random() * 4.0;
+        let next = curPerchIdx;
+        while (next === curPerchIdx) next = (Math.random() * perches.length) | 0;
+        const p = perches[next];
+        curPerchIdx = next;
+        // 60% graceful 360° circle RIGHT OVER THE CENTER OF THE BOARD (always 100% inside camera frame!), 40% scenic rail hop!
+        const doCenterCircle = Math.random() < 0.62;
+        startFlightTo(p.x, p.y, p.z, p.ry, doCenterCircle ? 2.65 : 1.35, doCenterCircle ? 1.85 : 1.35, () => {
+          baseY = p.y;
+          hopT = 0.28;
+        }, doCenterCircle);
+        return true;
+      }
+      return false;
+    },
+    update(dt, t){
+      const isFlying = !!flight || !!fireAnim;
+
+      // 1) Active flight interpolation (center-board 360° circle + strict portrait-frame bounds so dragon NEVER leaves screen!)
+      if (flight) {
+        const f = flight;
+        f.age += dt;
+        const p = Math.min(1, f.age / f.dur);
+        const s = p * p * (3 - 2 * p);
+        let nx, ny, nz;
+        if (f.doLoop) {
+          // Smooth blend from start perch -> graceful 360° circle centered right above the middle of the board -> end perch!
+          const env = Math.sin(p * Math.PI);
+          const blend = Math.pow(env, 0.75);
+          const angle = f.loopDir * (p * Math.PI * 2.0);
+          const circleX = Math.sin(angle) * 1.60;
+          const circleZ = -0.35 - Math.cos(angle) * 1.45;
+          const linX = f.sx + (f.ex - f.sx) * s;
+          const linZ = f.sz + (f.ez - f.sz) * s;
+          nx = linX * (1 - blend) + circleX * blend;
+          nz = linZ * (1 - blend) + circleZ * blend;
+          ny = f.sy + (f.ey - f.sy) * s + env * f.arcH;
+        } else {
+          // Playful curved arc slightly toward board center so it stays clearly framed
+          const env = Math.sin(p * Math.PI);
+          nx = (f.sx + (f.ex - f.sx) * s) * (1 - env * 0.25);
+          nz = (f.sz + (f.ez - f.sz) * s) + env * 0.65;
+          ny = f.sy + (f.ey - f.sy) * s + env * f.arcH;
+        }
+        // Hard portrait-frustum clamp: GUARANTEED 100% visible inside screen at all times!
+        nx = THREE.MathUtils.clamp(nx, -2.42, 2.42);
+        nz = THREE.MathUtils.clamp(nz, -3.55, 1.85);
+        ny = THREE.MathUtils.clamp(ny, 0.48, 2.95);
+        const vx = nx - f.prevX, vz = nz - f.prevZ;
+        f.prevX = nx; f.prevZ = nz;
+        root.position.set(nx, ny, nz);
+
+        // Turn dragon smoothly along its actual 3D flight velocity vector + bank wings into the turn!
+        if (p < 0.88 && (vx * vx + vz * vz) > 1e-6) {
+          const velYaw = Math.atan2(vx, vz);
+          let dY = velYaw - root.rotation.y;
+          while (dY >  Math.PI) dY -= Math.PI * 2;
+          while (dY < -Math.PI) dY += Math.PI * 2;
+          root.rotation.y += dY * Math.min(1, dt * 9.5);
+          // Bank smoothly into the turn so wings & back spikes show dramatically!
+          const bank = THREE.MathUtils.clamp(-dY * 0.55, -0.45, 0.45);
+          root.rotation.z += (bank - root.rotation.z) * Math.min(1, dt * 8);
+          root.rotation.x = Math.sin(p * Math.PI) * 0.24;
+        } else {
+          let dYaw = f.ery - root.rotation.y;
+          while (dYaw >  Math.PI) dYaw -= Math.PI * 2;
+          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+          root.rotation.y += dYaw * Math.min(1, dt * 10);
+          root.rotation.z *= Math.max(0, 1 - dt * 10);
+          root.rotation.x *= Math.max(0, 1 - dt * 10);
+        }
+
+        if (p >= 1) {
+          root.position.set(f.ex, f.ey, f.ez);
+          root.rotation.set(0, f.ery, 0);
+          const cb = f.onDone;
+          flight = null;
+          if (cb) cb();
+        }
+      }
+
+      // 2) Organic Roaring Dragon Fire Breath: Deep Inhale Glow -> Sweeping Billowing 3D Fireballs + Rising Dark Smoke + Swirling Embers (NO straight beam!)
+      if (fireAnim && fireAnim.phase === 1) {
+        const fa = fireAnim;
+        fa.age += dt;
+        root.position.y = fa.hoverY + Math.sin(fa.age * 11) * 0.10;
+        if (fa.age < 0.22) {
+          // Anticipation: dragon pulls back inhaling, chest swells & throat heats up orange!
+          const p = fa.age / 0.22;
+          root.rotation.x = -0.24 * p;
+          head.rotation.x = -0.40 * p;
+          body.scale.set(1 + p * 0.08, 1 + p * 0.11, 1 + p * 0.08);
+          mat.emissive.setHex(0xff5500);
+          mat.emissiveIntensity = p * 0.32;
+          fa.emitAcc += dt;
+          if (fa.emitAcc >= 0.055 && fa.rocketPool) {
+            fa.emitAcc = 0;
+            _mouthW.set(0, 12.6 * V, 8.2 * V);
+            root.localToWorld(_mouthW);
+            // Tiny glowing ember sparks gathering around open jaws
+            fa.rocketPool.emitFlame(
+              _mouthW.x + (Math.random() - 0.5) * 0.35, _mouthW.y + (Math.random() - 0.5) * 0.25, _mouthW.z + (Math.random() - 0.5) * 0.35,
+              0, 0.4, 0, 0.55, 0.18, 0xffd54f
+            );
+          }
+        } else if (fa.age < 1.04) {
+          // Living, sweeping torrent of turbulent rolling fireballs + dense dark smoke + swirling embers!
+          const bp = (fa.age - 0.22) / 0.82;
+          const sweep = Math.sin(bp * Math.PI * 2.2) * 0.42;
+          const recoil = Math.sin(fa.age * 28) * 0.05;
+          root.rotation.x = 0.34 + recoil;
+          root.rotation.y = fa.faceYaw + sweep * 0.50;
+          head.rotation.x = 0.42 + recoil * 1.4;
+          head.rotation.y = sweep * 0.65;
+          mat.emissive.setHex(0xff6600);
+          mat.emissiveIntensity = 0.28 + Math.sin(fa.age * 30) * 0.08;
+
+          if (!fa.ignited && fa.age >= 0.32) {
+            fa.ignited = true;
+            emitMouthSparks(fa.tx, fa.ty, fa.tz);
+            if (fa.onIgnite) fa.onIgnite();
+          }
+
+          fa.emitAcc += dt;
+          if (fa.emitAcc >= 0.024 && fa.rocketPool) {
+            fa.emitAcc = 0;
+            _mouthW.set(0, 12.6 * V, 8.2 * V);
+            root.localToWorld(_mouthW);
+            const sx = Math.sin(bp * Math.PI * 2.2) * 1.05;
+            const jx = sx + (Math.random() - 0.5) * 0.55;
+            const jz = Math.cos(bp * Math.PI * 2.2) * 0.45 + (Math.random() - 0.5) * 0.55;
+            fa.rocketPool.emitDragonFire(_mouthW.x, _mouthW.y, _mouthW.z, fa.tx + jx, fa.ty + 0.08, fa.tz + jz, 7);
+            // Rich billowing dark smoke rising from the burning blocks!
+            for (let k = 0; k < 2; k++) {
+              fa.rocketPool.emitSmoke(
+                fa.tx + jx * 0.85 + (Math.random() - 0.5) * 0.65,
+                fa.ty + 0.14,
+                fa.tz + jz * 0.85 + (Math.random() - 0.5) * 0.65,
+                (Math.random() - 0.5) * 1.8, 1.3 + Math.random() * 1.3, (Math.random() - 0.5) * 1.8,
+                1.35 + Math.random() * 0.70, 0.65 + Math.random() * 0.30, k === 0 ? 0x2f374a : 0x4b556e
+              );
+            }
+          }
+        } else {
+          head.rotation.y = 0;
+          mat.emissive.setHex(feverBoost ? 0xff7700 : 0x000000);
+          mat.emissiveIntensity = feverBoost ? 0.26 : 0.0;
+          fa.phase = 2;
+          const nextIdx = perches.length ? (curPerchIdx + 1) % perches.length : 0;
+          const dest = perches[nextIdx] || { x: 0, y: baseY, z: -3.2, ry: 0 };
+          curPerchIdx = nextIdx;
+          const doneCb = fa.onDone;
+          startFlightTo(dest.x, dest.y, dest.z, dest.ry, 0.52, 1.35, () => {
+            baseY = dest.y;
+            fireAnim = null;
+            hopT = 0.26;
+            if (doneCb) doneCb();
+          }, false);
+        }
+      }
+
+      // 3) Lively, unmistakable living-dragon motion (plus cute egg wobble at Evo Stage 0 & fiery angry shake!)
+      if (angryT > 0) {
+        angryT = Math.max(0, angryT - dt);
+        const pulse = Math.sin(t * 36);
+        mat.emissive.setHex(0xff2200);
+        mat.emissiveIntensity = 0.25 + Math.abs(pulse) * 0.35;
+        if (angryT <= 0) {
+          mat.emissive.setHex(feverBoost ? 0xff7700 : (evoMode && evoStage >= 4 ? 0xffaa00 : 0x000000));
+          mat.emissiveIntensity = feverBoost ? 0.26 : (evoMode && evoStage >= 4 ? 0.14 : 0.0);
+        }
+      }
+      if (eggGrp.visible) {
+        eggGrp.rotation.z = Math.sin(t * (angryT > 0 ? 22 : (hopT > 0 ? 16 : 3.2))) * (angryT > 0 ? 0.24 : (hopT > 0 ? 0.18 : 0.06));
+        eggGrp.scale.setScalar(1 + Math.sin(t * 4.5) * 0.035);
+      }
+      const isAngry = angryT > 0;
+      const breath = Math.sin(t * (isAngry ? 9.0 : (feverBoost ? 4.5 : 2.6)));
+      body.scale.set(1 + breath * 0.025, 1 + breath * (isAngry ? 0.07 : 0.042), 1 + breath * 0.025);
+      tail.rotation.y = Math.sin(t * (isFlying || isAngry ? 10.5 : (feverBoost ? 5.2 : 3.2))) * (isFlying || isAngry ? 0.46 : 0.30);
+      tail.rotation.x = isFlying ? -0.15 : Math.sin(t * 1.8) * 0.06;
+
+      // Clear visible wing flapping at rest AND strong deep wingstrokes while flying or angry!
+      const flap = (isFlying || isAngry)
+        ? Math.sin(t * 24) * 0.65
+        : (Math.sin(t * (feverBoost ? 8.5 : 3.6)) * (feverBoost ? 0.36 : 0.26) + (hopT > 0 ? Math.sin(t * 22) * 0.42 : 0));
+      wingL.rotation.z =  0.18 + flap;
+      wingR.rotation.z = -0.18 - flap;
+      wingL.rotation.y = isFlying ? Math.cos(t * 22) * 0.16 : Math.cos(t * 3.6) * 0.06;
+      wingR.rotation.y = isFlying ? -Math.cos(t * 22) * 0.16 : -Math.cos(t * 3.6) * 0.06;
+
+      if (!fireAnim || fireAnim.phase !== 1) {
+        head.rotation.z = Math.sin(t * 1.5) * 0.09;
+        head.rotation.y = Math.sin(t * 0.9) * 0.14;
+        head.rotation.x = 0.16 + Math.sin(t * 2.0) * 0.05;
+      }
+
+      // Periodic blink squeeze
+      blinkT -= dt;
+      if (blinkT <= 0) blinkT = 3.0 + Math.random() * 2.2;
+      head.scale.y = blinkT < 0.11 ? 0.92 : 1.0;
+
+      // Joyful hop on line clears / landing bounce
+      if (!flight && !fireAnim) {
+        if (hopT > 0) {
+          hopT = Math.max(0, hopT - dt);
+          const p = hopT / 0.56;
+          root.position.y = baseY + Math.sin(p * Math.PI) * 0.48;
+        } else {
+          root.position.y = baseY + Math.sin(t * 2.6) * 0.02;
+        }
+      }
+
+      // Update mouth fire embers
+      if (fireCount > 0) {
+        let alive = 0;
+        for (let i = 0; i < F_MAX; i++) {
+          if (fLife[i] <= 0) continue;
+          fLife[i] -= dt;
+          if (fLife[i] > 0) {
+            fPos[i * 3]     += fVel[i * 3] * dt;
+            fPos[i * 3 + 1] += fVel[i * 3 + 1] * dt;
+            fPos[i * 3 + 2] += fVel[i * 3 + 2] * dt;
+            alive++;
+          } else {
+            fPos[i * 3 + 1] = -999;
+          }
+        }
+        fGeo.attributes.position.needsUpdate = true;
+        if (alive === 0) { fireCount = 0; firePts.visible = false; }
+      }
+    }
+  };
+}

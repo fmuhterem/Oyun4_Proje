@@ -1,98 +1,86 @@
 {
-  "version": 1,
+  "version": 2,
   "themes": [
     {
       "id": "varsayilan_acik_mavi",
-      "ad": "Varsayılan Açık Mavi",
-      "adEn": "Default Sky Blue",
-      "onizleme": "#8ecbff",
+      "ad": "Gökyüzü Mavisi",
+      "adEn": "Sky Blue",
+      "onizleme": "linear-gradient(180deg,#99c6ff,#badbff,#85b8fc)",
       "erisim": "free",
       "katmanlar": [
-        { "dosya": null, "derinlik": 0, "gradient": "radial-gradient(ellipse 70% 52% at 50% 44%, rgba(255,255,255,0.55) 0%, rgba(255,255,255,0) 70%), linear-gradient(180deg,#dcf2ff 0%,#b7ddff 40%,#93c8f7 75%,#7fb0ef 100%)" }
+        { "dosya": null, "derinlik": 0, "gradient": "radial-gradient(ellipse 78% 52% at 50% 34%, #dceeff 0%, rgba(220,238,255,0) 70%), linear-gradient(180deg, #99c6ff 0%, #badbff 48%, #85b8fc 100%)" }
       ]
     },
     {
       "id": "ejderha_dagi_magarasi",
-      "ad": "Ejderha Dağı Mağarası",
-      "adEn": "Dragon Mountain Cave",
-      "onizleme": "#3b2a55",
+      "ad": "Kraliyet Moru",
+      "adEn": "Royal Violet",
+      "onizleme": "linear-gradient(180deg,#39267a,#583cb8,#231854)",
       "erisim": "rent",
       "kiraSureMs": 10800000,
       "kiraLimitMs": 86400000,
       "iapProductId": "com.rocketblock.bg_dragon_cave",
       "katmanlar": [
-        { "dosya": "sky.webp", "derinlik": 0 },
-        { "dosya": "mid.webp", "derinlik": 1 },
-        { "dosya": "fg.webp", "derinlik": 2 }
+        { "dosya": null, "derinlik": 0, "gradient": "radial-gradient(ellipse 78% 52% at 50% 34%, #7a58e6 0%, rgba(122,88,230,0) 70%), linear-gradient(180deg, #32216e 0%, #4b33a0 50%, #21164e 100%)" }
       ]
     },
     {
       "id": "zumrut_ova",
-      "ad": "Zümrüt Ova",
-      "adEn": "Emerald Meadow",
-      "onizleme": "#7ed491",
+      "ad": "Zümrüt Nane",
+      "adEn": "Emerald Mint",
+      "onizleme": "linear-gradient(180deg,#5fd39b,#8ce8bc,#42b87f)",
       "erisim": "rent",
       "kiraSureMs": 10800000,
       "kiraLimitMs": 86400000,
       "iapProductId": "com.rocketblock.bg_emerald_meadow",
       "katmanlar": [
-        { "dosya": "sky.webp", "derinlik": 0 },
-        { "dosya": "mid.webp", "derinlik": 1 },
-        { "dosya": "fg.webp", "derinlik": 2 }
+        { "dosya": null, "derinlik": 0, "gradient": "radial-gradient(ellipse 78% 52% at 50% 34%, #c0f7da 0%, rgba(192,247,218,0) 70%), linear-gradient(180deg, #5fd39b 0%, #8be6b8 50%, #42b87f 100%)" }
       ]
     },
     {
       "id": "volkan_kalbi",
-      "ad": "Volkan Kalbi",
-      "adEn": "Volcano Heart",
-      "onizleme": "#ff7a4d",
+      "ad": "Sıcak Mercan",
+      "adEn": "Warm Sunset",
+      "onizleme": "linear-gradient(180deg,#ff7f59,#ffa36b,#e65c4f)",
       "erisim": "rent",
       "kiraSureMs": 10800000,
       "kiraLimitMs": 86400000,
       "iapProductId": "com.rocketblock.bg_volcano_heart",
       "katmanlar": [
-        { "dosya": "sky.webp", "derinlik": 0 },
-        { "dosya": "mid.webp", "derinlik": 1 },
-        { "dosya": "fg.webp", "derinlik": 2 }
+        { "dosya": null, "derinlik": 0, "gradient": "radial-gradient(ellipse 78% 52% at 50% 34%, #ffd4ad 0%, rgba(255,212,173,0) 70%), linear-gradient(180deg, #ff7f59 0%, #ffa36b 50%, #e65c4f 100%)" }
       ]
     },
     {
       "id": "karli_zirve",
-      "ad": "Kararlı Zirve",
-      "adEn": "Snowy Summit",
-      "onizleme": "#cfe8ff",
+      "ad": "Derin Okyanus",
+      "adEn": "Deep Ocean",
+      "onizleme": "linear-gradient(180deg,#1f7be0,#44a6ff,#1456ab)",
       "erisim": "rent",
       "kiraSureMs": 10800000,
       "kiraLimitMs": 86400000,
       "iapProductId": "com.rocketblock.bg_snowy_summit",
       "katmanlar": [
-        { "dosya": "sky.webp", "derinlik": 0 },
-        { "dosya": "mid.webp", "derinlik": 1 },
-        { "dosya": "fg.webp", "derinlik": 2 }
+        { "dosya": null, "derinlik": 0, "gradient": "radial-gradient(ellipse 78% 52% at 50% 34%, #8ad9ff 0%, rgba(138,217,255,0) 70%), linear-gradient(180deg, #1b78d6 0%, #3da2f7 50%, #1256ab 100%)" }
       ]
     },
     {
       "id": "bulut_adalari",
-      "ad": "Bulut Adaları",
-      "adEn": "Cloud Isles",
-      "onizleme": "#ffd9ec",
+      "ad": "Pembe Şeftali",
+      "adEn": "Rose Peach",
+      "onizleme": "linear-gradient(180deg,#ff9bc9,#ffc6df,#f07ab5)",
       "erisim": "rent",
       "kiraSureMs": 10800000,
       "kiraLimitMs": 86400000,
       "iapProductId": "com.rocketblock.bg_cloud_isles",
       "katmanlar": [
-        { "dosya": "sky.webp", "derinlik": 0 },
-        { "dosya": "mid.webp", "derinlik": 1 },
-        { "dosya": "fg.webp", "derinlik": 2 }
+        { "dosya": null, "derinlik": 0, "gradient": "radial-gradient(ellipse 78% 52% at 50% 34%, #ffe3f2 0%, rgba(255,227,242,0) 70%), linear-gradient(180deg, #ff99c8 0%, #ffc2dc 50%, #f07ab5 100%)" }
       ]
     }
   ],
   "bundle": {
-    "id": "bg_bundle",
-    "ad": "Tüm Arka Planlar Paketi",
-    "adEn": "All Backgrounds Pack",
-    "onizleme": "#a78bfa",
-    "erisim": "iap",
+    "id": "bg_bundle_all",
+    "ad": "Tüm Renkler Paketi",
+    "adEn": "All Colors Pack",
     "iapProductId": "com.rocketblock.bg_bundle_all"
   }
 }
