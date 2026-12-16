@@ -153,5 +153,9 @@
   "linesLabel": "Satır",
   "earnedGoldLabel": "Kazanılan",
   "continueOfferDesc": "Reklam izle, 3 satır temizlensin ve devam et!",
-  "continuePackDesc": "4 satır aç + Çekiç, Döndür ve Pençe!"
+  "continuePackDesc": "4 satır aç + Çekiç, Döndür ve Pençe!",
+  "goContinueTitle": "Devam Et",
+  "doubleCoinsAd": "Altını 2x yap (reklam)",
+  "goPackCta": "Mağazada Aç",
+  "goAdSubShort": "Reklam izle → 3 satır temizlenir"
 }

@@ -153,5 +153,9 @@
   "linesLabel": "Reihen",
   "earnedGoldLabel": "Erhalten",
   "continueOfferDesc": "Werbung ansehen, 3 Reihen leeren & weiterspielen!",
-  "continuePackDesc": "4 Reihen + Hammer, Drehen & Klaue!"
+  "continuePackDesc": "4 Reihen + Hammer, Drehen & Klaue!",
+  "goContinueTitle": "Fortsetzen",
+  "doubleCoinsAd": "Gold verdoppeln (Werbung)",
+  "goPackCta": "Im Shop öffnen",
+  "goAdSubShort": "Werbung → 3 Reihen frei"
 }

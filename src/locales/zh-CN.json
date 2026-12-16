@@ -153,5 +153,9 @@
   "linesLabel": "消除行",
   "earnedGoldLabel": "获得",
   "continueOfferDesc": "观看广告清除3行并继续游戏！",
-  "continuePackDesc": "清除4行 + 锤子、旋转和龙爪！"
+  "continuePackDesc": "清除4行 + 锤子、旋转和龙爪！",
+  "goContinueTitle": "",
+  "doubleCoinsAd": "（）",
+  "goPackCta": "",
+  "goAdSubShort": " → 3"
 }

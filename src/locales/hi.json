@@ -153,5 +153,9 @@
   "linesLabel": "पंक्तियाँ",
   "earnedGoldLabel": "अर्जित",
   "continueOfferDesc": "3 पंक्तियाँ साफ़ करने के लिए विज्ञापन देखें!",
-  "continuePackDesc": "4 पंक्तियाँ + हथौड़ा, घुमाना और पंजा!"
+  "continuePackDesc": "4 पंक्तियाँ + हथौड़ा, घुमाना और पंजा!",
+  "goContinueTitle": "जारी रखें",
+  "doubleCoinsAd": "गोल्ड दोगुना (विज्ञापन)",
+  "goPackCta": "शॉप में खोलें",
+  "goAdSubShort": "विज्ञापन → 3 पंक्तियाँ"
 }

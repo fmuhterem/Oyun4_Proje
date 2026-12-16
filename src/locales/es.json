@@ -153,5 +153,9 @@
   "linesLabel": "Líneas",
   "earnedGoldLabel": "Ganado",
   "continueOfferDesc": "Mira un anuncio para limpiar 3 filas.",
-  "continuePackDesc": "Limpia 4 filas + Martillo, Girar y Garra."
+  "continuePackDesc": "Limpia 4 filas + Martillo, Girar y Garra.",
+  "goContinueTitle": "Continuar",
+  "doubleCoinsAd": "Duplicar oro (anuncio)",
+  "goPackCta": "Abrir en la tienda",
+  "goAdSubShort": "Anuncio → 3 filas libres"
 }

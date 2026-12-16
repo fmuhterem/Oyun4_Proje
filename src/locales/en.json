@@ -153,5 +153,9 @@
   "linesLabel": "Lines",
   "earnedGoldLabel": "Earned",
   "continueOfferDesc": "Watch an ad to clear 3 rows & keep playing!",
-  "continuePackDesc": "Clear 4 rows + Hammer, Rotate & Claw!"
+  "continuePackDesc": "Clear 4 rows + Hammer, Rotate & Claw!",
+  "goContinueTitle": "Continue",
+  "doubleCoinsAd": "Double Gold (ad)",
+  "goPackCta": "Open in Shop",
+  "goAdSubShort": "Watch ad → 3 rows cleared"
 }

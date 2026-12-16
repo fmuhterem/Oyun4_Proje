@@ -2889,6 +2889,7 @@ function showMenu(){
   cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
   hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner();
   state = "menu"; paused = false;
+  voxelDragon.setSad(false);
   boardAPI.setMenuMode(true);
   for (let i = 0; i < 3; i++) clearTrayObj(i);
   updateDangerState(false);
@@ -2935,6 +2936,7 @@ function startGame(){
   skinId = getBlockSkin();
   applyBoardSkinMaterials();
   state = "playing"; paused = false;
+  voxelDragon.setSad(false);
   score = 0; combo = 0;
   resetFever();
   hammerBusy = false; trayBusy = false; rotateAnimating = false;
@@ -2975,6 +2977,7 @@ function resumeFromContinue(rowsToClear, grantBoosters){
   ScreenMgr.close("gameOverOverlay");
   state = "playing";
   paused = false;
+  voxelDragon.setSad(false);
   clearBottomRows(rowsToClear);
   if (grantBoosters) {
     addBooster("hammer", 1);
@@ -3093,14 +3096,12 @@ safeClick($("btnGoContinueAd"), async () => {
     toast(t("notReady"));
   }
 });
-safeClick($("btnGoContinueBuy"), async () => {
-  const ok = await iap.buy("continue_pack");
-  if (ok) {
-    ev.offerAccepted("gameover_continue", "iap");
-    resumeFromContinue(4, true);
-  } else {
-    toast(iap._lastError || t("notReady"));
-  }
+// İkincil teklif şeridi: tek dokunuşla mağazada başlangıç paketini öne çıkarır
+safeClick($("goPackStrip"), () => {
+  sfx.select();
+  openShop("boosters");
+  const sc = $("starterShopCard");
+  if (sc) { sc.style.display = ""; sc.scrollIntoView({ block: "center", behavior: "smooth" }); sc.classList.add("attention"); setTimeout(() => sc.classList.remove("attention"), 1600); }
 });
 safeClick($("btnGoDoubleCoins"), async () => {
   if (doubleCoinUsed) return;
@@ -3205,26 +3206,8 @@ function gameOver(){
   // Item 4: Slow, balanced run gold (~20-60 per game, optional x2 via rewarded ad!)
   runCoinsEarned = calcRunGold(score, runLinesCleared, maxComboRun);
   if (runCoinsEarned > 0) addGold(runCoinsEarned);
-  const runGoldEl = $("go_runGold");
-  if (runGoldEl) runGoldEl.textContent = runCoinsEarned > 0 ? `🪙 +${runCoinsEarned}` : "";
-  // Evolution Mode growth summary
-  const evoEl = $("go_evoSummary");
-  if (evoEl) {
-    if ((save.gameMode || "endless") === "evo") {
-      const e = ensureEvo();
-      const st = EVO_STAGES[Math.min(e.stage, EVO_STAGES.length - 1)];
-      evoEl.style.display = "block";
-      evoEl.textContent = `${st.icon} ${getLang() === "tr" ? st.nameTr : st.nameEn} · +${runEvoXp} XP`;
-    } else {
-      evoEl.style.display = "none";
-    }
-  }
-  // Item 9: lines cleared + earned gold stats row
-  const linesEl = $("go_linesStat");
-  if (linesEl) linesEl.textContent = `🧱 ${t("linesLabel")}: ${runLinesCleared}`;
-  if ($("goAdTitle")) $("goAdTitle").textContent = t("continueOfferDesc");
-  if ($("goPackTitle")) $("goPackTitle").textContent = t("continuePack");
-  if ($("goPackSub")) $("goPackSub").textContent = t("continuePackDesc");
+  if ($("goAdTitle")) $("goAdTitle").textContent = t("goContinueTitle");
+  if ($("goAdSub")) $("goAdSub").textContent = t("goAdSubShort");
   const adReady = ads.isRewardedReady();
   const cAd = $("btnGoContinueAd");
   const adCard = $("goOfferContinueAd");
@@ -3233,11 +3216,19 @@ function gameOver(){
     cAd.disabled = !adReady;
     cAd.textContent = adReady ? `▶ ${t("watchAd")}` : `▶ ${t("notReady")}`;
   }
-  const cpSt = iap.getPriceState("continue_pack");
-  const cBuy = $("btnGoContinueBuy");
-  if (cBuy) {
-    cBuy.disabled = !cpSt.ready;
-    cBuy.textContent = cpSt.ready ? `💎 ${cpSt.text}` : "💎 ...";
+  // İkincil teklif şeridi: sadece başlangıç paketi alınmamışsa VE son 3 oyunda gösterilmediyse
+  const strip = $("goPackStrip");
+  if (strip) {
+    const lastShown = save.goPackShownGame ?? -999;
+    const showPack = !save.starterBought && (save.gamesPlayed - lastShown) >= 3;
+    strip.style.display = showPack ? "" : "none";
+    if (showPack) {
+      save.goPackShownGame = save.gamesPlayed;
+      const pst = iap.getPriceState("starter");
+      if ($("goPackName")) $("goPackName").textContent = t("starterName");
+      if ($("goPackPrice")) $("goPackPrice").textContent = pst.ready ? pst.text : "…";
+      strip.title = t("goPackCta");
+    }
   }
   const dBtn = $("btnGoDoubleCoins");
   if (dBtn) {
@@ -3245,16 +3236,22 @@ function gameOver(){
     dBtn.disabled = doubleCoinUsed || !adReady;
     dBtn.textContent = doubleCoinUsed
       ? `✔ +${runCoinsEarned} 🪙`
-      : (adReady ? `▶ ${t("doubleCoins")} (+${runCoinsEarned} 🪙)` : `▶ ${t("notReady")}`);
+      : (adReady ? `▶ ${t("doubleCoinsAd")} (+${fmtNum(runCoinsEarned)} 🪙)` : `▶ ${t("notReady")}`);
   }
   persist(true); // Item 1: game-over is a critical event — flush immediately
   ev.gameOver && setTimeout(() => ev.gameOver(score, best), 0);
   $("go_title").textContent = t("gameOver");
-  $("go_best").textContent = `${t("best")}: ${fmtNum(best)}`;
+  const isRecord = isBest && score > 0;
+  $("go_best").textContent = runCoinsEarned > 0
+    ? `${t("best")}: ${fmtNum(best)} · 🪙 +${fmtNum(runCoinsEarned)}`
+    : `${t("best")}: ${fmtNum(best)}`;
   $("go_new").textContent = `★ ${t("newRecord")} ★`;
-  $("go_new").classList.toggle("show", isBest && score > 0);
+  $("go_new").classList.toggle("show", isRecord);
+  const scoreCard = $("goScoreCard");
+  if (scoreCard) scoreCard.classList.toggle("record", isRecord);
+  voxelDragon.setSad(true); // sakin/üzgün ejderha pozu (3D sahne, küçük ikon başlık yanında)
   drawGameOverSnap();
-  animateGoScore(score, isBest && score > 0);
+  animateGoScore(score, isRecord);
   dailyUI.refreshAdFreeBadges();
   setTimeout(() => ScreenMgr.open("gameOverOverlay", { force: true }), 220);
 }
@@ -3851,7 +3848,7 @@ const HOME_MENU_ROUTES = [
 for (const r of HOME_MENU_ROUTES) safeClick($(r.id), r.action);
 console.log("[ROUTES] " + HOME_MENU_ROUTES.map(r => `${r.id}->${r.target}`).join(" | "));
 
-safeClick($("btnGoShop"), () => { sfx.select(); openShop("boosters"); });
+// (btnGoShop kaldırıldı — lose ekranı sadeleştirildi, paket şeridi mağazayı açıyor)
 safeClick($("btnShopBack"), closeShop);
 safeClick($("btnSkinClose"), closeSkinModal);
 safeClick($("btnBgClose"), closeBgModal);

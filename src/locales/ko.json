@@ -153,5 +153,9 @@
   "linesLabel": "줄",
   "earnedGoldLabel": "획득",
   "continueOfferDesc": "광고를 보고 3줄을 비우고 계속하세요!",
-  "continuePackDesc": "4줄 제거 + 망치, 회전, 발톱!"
+  "continuePackDesc": "4줄 제거 + 망치, 회전, 발톱!",
+  "goContinueTitle": "계속",
+  "doubleCoinsAd": "골드 2배 (광고)",
+  "goPackCta": "상점에서 열기",
+  "goAdSubShort": "광고 → 3줄 제거"
 }

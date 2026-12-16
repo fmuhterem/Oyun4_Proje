@@ -153,5 +153,9 @@
   "linesLabel": "Lignes",
   "earnedGoldLabel": "Gagné",
   "continueOfferDesc": "Regardez une pub pour effacer 3 lignes.",
-  "continuePackDesc": "Efface 4 lignes + Marteau, Pivoter, Griffe."
+  "continuePackDesc": "Efface 4 lignes + Marteau, Pivoter, Griffe.",
+  "goContinueTitle": "Continuer",
+  "doubleCoinsAd": "Doubler l'or (pub)",
+  "goPackCta": "Ouvrir dans la boutique",
+  "goAdSubShort": "Pub → 3 rangées effacées"
 }
