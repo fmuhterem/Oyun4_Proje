@@ -13,14 +13,17 @@ import {
 } from "./world.js";
 import { makePieceMesh, makeBlockMesh, makeRocketBlock, setRocketBlockSkin, getMergedPieceGeo, SKIN_LIST } from "./pieces.js";
 import { createVoxelDragon } from "./dragon_voxel.js";
+import { createDragonHouse } from "./dragon_house.js";
+import { sanitizeHouseName } from "./profanity.js";
+import { shareScoreCard } from "./share_card.js";
 import {
   SIZE, SHAPES, BLOCK_COLORS, makeTray, makeSmartTray, findBestHintMove, rotateCells, dims, emptyGrid, canPlace,
   hasAnyMove, anyFit, canFitIfRotated, findClears, scoreFor, crush3x3, clearRandom, isGridEmpty, gridDangerLevel
 } from "./blocks.js";
 import {
   save, persist, resetSave, load as loadSave, addGold, addBooster, useBooster, addFreeBoosterCapped,
-  BOOSTER_IDS, ECONOMY, DRAGON_SKINS, getActiveSkin, isSkinOwned, unlockSkin, selectSkin,
-  rentSkin, clearRentedSkin, getBlockSkin, isBlockSkinOwned, unlockBlockSkin,
+  BOOSTER_IDS, ECONOMY, DRAGON_SKINS, getActiveSkin, isSkinOwned, isSkinPermOwned, unlockSkin, selectSkin,
+  rentSkin, clearRentedSkin, getBlockSkin, isBlockSkinOwned, isBlockSkinPermOwned, unlockBlockSkin,
   selectBlockSkin, rentBlockSkin, clearRentedBlockSkin, unlockBlockSkinWithVouchers,
   fillPiggy, smashPiggy, ads, iap,
   bgThemeOwned, bgThemeRentInfo, bgThemeMeta, rentBgTheme, ownBgTheme,
@@ -29,6 +32,8 @@ import {
   selectBoardTheme, activeBoardThemeId, rentInfo, rentUsedToday,
   canClaimDailyLogin, claimDailyLoginReward, hasAnyDailyNotification,
   getBoosterAdState, addFeatureViaAd, calcRunGold, buyDragonFeedWithGold, openMysteryChestWithGold,
+  getMysteryChestOdds, buyGoldCosmetic, toggleEquipGoldCosmetic, getUnlockedFxIds, toggleFavoriteFx, getActiveFxPool,
+  getLevelTargetScore, completeLevelModeStage,
   EVO_STAGES, ensureEvo, feedDragonEvo
 } from "./save.js";
 import { createDailyController } from "./daily_ui.js";
@@ -126,20 +131,31 @@ let trayBusy = false;
 const hammerSquash = { r: -1, c: -1, sxz: 1, sy: 1 };
 const BOARD_Z = 0.0, BOARD_Y = 0.32;
 boardAPI.group.position.set(0, BOARD_Y, BOARD_Z);
-// Procedural Voxel LEGO Dragon perched directly ON TOP of the gold frame rails + full 360° aerial roaming!
+// Item 1 & 3: Toy-Brick Dragon Lair-Tower behind top rail (open arch, no door, < 2.5k tris, theme-harmonized + crisp sign!)
+const halfB_Init = (SIZE * CELL) * 0.5;
+const dragonHouse = createDragonHouse(scene, BOARD_Y, BOARD_Z, halfB_Init);
+console.log(`[HOUSE] triangles=${dragonHouse.triCount} drawCalls=2`);
+
+// Procedural Voxel LEGO Dragon perched on safe frame rails & house roof + explicit 5-state FSM!
 const voxelDragon = createVoxelDragon(scene);
 voxelDragon.group.scale.setScalar(0.92);
 {
-  const halfB = (SIZE * CELL) * 0.5;
+  const halfB = halfB_Init;
   const railZ = halfB + CELL * 0.36;
   const railX = halfB + CELL * 0.36;
   const perchY = BOARD_Y + 0.24;
+  voxelDragon.setHouseConfig({
+    inside: dragonHouse.insidePos,
+    entrance: dragonHouse.entrancePos,
+    roof: dragonHouse.roofPos
+  });
   voxelDragon.setPerches([
-    { x: -1.85, y: perchY, z: -railZ, ry:  0.22 }, // Top-left gold rail
-    { x:  0.00, y: perchY, z: -railZ, ry:  0.00 }, // Top-center gold rail (start)
-    { x:  1.85, y: perchY, z: -railZ, ry: -0.22 }, // Top-right gold rail
-    { x: -railX, y: perchY, z: -1.10, ry:  1.28 }, // Left-upper gold rail
-    { x:  railX, y: perchY, z: -1.10, ry: -1.28 }  // Right-upper gold rail
+    { x: -1.65, y: perchY, z: -railZ, ry:  0.22 }, // Top-left gold rail (safe inside portrait edges!)
+    { x:  0.00, y: perchY, z: -railZ, ry:  0.00 }, // Top-center gold rail (in front of arch)
+    { x:  1.65, y: perchY, z: -railZ, ry: -0.22 }, // Top-right gold rail
+    { x: -1.65, y: perchY + 0.12, z: -railZ - 0.55, ry:  0.45 }, // Left lair terrace
+    { x:  1.65, y: perchY + 0.12, z: -railZ - 0.55, ry: -0.45 }, // Right lair terrace
+    { x: dragonHouse.roofPos.x, y: dragonHouse.roofPos.y, z: dragonHouse.roofPos.z, ry: 0.00 } // House turret roof perch!
   ], 1);
 }
 
@@ -195,22 +211,23 @@ function fitToScreen(dur = 0.01){
   const { w, h } = getViewportSize();
   const aspect = Math.max(0.25, w / Math.max(1, h));
   const b = boardAPI.bounds;
-  // Measure actual top HUD (including notch / safe-area inset) & bottom zone heights
+  // Measure actual top HUD (including notch / safe-area inset + fever/level bar!) & bottom zone heights
   const isMenu = camMode === "menu";
   const barRect = $("hud")?.querySelector(".bar")?.getBoundingClientRect();
-  const topPx = isMenu ? Math.max(124, h * 0.17) : Math.max(54, barRect ? barRect.bottom + 4 : 54);
-  const botPx = isMenu ? Math.max(200, h * 0.30) : 96;
-  const usableHFrac = Math.max(0.36, (h - topPx - botPx) / Math.max(1, h));
+  const extraTop = isMenu ? 0 : ((save.gameMode === "levels" || save.gameMode === "evo") ? 46 : 24);
+  const topPx = isMenu ? Math.max(128, h * 0.18) : Math.max(76, (barRect ? barRect.bottom : 50) + extraTop);
+  const botPx = isMenu ? Math.max(210, h * 0.31) : 96;
+  const usableHFrac = Math.max(0.34, (h - topPx - botPx) / Math.max(1, h));
   const usableCenterFrac = (topPx + (h - topPx - botPx) * 0.5) / Math.max(1, h); // 0=top, 1=bottom
   const ndcShiftY = (0.5 - usableCenterFrac) * 2; // positive when usable center is above screen center
 
-  // Combined world half-width & projected half-height along camera view
+  // Combined world half-width & projected half-height (INCLUDES Dragon House top/back so it NEVER touches HUD/fever bar!)
   const halfW = b.halfW;
-  const minZ = b.minZ;
-  const maxZ = isMenu ? (b.halfW + 0.5) : b.maxZ;
+  const minZ = Math.min(b.minZ, dragonHouse.minZ - BOARD_Z - 0.55);
+  const maxZ = isMenu ? (b.halfW + 0.45) : b.maxZ;
   const zMid = (minZ + maxZ) * 0.5 + BOARD_Z;
   const halfZ = (maxZ - minZ) * 0.5;
-  const projHalfH = halfZ * CAM_DIR.y + (isMenu ? 0.95 : 0.42);
+  const projHalfH = halfZ * CAM_DIR.y + (isMenu ? 1.05 : 0.72);
 
   const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   // Target ~95% width on portrait phones, and fit strictly inside usableHFrac vertically (works on 16:9, 20:9, tablet, landscape!)
@@ -625,13 +642,15 @@ const clearFxStats = CLEAR_FX_LIST.map(f => ({ id: f.id, name: f.name, frames: 0
 
 function pickClearStyle(){
   if (FORCED_CLEAR_FX >= 0) return FORCED_CLEAR_FX;
-  const pool = [];
-  for (let i = 0; i < CLEAR_FX_LIST.length; i++) {
-    if (!recentClearStyles.includes(i)) pool.push(i);
-  }
-  const s = pool.length ? pool[(Math.random() * pool.length) | 0] : ((Math.random() * CLEAR_FX_LIST.length) | 0);
+  // Item 5c: Respect unlocked explosion FX packs & player's Favorite FX selection (no repeat of last 5 when possible!)
+  const allowedIds = getActiveFxPool();
+  const allowedIdxs = allowedIds.map(id => id - 1).filter(i => i >= 0 && i < CLEAR_FX_LIST.length);
+  const base = allowedIdxs.length ? allowedIdxs : CLEAR_FX_LIST.map((_, i) => i);
+  const fresh = base.filter(i => !recentClearStyles.includes(i));
+  const pool = fresh.length ? fresh : base;
+  const s = pool[(Math.random() * pool.length) | 0];
   recentClearStyles.push(s);
-  if (recentClearStyles.length > 5) recentClearStyles.shift();
+  if (recentClearStyles.length > Math.min(5, Math.max(1, base.length - 1))) recentClearStyles.shift();
   return s;
 }
 
@@ -960,7 +979,7 @@ function addFeverCharge(amount){
     feverVal = 0;
     feverTimer = FEVER_DUR;
     voxelDragon.setFever(true);
-    voxelDragon.celebrate();
+    voxelDragon.wakeFromHouse(true);
     showComboBanner("🔥 FEVER x2!");
     cameraShake(0.42);
     sfx.coin();
@@ -1294,6 +1313,7 @@ function afterPlacement(placedCount){
       const res = feedDragonEvo(linesCleared, isCombo);
       runEvoLines += linesCleared;
       runEvoXp += res.xpGained;
+      voxelDragon.wakeFromHouse(true);
       voxelDragon.eatFeed(rocketParticles);
       if (res.leveledUp) {
         sfx.perfect();
@@ -1304,7 +1324,7 @@ function afterPlacement(placedCount){
         updateEvoHUD();
       }
     } else if (!isGridEmpty(grid)) {
-      voxelDragon.celebrate();
+      voxelDragon.wakeFromHouse(true);
     }
     ev.lineClearRocket && setTimeout(() => ev.lineClearRocket(linesCleared, combo, score), 0);
   } else {
@@ -1314,6 +1334,8 @@ function afterPlacement(placedCount){
     syncBoardBridges();
   }
   updateHUD();
+  updateLevelHUD();
+  if (checkLevelModeWin()) return;
   updateDangerState(clearN > 0);
   updateTrayPlaceability();
   hideSpaceOffer();
@@ -2816,6 +2838,8 @@ const ScreenMgr = {
     }
   },
   closeAll(noLock = false){
+    if (preview && preview.isActive()) preview.stop();
+    if (app) app.classList.remove("preview-top");
     document.querySelectorAll(".overlay").forEach(o => o.classList.remove("show"));
     this.stack.length = 0;
     if (!noLock) this.lock(350);
@@ -2945,6 +2969,7 @@ function startGame(){
   skinId = getBlockSkin();
   applyBoardSkinMaterials();
   state = "playing"; paused = false;
+  levelClearShown = false;
   voxelDragon.setSad(false);
   score = 0; combo = 0;
   resetFever();
@@ -2959,11 +2984,17 @@ function startGame(){
   ScreenMgr.closeAll(true);
   $("hud").style.display = "block";
   applyEvoDragonVisual();
+  syncDragonHouseVisuals();
+  updateLevelHUD();
   updateDangerState(false);
   updateHUD();
   refreshBoosterStates();
   camMode = "game";
   fitToScreen(0.01);
+  // Item 2: Dragon exits cleanly from its open-arch house when a new game starts!
+  if ((save.gameMode || "endless") !== "evo" || (ensureEvo().stage > 0)) {
+    voxelDragon.startFromHouse();
+  }
   ev.gameStart && setTimeout(() => ev.gameStart(), 0);
   if (typeof location !== "undefined" && location.search.includes("playable=1")) {
     const pb = $("playableBanner");
@@ -3259,6 +3290,17 @@ function gameOver(){
     : `${t("best")}: ${fmtNum(best)}`;
   $("go_new").textContent = `★ ${t("newRecord")} ★`;
   $("go_new").classList.toggle("show", isRecord);
+  const bPill = $("goBadgePill");
+  if (bPill) {
+    const bId = save.badgeEquipped && save.badgeEquipped !== "none" ? save.badgeEquipped : "";
+    const bDef = bId ? (ECONOMY.goldSinks?.badges || []).find(x => x.id === bId) : null;
+    if (bDef) {
+      bPill.textContent = `${bDef.icon} ${t(bDef.id)}`;
+      bPill.classList.add("show");
+    } else {
+      bPill.classList.remove("show");
+    }
+  }
   const scoreCard = $("goScoreCard");
   if (scoreCard) scoreCard.classList.toggle("record", isRecord);
   voxelDragon.setSad(true); // sakin/üzgün ejderha pozu (3D sahne, küçük ikon başlık yanında)
@@ -3330,12 +3372,71 @@ function animateGoScore(target, isRecord){
   }
 }
 
-// ---------------- Clean Honest 4-Tab Shop (Item 1: ZERO Gold-Booster Purchases! Item 5: Pre-built Fast Open!) ----------------
+// ---------------- Item 1, 3, 5, 10 Helpers: Dragon House Visuals, Profile Frames, Levels Mode ----------------
+function syncDragonHouseVisuals(){
+  const rawName = (save.dragonHouseName || "").trim();
+  const displayName = rawName || t("houseDefaultName");
+  dragonHouse.setSignName(displayName, isRTL());
+  dragonHouse.setDecorations(save.houseDecorEquipped || []);
+  const def = BOARD_DEFS.find(b => b.id === activeBoardThemeId()) || BOARD_DEFS[0];
+  dragonHouse.setTheme(def);
+  voxelDragon.setAccessory(save.dragonAccEquipped || "none");
+  const inp = $("inpHouseName");
+  if (inp && document.activeElement !== inp) inp.value = rawName;
+}
+function applyProfileFrameVisuals(){
+  const fr = save.profileFrameEquipped || "none";
+  const cls = fr === "frame_gold" ? "frame-gold" : (fr === "frame_ruby" ? "frame-ruby" : (fr === "frame_crystal" ? "frame-crystal" : ""));
+  for (const el of [$("scorePillTap"), $("menuBest")]) {
+    if (!el) continue;
+    el.classList.remove("frame-gold", "frame-ruby", "frame-crystal");
+    if (cls) el.classList.add(cls);
+  }
+}
+let levelClearShown = false;
+function updateLevelHUD(){
+  const bar = $("levelHudBar");
+  if (!bar) return;
+  const isLv = (save.gameMode || "endless") === "levels";
+  bar.classList.toggle("show", state === "playing" && isLv);
+  if (!isLv) return;
+  const lv = save.levelModeLevel || 1;
+  const tgt = getLevelTargetScore(lv);
+  const frac = Math.max(0, Math.min(1, score / Math.max(1, tgt)));
+  if ($("lvlHudLbl")) $("lvlHudLbl").textContent = `🎯 ${t("levelLabel", { n: lv })}`;
+  if ($("levelFill")) $("levelFill").style.transform = `scaleX(${frac.toFixed(3)})`;
+  if ($("lvlHudTxt")) $("lvlHudTxt").textContent = `${fmtNum(score)}/${fmtNum(tgt)}`;
+}
+function checkLevelModeWin(){
+  if (state !== "playing" || (save.gameMode || "endless") !== "levels" || levelClearShown) return false;
+  const lv = save.levelModeLevel || 1;
+  const tgt = getLevelTargetScore(lv);
+  if (score < tgt) return false;
+  levelClearShown = true;
+  state = "over";
+  cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
+  hideBoosterRibbon(); hideSpaceOffer();
+  const res = completeLevelModeStage();
+  sfx.perfect();
+  haptic([25, 30, 35, 30, 50], save.haptics !== false);
+  voxelDragon.celebratePerfect(rocketParticles);
+  if ($("lvlClearTitle")) $("lvlClearTitle").textContent = t("levelCleared");
+  if ($("lvlClearSub")) $("lvlClearSub").textContent = `${t("levelLabel", { n: res.clearedLevel })} · 🏆 ${fmtNum(score)}`;
+  if ($("lvlClearGold")) $("lvlClearGold").textContent = t("levelBonusGold", { g: fmtNum(res.bonusGold) });
+  if ($("btnNextLevel")) $("btnNextLevel").textContent = `▶ ${t("nextLevelBtn")} (${t("levelLabel", { n: res.nextLevel })})`;
+  window.__pendingLevelInterstitial = res.shouldShowInterstitial ? res.completedCount : 0;
+  updateHUD();
+  setTimeout(() => ScreenMgr.open("levelClearOverlay", { force: true }), 280);
+  return true;
+}
+
+// ---------------- Clean Honest 7-Tab Shop (Item 5: Dedicated Gold Shop + Item 6: Timed Chest + Zero Card Prices!) ----------------
 let preview = null;
 let previewKind = "dragon";
 let previewId = null;
 let shopTab = "boosters";
 let shopDirty = true;
+let chestOddsOpen = false;
 
 // Item 3: rewarded-ad button label reflects the REAL load state (ready / loading / failed)
 function adBtnLabel(baseKey = "watchAd", suffix = ""){
@@ -3384,10 +3485,11 @@ function renderShop(){
     tabsEl.innerHTML = "";
     const defs = [
       { id: "boosters", lbl: t("tabBoosters") },
+      { id: "goldshop", lbl: t("tabGoldShop") },
       { id: "dragon",   lbl: t("tabDragon") },
       { id: "blocks",   lbl: t("tabBlocks") },
-      { id: "bg",       lbl: t("tabBg") },
       { id: "boards",   lbl: t("tabBoards") },
+      { id: "bg",       lbl: t("tabBg") },
       { id: "packs",    lbl: t("tabPacks") }
     ];
     for (const d of defs) {
@@ -3404,6 +3506,180 @@ function renderShop(){
   if (!body) return;
   body.innerHTML = "";
 
+  if (shopTab === "goldshop") {
+    // Item 5 & 6: Dedicated "Altın Dükkanı" — Strictly Cosmetics & Progression (ZERO Boosters!), Timed Mystery Chest with % Odds & Pity!
+    const note = document.createElement("div");
+    note.style.cssText = "font-size:11px;font-weight:800;color:#d4cef2;margin:2px 0 6px;text-align:center";
+    note.textContent = t("goldShopDesc");
+    body.appendChild(note);
+
+    // 1) Item 6: Mystery Chest (Timed Skins 24-72h, Transparent % Odds, Visible Pity Counter, Gold-Only!)
+    const ch = getMysteryChestOdds();
+    const chestCard = document.createElement("div");
+    chestCard.className = "chest-card";
+    const tierName = id => ({
+      evo_xp: t("chestTierEvo"),
+      gold_refund: t("chestTierGold"),
+      block_24h: t("chestTierBlock24"),
+      bg_24h: t("chestTierBg24"),
+      board_48h: t("chestTierBoard48"),
+      dragon_72h: t("chestTierDragon72")
+    }[id] || id);
+    const oddsHtml = ch.tiers.map(x => `<div class="odds-row"><span>${tierName(x.id)}</span><b>${x.pct}%</b></div>`).join("");
+    const pityFrac = Math.min(1, ch.pity / Math.max(1, ch.pityThreshold));
+    chestCard.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <strong style="font-size:14.5px;color:#FFE04A">🧰 ${t("mysteryChestName")}</strong>
+        <button class="brick-btn brick-slate small studs-2" id="btnChestOddsTog" style="padding:4px 9px;font-size:11px">i ${t("chestOddsTitle")}</button>
+      </div>
+      <div style="font-size:11px;color:#e5e0ff;margin:4px 0">${t("chestGoldOnlyNote")}</div>
+      <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:900;color:#FFC800">
+        <span>⭐ ${t("chestPity", { cur: ch.pity, max: ch.pityThreshold })}</span>
+        <span>🪙 ${fmtNum(ch.cost)}</span>
+      </div>
+      <div class="pity-track"><div class="pity-fill" style="transform:scaleX(${pityFrac.toFixed(3)})"></div></div>
+      <div class="wheel-odds-box${chestOddsOpen ? " show" : ""}" id="chestOddsBox">${oddsHtml}</div>
+      <button class="brick-btn brick-orange studs-3" id="btnOpenMysteryChest" style="width:100%;margin-top:6px">🧰 ${t("openChest")} · 🪙 ${fmtNum(ch.cost)}</button>
+    `;
+    body.appendChild(chestCard);
+    const togBtn = chestCard.querySelector("#btnChestOddsTog");
+    safeClick(togBtn, () => {
+      chestOddsOpen = !chestOddsOpen;
+      chestCard.querySelector("#chestOddsBox")?.classList.toggle("show", chestOddsOpen);
+    });
+    const openBtn = chestCard.querySelector("#btnOpenMysteryChest");
+    openBtn.disabled = save.gold < ch.cost;
+    safeClick(openBtn, () => {
+      const res = openMysteryChestWithGold();
+      if (!res.ok) { toast(t("cantAfford")); return; }
+      sfx.coin(); updateHUD(); applyEvoDragonVisual(); renderShop();
+      const rw = res.reward;
+      if (rw.kind === "evo") toast(`🧰 +${rw.xp} XP!`);
+      else if (rw.kind === "gold") toast(`🧰 +${fmtNum(rw.gold)} 🪙!`);
+      else {
+        const lbl = rw.cat === "block" ? t("bs_" + rw.id)
+          : rw.cat === "dragon" ? t("ds_" + rw.id)
+          : rw.cat === "board" ? t("board_" + rw.id)
+          : (getBgTheme(rw.id)?.[getLang() === "tr" ? "ad" : "adEn"] || rw.id);
+        toast(`🧰 ${t("chestTimedReward", { item: lbl, h: rw.hours })}`);
+      }
+    });
+
+    const list = document.createElement("div");
+    list.className = "shop-list";
+
+    // 2) Dragon Feed (Gold -> Evo XP)
+    const feedCost = ECONOMY.goldSinks?.dragonFeedCost || 180;
+    list.appendChild(makeShopRow("🍖", t("dragonFeedName"), t("dragonFeedDesc"),
+      `🪙 ${fmtNum(feedCost)}`, "yellow", save.gold < feedCost, () => {
+        const res = buyDragonFeedWithGold();
+        if (res.ok) {
+          sfx.coin(); applyEvoDragonVisual(); updateHUD(); renderShop();
+          toast(res.leveledUp ? `🐉 ${res.info.icon} +${res.xp} XP!` : `🍖 +${res.xp} XP!`);
+        } else toast(t("cantAfford"));
+      }));
+    body.appendChild(list);
+
+    // Helper to render a cosmetic Gold section
+    const addGoldSec = (titleTxt, catKey, items, ownedArr, isEquippedFn) => {
+      const h = document.createElement("div");
+      h.className = "gold-sec-title";
+      h.textContent = titleTxt;
+      body.appendChild(h);
+      const secList = document.createElement("div");
+      secList.className = "shop-list";
+      for (const it of items) {
+        const owned = Array.isArray(ownedArr) && ownedArr.includes(it.id);
+        const eq = owned && isEquippedFn(it.id);
+        const btnLbl = owned ? (eq ? "✔ " + t("equipped") : t("equip")) : `🪙 ${fmtNum(it.price)}`;
+        const col = owned ? (eq ? "green" : "blue") : "yellow";
+        secList.appendChild(makeShopRow(it.icon, t(catKey === "houseDecor" ? "dec_" + it.id : (catKey === "dragonAccessories" ? "acc_" + it.id : it.id)), "",
+          btnLbl, col, !owned && save.gold < it.price, () => {
+            if (!owned) {
+              const r = buyGoldCosmetic(catKey, it.id);
+              if (!r.ok) { toast(t("cantAfford")); return; }
+              sfx.shopBuy();
+            } else {
+              toggleEquipGoldCosmetic(catKey, it.id);
+              sfx.select();
+            }
+            syncDragonHouseVisuals();
+            applyProfileFrameVisuals();
+            updateHUD();
+            renderShop();
+          }));
+      }
+      body.appendChild(secList);
+    };
+
+    addGoldSec(t("secHouseDecor"), "houseDecor", ECONOMY.goldSinks?.houseDecor || [], save.houseDecorOwned,
+      id => (save.houseDecorEquipped || []).includes(id));
+    addGoldSec(t("secDragonAcc"), "dragonAccessories", ECONOMY.goldSinks?.dragonAccessories || [], save.dragonAccOwned,
+      id => save.dragonAccEquipped === id);
+
+    // 3) Explosion FX Packs + Favorite FX Selector (Item 5c)
+    const fxH = document.createElement("div");
+    fxH.className = "gold-sec-title";
+    fxH.textContent = t("secFxPacks");
+    body.appendChild(fxH);
+    const fxList = document.createElement("div");
+    fxList.className = "shop-list";
+    for (const pk of (ECONOMY.goldSinks?.fxPacks || [])) {
+      const owned = (save.fxPacksOwned || []).includes(pk.id);
+      fxList.appendChild(makeShopRow(pk.icon, t(pk.id), "", owned ? "✔ " + t("owned") : `🪙 ${fmtNum(pk.price)}`,
+        owned ? "slate" : "yellow", owned || save.gold < pk.price, () => {
+          const r = buyGoldCosmetic("fxPacks", pk.id);
+          if (r.ok) { sfx.shopBuy(); updateHUD(); renderShop(); toast("✅ " + t(pk.id)); }
+          else toast(t("cantAfford"));
+        }));
+    }
+    body.appendChild(fxList);
+
+    const favBox = document.createElement("div");
+    favBox.style.cssText = "background:#171236;border:2px solid #4A4085;border-radius:13px;padding:9px;margin-top:7px;text-align:start";
+    favBox.innerHTML = `<div style="font-size:12px;font-weight:900;color:#FFE04A">⭐ ${t("favFxTitle")}</div>
+      <div style="font-size:10.5px;color:#d4cef2;margin-top:2px">${t("favFxHint")}</div>`;
+    const fxGrid = document.createElement("div");
+    fxGrid.className = "fx-grid";
+    const unlockedFx = getUnlockedFxIds();
+    const favs = save.favoriteFx || [];
+    for (const def of CLEAR_FX_LIST) {
+      const isUnl = unlockedFx.includes(def.id);
+      const isOn = isUnl && (favs.length === 0 || favs.includes(def.id));
+      const chip = document.createElement("button");
+      chip.className = "fx-chip" + (isOn ? " on" : "") + (!isUnl ? " locked" : "");
+      chip.textContent = `${isUnl ? "" : "🔒 "}#${def.id} ${def.name}`;
+      if (isUnl) safeClick(chip, () => { toggleFavoriteFx(def.id); sfx.select(); renderShop(); });
+      fxGrid.appendChild(chip);
+    }
+    favBox.appendChild(fxGrid);
+    body.appendChild(favBox);
+
+    // 4) Profile Frames & Game-Over Badges (Item 5f)
+    addGoldSec(t("secFramesBadges"), "profileFrames", ECONOMY.goldSinks?.profileFrames || [], save.profileFramesOwned,
+      id => save.profileFrameEquipped === id);
+    const bList = document.createElement("div");
+    bList.className = "shop-list";
+    for (const bg of (ECONOMY.goldSinks?.badges || [])) {
+      const owned = (save.badgesOwned || []).includes(bg.id);
+      const eq = owned && save.badgeEquipped === bg.id;
+      bList.appendChild(makeShopRow(bg.icon, t(bg.id), "", owned ? (eq ? "✔ " + t("equipped") : t("equip")) : `🪙 ${fmtNum(bg.price)}`,
+        owned ? (eq ? "green" : "blue") : "yellow", !owned && save.gold < bg.price, () => {
+          if (!owned) {
+            const r = buyGoldCosmetic("badges", bg.id);
+            if (!r.ok) { toast(t("cantAfford")); return; }
+            sfx.shopBuy();
+          } else {
+            toggleEquipGoldCosmetic("badges", bg.id);
+            sfx.select();
+          }
+          updateHUD(); renderShop();
+        }));
+    }
+    body.appendChild(bList);
+    return;
+  }
+
   if (shopTab === "boosters") {
     const list = document.createElement("div");
     list.className = "shop-list";
@@ -3416,30 +3692,7 @@ function renderShop(){
         else toast(res.reason === "clock" ? t("clockError") : t("dailyClaimed"));
       }));
 
-    // 2) Gold Sinks ONLY: Dragon Feed & Mystery Chest (Evo XP / cosmetic block skins — ZERO boosters!)
-    const feedCost = ECONOMY.goldSinks?.dragonFeedCost || 120;
-    list.appendChild(makeShopRow("🍖", t("dragonFeedName"), t("dragonFeedDesc"),
-      `🪙 ${fmtNum(feedCost)}`, "yellow", save.gold < feedCost, () => {
-        const res = buyDragonFeedWithGold();
-        if (res.ok) {
-          sfx.coin(); applyEvoDragonVisual(); updateHUD(); renderShop();
-          toast(res.leveledUp ? `🐉 ${res.info.icon} +${res.xp} XP!` : `🍖 +${res.xp} XP!`);
-        } else toast(t("cantAfford"));
-      }));
-
-    const chestCost = ECONOMY.goldSinks?.mysteryChestCost || 250;
-    list.appendChild(makeShopRow("🧰", t("mysteryChestName"), t("mysteryChestDesc"),
-      `🪙 ${fmtNum(chestCost)}`, "orange", save.gold < chestCost, () => {
-        const res = openMysteryChestWithGold();
-        if (res.ok) {
-          sfx.coin(); updateHUD(); applyEvoDragonVisual(); renderShop();
-          const rw = res.reward;
-          if (rw.kind === "evo") toast(`🧰 +${rw.xp} XP!`);
-          else toast(`🧰 ${t("bs_" + rw.id)}!`);
-        } else toast(t("cantAfford"));
-      }));
-
-    // 3) All 6 Powers: STRICTLY Rewarded Ad (max 5/day per power) OR Real-Money Packs — ZERO GOLD BUY!
+    // 2) All 6 Powers: STRICTLY Rewarded Ad (max 5/day per power) OR Real-Money Packs — ZERO GOLD BUY!
     const icons = { hammer: "🔨", undo: "↩️", rotate: "🔄", refresh: "✨", dragonFire: "🔥", dragonClaw: "🐾" };
     const adReady = ads.isRewardedReady();
     for (const id of BOOSTER_IDS) {
@@ -3487,15 +3740,15 @@ function renderShop(){
     body.appendChild(previewHintEl());
     const active = getActiveSkin();
     for (const s of DRAGON_SKINS) {
-      const owned = isSkinOwned(s.id);
+      const permOwned = isSkinPermOwned(s.id);
       const sel = active === s.id;
       const ri = rentInfo("dragon", s.id);
       const tile = document.createElement("div");
       tile.className = "skin-tile" + (sel ? " active" : "");
-      // Item 2: card = visual + name + status badge ONLY (no price); price/actions live in the preview
-      const stTxt = sel ? "✔ " + t("active") : ri.active ? "⏳ " + fmtRentLeft(ri.hoursLeft) : owned ? "✔ " + t("foreverBadge") : t("locked");
+      // NO price under card — only localized name + clean status badge!
+      const stTxt = sel ? "✔ " + t("active") : permOwned ? "✔ " + t("foreverBadge") : ri.active ? "⏳ " + fmtRentLeft(ri.hoursLeft) : "🔒 " + t("locked");
       tile.innerHTML = `<span class="tile-eye">👁</span><div class="skin-orb" style="background:radial-gradient(circle at 35% 30%,#fff8,#fff0 30%,${s.swatch} 75%)"></div>
-        <div class="skin-lbl">${getLang() === "tr" ? s.nameTr : s.nameEn}</div>
+        <div class="skin-lbl">${t("ds_" + s.id)}</div>
         <div class="skin-st">${stTxt}</div>`;
       safeClick(tile, () => openPreview("dragon", s.id));
       dg.appendChild(tile);
@@ -3517,13 +3770,13 @@ function renderShop(){
     body.appendChild(previewHintEl());
     const bActive = getBlockSkin();
     for (const s of SKIN_LIST) {
-      const owned = isBlockSkinOwned(s.id);
+      const permOwned = isBlockSkinPermOwned(s.id);
       const sel = bActive === s.id;
       const ri = rentInfo("block", s.id);
       const tile = document.createElement("div");
       tile.className = "skin-tile" + (sel ? " active" : "");
-      // Item 2: status badge only — gold/IAP prices moved into the preview panel
-      let stTxt = sel ? ("✔ " + t("active")) : (ri.active ? ("⏳ " + fmtRentLeft(ri.hoursLeft)) : (owned ? ("✔ " + t("owned")) : t("locked")));
+      // NO price under card — only localized name + clean status badge!
+      let stTxt = sel ? ("✔ " + t("active")) : (permOwned ? ("✔ " + t("foreverBadge")) : (ri.active ? ("⏳ " + fmtRentLeft(ri.hoursLeft)) : "🔒 " + t("locked")));
       tile.innerHTML = `<span class="tile-eye">👁</span><div class="skin-orb" style="background:radial-gradient(circle at 32% 28%,#fff9,#fff0 32%,${s.swatch} 74%)"></div>
         <div class="skin-lbl">${t("bs_" + s.id)}</div>
         <div class="skin-st">${stTxt}</div>`;
@@ -3583,7 +3836,7 @@ function renderShop(){
         : (owned ? "✔ " + t("foreverBadge")
         : (ri.active ? "⏳ " + fmtRentLeft(ri.hoursLeft) : t("locked"))));
       tile.innerHTML = `<span class="tile-eye">👁</span><div class="skin-orb" style="background:radial-gradient(circle at 35% 30%,#fff8,#fff0 30%,${b.swatch} 75%)"></div>
-        <div class="skin-lbl">${getLang() === "tr" ? b.ad : (b.adEn || b.ad)}</div>
+        <div class="skin-lbl">${t("board_" + b.id)}</div>
         <div class="skin-st">${status}</div>`;
       safeClick(tile, () => openPreview("board", b.id));
       gridEl.appendChild(tile);
@@ -3655,6 +3908,7 @@ function syncBoardTheme(force){
   _appliedBoardThemeId = want;
   const def = BOARD_DEFS.find(b => b.id === want) || BOARD_DEFS[0];
   if(boardAPI && boardAPI.setBoardTheme) boardAPI.setBoardTheme(def);
+  if(dragonHouse && dragonHouse.setTheme) dragonHouse.setTheme(def);
 }
 function syncRentalSkinsAtMoveBoundary(){
   const bs = getBlockSkin();
@@ -3703,14 +3957,14 @@ function openBgPreview(id){
   btnSel.disabled = false;
   btnSel.textContent = "✔ " + t("equip");
   const adReady = ads.isRewardedReady();
-  btnRent.style.display = (th.erisim === "rent" && !owned && !rentable) ? "" : "none";
-  btnRent.disabled = !adReady || isClockTampered();
-  btnRent.textContent = adBtnLabel("watchAd"," · +1h");
+  btnRent.style.display = (th.erisim === "rent" && !owned) ? "" : "none";
+  btnRent.disabled = !adReady || isClockTampered() || ri.adsLeft <= 0;
+  btnRent.textContent = adReady ? t("rentOneHourBtn") : adBtnLabel("watchAd", " · +1h");
   const iapKey = th.iapProductId ? Object.keys(IAP_PRODUCTS).find(k => IAP_PRODUCTS[k].sku === th.iapProductId) : null;
   const ps = iapKey ? iap.getPriceState(iapKey) : { text: "...", ready: false };
   btnBuy.style.display = (th.erisim !== "free" && !owned) ? "" : "none";
   btnBuy.disabled = !ps.ready;
-  btnBuy.textContent = ps.ready ? `💎 ${t("buy")} (${ps.text}) · ${t("foreverBadge")}` : "...";
+  btnBuy.textContent = ps.ready ? t("buyForeverBtn", { price: ps.text }) : "...";
   $("bp_status").textContent = isSel ? "✔ " + t("active") : owned ? "✔ " + (th.erisim === "free" ? t("owned") : t("foreverBadge")) : rentable ? "⏳ " + fmtRentLeft(ri.hoursLeft) : "";
   ScreenMgr.open("bgPreviewOverlay");
 }
@@ -3779,35 +4033,33 @@ function openPreview(kind, id){
     preview = createShopPreview(renderer, $("skinPreviewStage"), scene);
     preview.warmUp();
   }
-  const isTr = getLang() === "tr";
   const statusEl = $("sp_status");
   const adReady = ads.isRewardedReady();
   if(kind === "dragon"){
     const s = DRAGON_SKINS.find(x => x.id === id) || DRAGON_SKINS[0];
-    $("sp_title").textContent = `🐉 ${isTr ? s.nameTr : s.nameEn}`;
+    $("sp_title").textContent = `🐉 ${t("ds_" + s.id)}`;
     $("dsRow").style.display = "flex";
     $("bsRow").style.display = "none";
     const btnEq = $("btnSkinEquip"), btnBuy = $("btnSkinBuy"), btnRent = $("btnSkinRent");
-    const owned = isSkinOwned(id);
+    const permOwned = isSkinPermOwned(id);
+    const usable = isSkinOwned(id);
     const sel = getActiveSkin() === id;
     const dri = rentInfo("dragon", id);
-    statusEl.textContent = sel ? "✔ " + t("active") : owned ? "✔ " + t("owned") : dri.active ? "⏳ " + fmtRentLeft(dri.hoursLeft) : "";
-    // Item 4: Premium dragon skins CANNOT be bought with gold -> Equip (if owned/rented), else Ad Rent (+1h) or Play Billing IAP!
-    btnEq.style.display = (owned && !sel) ? "" : "none";
+    statusEl.textContent = sel ? "✔ " + t("active") : permOwned ? "✔ " + t("foreverBadge") : dri.active ? "⏳ " + fmtRentLeft(dri.hoursLeft) : "";
+    btnEq.style.display = (usable && !sel) ? "" : "none";
     btnEq.textContent = "✔ " + t("equip");
-    btnRent.style.display = (!owned && !sel) ? "" : "none";
+    btnRent.style.display = (!permOwned) ? "" : "none";
     btnRent.disabled = !adReady || dri.adsLeft <= 0;
-    btnRent.textContent = adBtnLabel("watchAd"," · +1h");
+    btnRent.textContent = adReady ? t("rentOneHourBtn") : adBtnLabel("watchAd", " · +1h");
     const ps = iap.getPriceState("skin_unlock");
-    btnBuy.style.display = (!owned && !sel) ? "" : "none";
+    btnBuy.style.display = (!permOwned) ? "" : "none";
     btnBuy.disabled = !ps.ready;
-    btnBuy.textContent = ps.ready ? `💎 ${t("buy")} (${ps.text}) · ${t("foreverBadge")}` : "...";
+    btnBuy.textContent = ps.ready ? t("buyForeverBtn", { price: ps.text }) : "...";
     const hex = parseInt(s.swatch.slice(1), 16);
-    preview.showDragon(hex, id);
+    preview.showDragon(hex, id, save.dragonAccEquipped || "none");
   } else if (kind === "board") {
-    // Item 2: Board theme preview — same pooled single-renderer flow, live themed mini board + sample blocks
     const b = BOARD_DEFS.find(x => x.id === id) || BOARD_DEFS[0];
-    $("sp_title").textContent = `🟫 ${isTr ? b.ad : (b.adEn || b.ad)}`;
+    $("sp_title").textContent = `🟫 ${t("board_" + b.id)}`;
     $("dsRow").style.display = "flex";
     $("bsRow").style.display = "none";
     const owned = boardThemeOwned(b.id, b.erisim);
@@ -3817,59 +4069,67 @@ function openPreview(kind, id){
     const btnEq = $("btnSkinEquip"), btnBuy = $("btnSkinBuy"), btnRent = $("btnSkinRent");
     btnEq.style.display = ((owned || bri.active) && !sel) ? "" : "none";
     btnEq.textContent = "✔ " + t("equip");
-    btnRent.style.display = (!owned && !sel) ? "" : "none";
+    btnRent.style.display = (b.erisim !== "free" && !owned) ? "" : "none";
     btnRent.disabled = !adReady || bri.adsLeft <= 0;
-    btnRent.textContent = adBtnLabel("watchAd"," · +1h");
+    btnRent.textContent = adReady ? t("rentOneHourBtn") : adBtnLabel("watchAd", " · +1h");
     const iapKey = boardThemeIapKey(b);
     const ps = iapKey ? iap.getPriceState(iapKey) : { text: "...", ready: false };
     btnBuy.style.display = (b.erisim !== "free" && !owned) ? "" : "none";
     btnBuy.disabled = !ps.ready;
-    btnBuy.textContent = ps.ready ? `💎 ${t("buy")} (${ps.text}) · ${t("foreverBadge")}` : "...";
+    btnBuy.textContent = ps.ready ? t("buyForeverBtn", { price: ps.text }) : "...";
     preview.showBoardTheme(b);
   } else {
     const s = SKIN_LIST.find(x => x.id === id) || SKIN_LIST[0];
     $("sp_title").textContent = `🧱 ${t("bs_" + s.id)}`;
     $("dsRow").style.display = "none";
     $("bsRow").style.display = "flex";
-    const owned = isBlockSkinOwned(id);
+    const permOwned = isBlockSkinPermOwned(id);
+    const usable = isBlockSkinOwned(id);
     const sel = getBlockSkin() === id;
     const bri = rentInfo("block", id);
-    statusEl.textContent = sel ? "✔ " + t("active") : owned ? "✔ " + t("owned") : bri.active ? "⏳ " + fmtRentLeft(bri.hoursLeft) : "";
+    statusEl.textContent = sel ? "✔ " + t("active") : permOwned ? "✔ " + t("foreverBadge") : bri.active ? "⏳ " + fmtRentLeft(bri.hoursLeft) : "";
     const btnEquip = $("btnBsEquip"), btnGold = $("btnBsGold"), btnVouch = $("btnBsVoucher"), btnAd = $("btnBsAd"), btnBuy = $("btnBsBuy");
-    btnEquip.style.display = (owned && !sel) ? "" : "none";
+    btnEquip.style.display = (usable && !sel) ? "" : "none";
     btnEquip.textContent = "✔ " + t("equip");
 
-    btnGold.style.display = (!owned && s.access === "gold") ? "" : "none";
-    if (!owned && s.access === "gold") {
+    btnGold.style.display = (!permOwned && s.access === "gold") ? "" : "none";
+    if (!permOwned && s.access === "gold") {
       btnGold.textContent = `🪙 ${fmtNum(s.price)}`;
       btnGold.disabled = save.gold < s.price;
     }
 
     const vNeed = ECONOMY.goldSinks?.voucherUnlockCost || 3;
     const vHave = save.skinVouchers || 0;
-    btnVouch.style.display = (!owned && vHave > 0) ? "" : "none";
+    btnVouch.style.display = (!permOwned && vHave > 0) ? "" : "none";
     btnVouch.disabled = vHave < vNeed;
     btnVouch.textContent = `🎟️ ${t("voucherUnlock")} (${vHave}/${vNeed})`;
 
-    btnAd.style.display = (!owned && !sel) ? "" : "none";
+    btnAd.style.display = (!permOwned) ? "" : "none";
     btnAd.disabled = !adReady || bri.adsLeft <= 0;
-    btnAd.textContent = adBtnLabel("watchAd"," · +1h");
+    btnAd.textContent = adReady ? t("rentOneHourBtn") : adBtnLabel("watchAd", " · +1h");
 
     const ps = iap.getPriceState("block_skin_unlock");
-    btnBuy.style.display = (!owned && s.access === "premium") ? "" : "none";
+    btnBuy.style.display = (!permOwned && s.access === "premium") ? "" : "none";
     btnBuy.disabled = !ps.ready;
-    btnBuy.textContent = ps.ready ? `💎 ${t("buy")} (${ps.text}) · ${t("foreverBadge")}` : "...";
+    btnBuy.textContent = ps.ready ? t("buyForeverBtn", { price: ps.text }) : "...";
 
     preview.showBlockSkin(id);
   }
+  // CRITICAL FIX: Elevate single WebGL canvas ABOVE #skinPreviewOverlay (z-index: 66, pointer-events: none) so scissor render is 100% VISIBLE!
+  if (app) app.classList.add("preview-top");
+  renderer.setPixelRatio(Math.min(dynDpr, 1.75));
   ScreenMgr.open("skinPreviewOverlay");
-  // Item 1d: Resize preview AFTER overlay is visible so aspect & bounding sphere fit accurately!
+  markDirty();
   requestAnimationFrame(() => requestAnimationFrame(() => { if (preview) preview.resize(); }));
+  setTimeout(() => { if (preview && preview.isActive()) preview.resize(); }, 165);
 }
 
 function closeSkinModal(){
   if (preview) preview.stop();
+  if (app) app.classList.remove("preview-top");
+  renderer.setPixelRatio(effDpr());
   ScreenMgr.close("skinPreviewOverlay");
+  markDirty();
 }
 
 safeClick($("btnSkinEquip"), () => {
@@ -4050,13 +4310,81 @@ document.addEventListener("click", async e => {
 });
 
 function syncModeUI(){
-  const isEvo = (save.gameMode || "endless") === "evo";
-  const bE = $("btnModeEndless"), bV = $("btnModeEvo");
-  if (bE) { bE.classList.toggle("active", !isEvo); bE.textContent = "♾️ " + t("modeEndless"); }
-  if (bV) { bV.classList.toggle("active", isEvo);  bV.textContent = "🥚 " + t("modeEvo"); }
+  const mode = save.gameMode || "endless";
+  const bE = $("btnModeEndless"), bL = $("btnModeLevels"), bV = $("btnModeEvo");
+  if (bE) { bE.classList.toggle("active", mode === "endless"); bE.textContent = "♾️ " + t("modeEndless"); }
+  if (bL) { bL.classList.toggle("active", mode === "levels");  bL.textContent = `🎯 ${t("modeLevels")} ${save.levelModeLevel || 1}`; }
+  if (bV) { bV.classList.toggle("active", mode === "evo");     bV.textContent = "🥚 " + t("modeEvo"); }
 }
 safeClick($("btnModeEndless"), () => { save.gameMode = "endless"; persist(); sfx.select(); syncModeUI(); applyEvoDragonVisual(); });
-safeClick($("btnModeEvo"), () => { save.gameMode = "evo"; persist(); sfx.select(); syncModeUI(); applyEvoDragonVisual(); });
+safeClick($("btnModeLevels"),  () => { save.gameMode = "levels";  persist(); sfx.select(); syncModeUI(); applyEvoDragonVisual(); });
+safeClick($("btnModeEvo"),     () => { save.gameMode = "evo";     persist(); sfx.select(); syncModeUI(); applyEvoDragonVisual(); });
+
+// Item 4: Share Score Card button (Menu, Game Over & Level Clear — Capacitor Share + FileProvider, zero user/ad/tracking data!)
+async function handleShareClick(){
+  sfx.select();
+  const res = await shareScoreCard({
+    score: state === "playing" || state === "over" ? score : best,
+    best,
+    grid: state === "playing" || state === "over" ? grid : null,
+    beatText: t("beatMyRecord"),
+    bestLabel: t("best"),
+    shareTitle: t("shareBtn"),
+    isRtl: isRTL()
+  });
+  if (res.ok) toast("📤 " + t("shareReady"));
+  else if (!String(res.reason || "").toLowerCase().includes("cancel")) toast(t("shareFailed"));
+}
+safeClick($("btnMenuShare"), handleShareClick);
+safeClick($("btnGoShare"), handleShareClick);
+safeClick($("btnLvlShare"), handleShareClick);
+
+// Item 10: Map-free Level Complete handlers (Interstitial every 4 levels!)
+safeClick($("btnNextLevel"), async () => {
+  sfx.select();
+  const pendingCount = window.__pendingLevelInterstitial || 0;
+  window.__pendingLevelInterstitial = 0;
+  if (pendingCount > 0) await ads.showLevelInterstitial(pendingCount);
+  levelClearShown = false;
+  ScreenMgr.close("levelClearOverlay", { noLock: true });
+  startGame();
+});
+safeClick($("btnLvlMenu"), () => {
+  levelClearShown = false;
+  sfx.select();
+  showMenu();
+});
+
+// Item 3: Settings -> Dragon House Sign Name (local-only, max 14 chars, profanity-filtered!)
+safeClick($("btnSaveHouseName"), () => {
+  const inp = $("inpHouseName");
+  if (!inp) return;
+  const res = sanitizeHouseName(inp.value, t("houseDefaultName"), 14);
+  if (res.rejected) {
+    save.dragonHouseName = "";
+    inp.value = "";
+    persist(true);
+    syncDragonHouseVisuals();
+    sfx.invalid();
+    toast("⚠️ " + t("houseNameRejected"));
+  } else {
+    save.dragonHouseName = res.empty ? "" : res.value;
+    inp.value = save.dragonHouseName;
+    persist(true);
+    syncDragonHouseVisuals();
+    sfx.coin();
+    toast("🏰 " + t("houseNameSaved"));
+  }
+});
+
+// Battery Saver toggle in Settings (also throttles dragon flight frequency!)
+safeClick($("btnTogglePowerSaver"), () => {
+  save.batterySaverManual = !save.batterySaverManual;
+  powerSaver = !!save.batterySaverManual;
+  persist(true);
+  sfx.select();
+  syncToggles();
+});
 
 safeClick($("btnRetry"), async () => {
   sfx.select();
@@ -4104,6 +4432,10 @@ function syncToggles(){
   if ($("btnToggleHaptics")) {
     $("btnToggleHaptics").textContent = `📳 ${t("haptics")}: ${hap ? t("on") : t("off")}`;
     $("btnToggleHaptics").className = `brick-btn brick-${hap ? "green" : "slate"} small studs-2`;
+  }
+  if ($("btnTogglePowerSaver")) {
+    $("btnTogglePowerSaver").textContent = powerSaver ? t("batterySaverOn") : t("batterySaverOff");
+    $("btnTogglePowerSaver").className = `brick-btn brick-${powerSaver ? "green" : "slate"} small studs-2`;
   }
 }
 if ($("rngSfx")) $("rngSfx").addEventListener("input", e => {
@@ -4159,7 +4491,16 @@ function applyLang(){
   if ($("btnContinueRun")) $("btnContinueRun").textContent = "▶ " + t("resume");
   if ($("lblMenuShop")) $("lblMenuShop").textContent = t("shop");
   if ($("lblMenuDaily")) $("lblMenuDaily").textContent = t("daily");
+  if ($("lblMenuShare")) $("lblMenuShare").textContent = t("shareBtn");
   if ($("lblMenuSettings")) $("lblMenuSettings").textContent = t("settings");
+  if ($("lblHouseName")) $("lblHouseName").textContent = "🏰 " + t("houseNameLabel");
+  if ($("inpHouseName")) $("inpHouseName").placeholder = t("houseNamePlaceholder");
+  if ($("btnSaveHouseName")) $("btnSaveHouseName").textContent = t("saveBtn");
+  if ($("btnTogglePowerSaver")) $("btnTogglePowerSaver").textContent = powerSaver ? t("batterySaverOn") : t("batterySaverOff");
+  if ($("lvlClearTitle")) $("lvlClearTitle").textContent = t("levelCleared");
+  if ($("btnLvlShare")) $("btnLvlShare").textContent = "📤 " + t("shareBtn");
+  syncDragonHouseVisuals();
+  applyProfileFrameVisuals();
   if ($("btnRetry")) $("btnRetry").textContent = "▶ " + t("newGame");
   if ($("btnGoShop")) $("btnGoShop").textContent = "🛒 " + t("shop");
   if ($("go_title")) $("go_title").textContent = t("gameOver");
@@ -4216,24 +4557,10 @@ cv.addEventListener("pointercancel", _abortDrag);
 cv.addEventListener("lostpointercapture", _abortDrag);
 window.addEventListener("blur", () => { if (drag) cancelDrag(); activePointerId = null; });
 
-// Debug FPS overlay toggle (?debug OR triple-tap Score pill on phone!)
-let perfHudOn = typeof location !== "undefined" && location.search.includes("debug");
+// Item 9: Score trophy triple-tap measurement HUD REMOVED completely (zero in-game perf overlay for users!)
+let perfHudOn = false;
 const perfHudEl = $("perfHud");
-if(perfHudOn && perfHudEl) perfHudEl.classList.add("show");
-let _tapCnt = 0, _tapT = 0;
-const scoreTap = $("scorePillTap");
-if(scoreTap){
-  scoreTap.addEventListener("click", () => {
-    const now = performance.now();
-    if(now - _tapT < 550) _tapCnt++; else _tapCnt = 1;
-    _tapT = now;
-    if(_tapCnt >= 3){
-      _tapCnt = 0;
-      perfHudOn = !perfHudOn;
-      if(perfHudEl) perfHudEl.classList.toggle("show", perfHudOn);
-    }
-  });
-}
+if (perfHudEl) perfHudEl.classList.remove("show");
 
 // ---------------- resize / orientationchange / loop ----------------
 function resize(){
@@ -4571,9 +4898,10 @@ function loop(){
       }
     }
     if (!hammerBusy && !trayBusy) {
-      if (voxelDragon.maybeRoam(dt, true)) markDirty();
+      if (voxelDragon.maybeRoam(dt, true, !!drag, qualityProfile === "low" || powerSaver)) markDirty();
     }
   }
+  dragonHouse.update(t);
 
   // Item 6: While a shop skin preview is open the main scene render is paused —
   // the shared renderer only draws the tiny scissored preview stage (zero extra WebGL context).
@@ -4613,12 +4941,11 @@ function loop(){
   const _renT0 = drag ? performance.now() : 0;
   if (logPerfAfterRender) renderer.info.reset();
   if (previewLive) {
-    // Pause the main game render; fill the canvas with the panel backdrop color,
-    // then scissor-render ONLY the preview stage region on the same renderer.
+    // CRITICAL FIX: Clear outer canvas TRANSPARENT (alpha=0) so #skinPreviewOverlay title/buttons stay 100% visible & clickable,
+    // then scissor-render opaque 3D strictly inside #skinPreviewStage on the SINGLE shared renderer!
     renderer.setScissorTest(false);
-    renderer.setClearColor(0x1b1544, 1);
-    renderer.clear(true, true, false);
     renderer.setClearColor(0x000000, 0);
+    renderer.clear(true, true, false);
     preview.renderInScissor(dt, t, qualityProfile === "low");
   } else if (composer) composer.render(dt);
   else renderer.render(scene, camera);
@@ -4709,6 +5036,18 @@ window.__rb = {
   debugRefill: () => refillTray(),
   debugHammer: (c, r) => { if (grid[r] && grid[r][c] >= 0) doHammerAt(c, r); return grid[r] ? grid[r][c] : null; },
   debugClaw: (c, r) => { if (grid[r] && grid[r][c] >= 0) doClawAt(c, r); return grid[r] ? grid[r][c] : null; },
+  dragonState: () => voxelDragon.getBehaviorState(),
+  dragonHouseTris: () => dragonHouse.triCount,
+  setHouseName: (name) => {
+    const res = sanitizeHouseName(name, t("houseDefaultName"), 14);
+    save.dragonHouseName = res.rejected || res.empty ? "" : res.value;
+    syncDragonHouseVisuals();
+    return res;
+  },
+  openGoldShop: () => { openShop("goldshop"); },
+  openChestTest: () => openMysteryChestWithGold(),
+  testShareImage: () => shareScoreCard({ score: Math.max(score, best, 1280), best: Math.max(best, 1280), grid, beatText: t("beatMyRecord"), bestLabel: t("best"), isRtl: isRTL() }),
+  testLevelWin: () => { save.gameMode = "levels"; score = getLevelTargetScore(save.levelModeLevel || 1) + 20; updateLevelHUD(); return checkLevelModeWin(); },
   debugPick: (cx, cy) => {
     const r = renderer.domElement.getBoundingClientRect();
     pointer.x = ((cx - r.left) / r.width) * 2 - 1;
@@ -4725,6 +5064,7 @@ window.__rb = {
 const nextFrame = () => new Promise(r => requestAnimationFrame(r));
 (async function init(){
   try{ await loadSave(); }catch(_){}
+  if (save.batterySaverManual) powerSaver = true;
   try{ ads.init().catch(()=>{}); }catch(_){}
   // Item 1: silent purchase sync on boot — queryPurchases merges Play-owned items into local save
   try{ iap.init().then(() => { shopDirty = true; if ($("shopOverlay")?.classList.contains("show")) renderShop(); iap.restore().catch(()=>{}); }).catch(()=>{}); }catch(_){}
@@ -4735,6 +5075,9 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
   syncToggles();
   applyDragonColor();
   applyBoardSkinMaterials();
+  syncBoardTheme(true);
+  syncDragonHouseVisuals();
+  applyProfileFrameVisuals();
   refreshBoosterStates();
   updateHUD();
   // Pre-build Shop & Daily Reward DOM once during boot so transitions take <100ms!

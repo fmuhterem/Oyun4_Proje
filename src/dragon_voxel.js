@@ -281,6 +281,57 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
   mouthAnchor.position.set(0, 2.8 * V, 7.6 * V);
   head.add(mouthAnchor);
 
+  // Item 5b: Pre-built lightweight vertex-color LEGO Accessories (share `mat` -> 0 extra materials, 0-1 draw call!)
+  function buildAccMesh(kind){
+    const vox = new Map();
+    const put = (x, y, z, hex) => vox.set(`${x},${y},${z}`, { x, y, z, hex, stud: false });
+    if (kind === "crown") {
+      for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) {
+        if (Math.abs(x) === 2 || Math.abs(z) === 2) put(x, 0, z, 0xFFC800);
+      }
+      put(-2, 1, 2, 0xFFE466); put(0, 1, 2, 0xFF3B30); put(2, 1, 2, 0xFFE466);
+      put(-2, 1, -2, 0xFFE466); put(2, 1, -2, 0xFFE466);
+    } else if (kind === "wizard_hat") {
+      for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) {
+        if (x * x + z * z <= 10) put(x, 0, z, 0x3A2099);
+      }
+      for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) {
+        if (x * x + z * z <= 5) put(x, 1, z, 0xFFC800);
+      }
+      for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) put(x, 2, z, 0x4E2EC8);
+      put(0, 3, 0, 0x4E2EC8); put(0, 4, -1, 0x6942F5); put(0, 5, -1, 0xFFC800);
+    } else if (kind === "shades") {
+      for (let x = -4; x <= -1; x++) { put(x, 0, 0, 0x111524); put(x, 1, 0, 0x1E2640); }
+      for (let x = 1; x <= 4; x++) { put(x, 0, 0, 0x111524); put(x, 1, 0, 0x1E2640); }
+      put(0, 1, 0, 0xFFC800);
+      put(-3, 1, 1, 0x52E5FF); put(2, 1, 1, 0x52E5FF);
+    } else if (kind === "scarf") {
+      for (let x = -4; x <= 4; x++) for (let z = -3; z <= 3; z++) {
+        if (Math.abs(x) === 4 || Math.abs(z) === 3) put(x, 0, z, (x + z) % 2 === 0 ? 0xE5252A : 0xFFC800);
+      }
+      put(2, -1, 4, 0xE5252A); put(2, -2, 4, 0xFFC800); put(2, -3, 4, 0xE5252A);
+    }
+    const g = buildLimbGeo(vox, 0, 0, 0, V * 1.05, false);
+    const m = new THREE.Mesh(g, mat);
+    m.visible = false;
+    m.castShadow = false;
+    m.receiveShadow = false;
+    return m;
+  }
+  const accMeshes = {
+    crown:      buildAccMesh("crown"),
+    wizard_hat: buildAccMesh("wizard_hat"),
+    shades:     buildAccMesh("shades"),
+    scarf:      buildAccMesh("scarf")
+  };
+  accMeshes.crown.position.set(0, 7.2 * V, 1.0 * V);
+  accMeshes.wizard_hat.position.set(0, 7.0 * V, 0.8 * V);
+  accMeshes.shades.position.set(0, 4.2 * V, 5.2 * V);
+  accMeshes.scarf.position.set(0, 8.8 * V, 0.8 * V);
+  head.add(accMeshes.crown, accMeshes.wizard_hat, accMeshes.shades);
+  body.add(accMeshes.scarf);
+  let activeAccessory = "none";
+
   for (const m of [body, head, wingL, wingR, tail, armL, armR]) {
     m.castShadow = false;
     m.receiveShadow = false;
@@ -366,12 +417,55 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
     return outPos;
   }
 
-  // Full 360° circling flight & perch roaming controller (ZERO allocations!)
+  // Item 2: Explicit Dragon Behavior Finite State Machine (IN_HOUSE, EXITING, FLYING, PERCHED, ENTERING)
+  let fsmState = "PERCHED"; // "IN_HOUSE" | "EXITING" | "FLYING" | "PERCHED" | "ENTERING"
+  let houseCfg = null;      // { inside: Vector3, entrance: Vector3, roof: Vector3 }
+  let houseVisitTimer = 46 + Math.random() * 40; // ~40-90s random visit to house
+  let houseStayTimer = 0;
+  let queuedAbility = null; // () => void queued while exiting house (NEVER blocks input!)
   let perches = [];
   let curPerchIdx = 1;
-  let roamTimer = 6.5;
-  let flight = null;   // { sx,sy,sz, sry, ex,ey,ez, ery, age, dur, arcH, orbit, orbitDir, cx, cz, onDone }
+  let roamTimer = 7.5;
+  let flight = null;   // { sx,sy,sz, sry, ex,ey,ez, ery, age, dur, arcH, doLoop, loopDir, prevX, prevZ, onDone, safeZoneOnly }
   let fireAnim = null;
+
+  function setDragonVisibleInside(ratio){
+    // Smoothly scales/tucks dragon inside open arched cave entrance (stays slightly peeking or tucked!)
+    root.visible = ratio > 0.05;
+  }
+
+  function exitHouse(thenDo = null){
+    if (!houseCfg) { if (thenDo) thenDo(); return; }
+    if (fsmState === "EXITING") {
+      if (thenDo) queuedAbility = thenDo;
+      return;
+    }
+    fsmState = "EXITING";
+    root.visible = true;
+    const targetPerch = perches[curPerchIdx] || { x: houseCfg.entrance.x, y: houseCfg.entrance.y, z: houseCfg.entrance.z + 0.4, ry: 0 };
+    if (thenDo) queuedAbility = thenDo;
+    startFlightTo(targetPerch.x, targetPerch.y, targetPerch.z, targetPerch.ry, 0.72, 0.55, () => {
+      baseY = targetPerch.y;
+      fsmState = "PERCHED";
+      hopT = 0.28;
+      houseVisitTimer = 42 + Math.random() * 46;
+      const runNext = queuedAbility;
+      queuedAbility = null;
+      if (runNext) runNext();
+    }, false, true);
+  }
+
+  function enterHouse(){
+    if (!houseCfg || fsmState !== "PERCHED" || flight || fireAnim || clawAnim) return false;
+    fsmState = "ENTERING";
+    const inside = houseCfg.inside;
+    startFlightTo(inside.x, inside.y, inside.z, 0, 0.85, 0.45, () => {
+      baseY = inside.y;
+      fsmState = "IN_HOUSE";
+      houseStayTimer = 10 + Math.random() * 8;
+    }, false, true);
+    return true;
+  }
 
   const tris = [bodyGeo, headGeo, wingLGeo, wingRGeo, tailGeo, armLGeo, armRGeo]
     .reduce((acc, g) => acc + g.attributes.position.count / 3, 0);
@@ -388,12 +482,12 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
     baseY = p.y;
   }
 
-  // Smooth curved flight (with optional full 360° aerial showcase loop so player sees ALL angles of the dragon!)
-  function startFlightTo(tx, ty, tz, tryRot, dur, arcH, onDone, doLoop = false){
+  // Smooth curved flight (with optional full 360° aerial showcase loop; safeZoneOnly stays above board/house!)
+  function startFlightTo(tx, ty, tz, tryRot, dur, arcH, onDone, doLoop = false, safeZoneOnly = false){
     flight = {
       sx: root.position.x, sy: root.position.y, sz: root.position.z, sry: root.rotation.y,
       ex: tx, ey: ty, ez: tz, ery: tryRot,
-      age: 0, dur, arcH, doLoop,
+      age: 0, dur, arcH, doLoop, safeZoneOnly,
       loopDir: Math.random() > 0.5 ? 1 : -1,
       prevX: root.position.x, prevZ: root.position.z,
       onDone
@@ -432,6 +526,34 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
       scene.remove(root);
       scene.remove(firePts);
       scene.remove(grabMesh);
+    },
+    setAccessory(id){
+      activeAccessory = id || "none";
+      for (const k of Object.keys(accMeshes)) accMeshes[k].visible = (k === activeAccessory);
+    },
+    getAccessory(){ return activeAccessory; },
+    setHouseConfig(cfg){
+      houseCfg = cfg || null;
+    },
+    getBehaviorState(){ return fsmState; },
+    startFromHouse(){
+      if (!houseCfg) return;
+      flight = null; fireAnim = null; clawAnim = null; queuedAbility = null;
+      root.visible = true;
+      root.position.copy(houseCfg.inside);
+      root.rotation.set(0, 0, 0);
+      baseY = houseCfg.inside.y;
+      fsmState = "IN_HOUSE";
+      houseStayTimer = 0;
+      exitHouse();
+    },
+    wakeFromHouse(doCelebrate = true){
+      if (fsmState === "IN_HOUSE" || fsmState === "ENTERING") {
+        flight = null;
+        exitHouse(doCelebrate ? () => { hopT = 0.56; } : null);
+      } else if (doCelebrate && !flight && !fireAnim && !clawAnim) {
+        hopT = 0.56;
+      }
     },
     setBaseY(y){ baseY = y; root.position.y = y; },
     setBreathTheme(theme){
@@ -497,10 +619,23 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
       mat.color.setHex(hex || 0xffffff);
     },
     celebrate(){
+      if (fsmState === "IN_HOUSE" || fsmState === "ENTERING") {
+        flight = null;
+        exitHouse(() => { hopT = 0.56; });
+        return;
+      }
       if (!flight && !fireAnim && !clawAnim) hopT = 0.56;
     },
-    // Item 8: Joyful Perfect Clear celebration — big victory jump + golden/skin fire show!
+    // Item 8: Joyful Perfect Clear celebration — exits house if inside, big victory jump + fire show!
     celebratePerfect(rocketPool){
+      if (fsmState === "IN_HOUSE" || fsmState === "ENTERING") {
+        flight = null;
+        exitHouse(() => {
+          hopT = 0.95;
+          emitMouthSparks(0, 2.4, -0.5);
+        });
+        return;
+      }
       hopT = 0.95;
       emitMouthSparks(0, 2.4, -0.5);
       if (rocketPool) {
@@ -517,80 +652,122 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
         }
       }
     },
-    // Item 4: Slow, Readable 7-Phase Single-Cell Dragon Claw Attack (~3.0s total, NEVER locks input!)
-    // cbs = { onGrab, onLift, onThrow, onExplode(x,y,z), onDone }
+    // Item 4 & 2: Slow, Readable 7-Phase Single-Cell Dragon Claw Attack — queues clean house exit if IN_HOUSE!
     clawAttack(tx, ty, tz, pieceGeo, blockColorHex, blockMatSrc, pools, cbs = {}, isLow = false){
-      flight = null;
-      const p = perches[curPerchIdx] || { x: root.position.x, y: baseY, z: root.position.z, ry: root.rotation.y };
-      const ax = THREE.MathUtils.clamp(tx * 0.72, -2.15, 2.15);
-      const ay = ty + 1.02;
-      const az = THREE.MathUtils.clamp(tz - 1.28, -3.55, 1.35);
-      const faceYaw = Math.atan2(tx - ax, tz - az);
-      const lookFromPerchYaw = Math.atan2(tx - p.x, tz - p.z);
-      const useRight = tx >= ax;
-      const flingX = tx >= 0 ? 1 : -1;
-      if (pieceGeo) grabMesh.geometry = pieceGeo;
-      if (blockMatSrc) {
-        grabMat.color.copy(blockMatSrc.color);
-        grabMat.map = blockMatSrc.map || null;
-        if (blockMatSrc.emissive) grabMat.emissive.copy(blockMatSrc.emissive);
-        grabMat.emissiveIntensity = blockMatSrc.emissiveIntensity ?? 0.14;
-        grabMat.shininess = blockMatSrc.shininess ?? 145;
-        grabMat.needsUpdate = true;
-      } else {
-        grabMat.map = null;
-        grabMat.color.setHex(blockColorHex || 0xff8a00);
-      }
-      grabMesh.position.set(tx, ty, tz);
-      grabMesh.rotation.set(0, 0, 0);
-      grabMesh.scale.setScalar(1);
-      grabMesh.visible = true;
-      clawAnim = {
-        sx: p.x, sy: p.y, sz: p.z, sry: p.ry,
-        ax, ay, az, faceYaw, lookFromPerchYaw, tx, ty, tz,
-        useRight, flingX,
-        colorHex: blockColorHex || 0xff8a00,
-        pools, cbs, isLow,
-        age: 0, grabbed: false, lifted: false, thrown: false, exploded: false,
-        liftX: tx, liftY: ty + 1.45, liftZ: tz - 0.15,
-        apexX: tx + flingX * 1.35, apexY: ty + 3.45, apexZ: tz - 1.15
+      const runClaw = () => {
+        flight = null;
+        fsmState = "FLYING";
+        const p = perches[curPerchIdx] || { x: root.position.x, y: baseY, z: root.position.z, ry: root.rotation.y };
+        const ax = THREE.MathUtils.clamp(tx * 0.72, -2.15, 2.15);
+        const ay = ty + 1.02;
+        const az = THREE.MathUtils.clamp(tz - 1.28, -3.55, 1.35);
+        const faceYaw = Math.atan2(tx - ax, tz - az);
+        const lookFromPerchYaw = Math.atan2(tx - p.x, tz - p.z);
+        const useRight = tx >= ax;
+        const flingX = tx >= 0 ? 1 : -1;
+        if (pieceGeo) grabMesh.geometry = pieceGeo;
+        if (blockMatSrc) {
+          grabMat.color.copy(blockMatSrc.color);
+          grabMat.map = blockMatSrc.map || null;
+          if (blockMatSrc.emissive) grabMat.emissive.copy(blockMatSrc.emissive);
+          grabMat.emissiveIntensity = blockMatSrc.emissiveIntensity ?? 0.14;
+          grabMat.shininess = blockMatSrc.shininess ?? 145;
+          grabMat.needsUpdate = true;
+        } else {
+          grabMat.map = null;
+          grabMat.color.setHex(blockColorHex || 0xff8a00);
+        }
+        grabMesh.position.set(tx, ty, tz);
+        grabMesh.rotation.set(0, 0, 0);
+        grabMesh.scale.setScalar(1);
+        grabMesh.visible = true;
+        clawAnim = {
+          sx: p.x, sy: p.y, sz: p.z, sry: p.ry,
+          ax, ay, az, faceYaw, lookFromPerchYaw, tx, ty, tz,
+          useRight, flingX,
+          colorHex: blockColorHex || 0xff8a00,
+          pools, cbs, isLow,
+          age: 0, grabbed: false, lifted: false, thrown: false, exploded: false,
+          liftX: tx, liftY: ty + 1.45, liftZ: tz - 0.15,
+          apexX: tx + flingX * 1.35, apexY: ty + 3.45, apexZ: tz - 1.15
+        };
       };
+      if (fsmState === "IN_HOUSE" || fsmState === "ENTERING" || fsmState === "EXITING") {
+        exitHouse(runClaw);
+        return;
+      }
+      runClaw();
     },
     breatheFire(targetX, targetY, targetZ){
       emitMouthSparks(targetX, targetY, targetZ);
       hopT = 0.42;
     },
-    // AAA Cinematic Dragon Fire: dramatic swoop to board center -> inhale anticipation -> sweeping volumetric flame jet + thick dark smoke -> victory flap -> return to perch!
+    // AAA Cinematic Dragon Fire — queues clean house exit if IN_HOUSE so logic never waits!
     flyToCenterAndBreathe(tx, ty, tz, rocketPool, onIgnite, onDone){
-      const hoverX = tx * 0.35;
-      const hoverY = ty + 2.05;
-      const hoverZ = Math.max(-1.8, tz - 1.75);
-      const faceYaw = Math.atan2(tx - hoverX, tz - hoverZ);
-      fireAnim = {
-        tx, ty, tz, hoverX, hoverY, hoverZ, faceYaw,
-        age: 0, phase: 0, emitAcc: 0, ignited: false,
-        rocketPool, onIgnite, onDone
+      const runFire = () => {
+        fsmState = "FLYING";
+        const hoverX = tx * 0.35;
+        const hoverY = ty + 2.05;
+        const hoverZ = Math.max(-1.8, tz - 1.75);
+        const faceYaw = Math.atan2(tx - hoverX, tz - hoverZ);
+        fireAnim = {
+          tx, ty, tz, hoverX, hoverY, hoverZ, faceYaw,
+          age: 0, phase: 0, emitAcc: 0, ignited: false,
+          rocketPool, onIgnite, onDone
+        };
+        startFlightTo(hoverX, hoverY, hoverZ, faceYaw, 0.42, 1.35, () => {
+          if (fireAnim) { fireAnim.phase = 1; fireAnim.age = 0; }
+        }, false);
       };
-      startFlightTo(hoverX, hoverY, hoverZ, faceYaw, 0.42, 1.35, () => {
-        if (fireAnim) { fireAnim.phase = 1; fireAnim.age = 0; }
-      }, false);
+      if (fsmState === "IN_HOUSE" || fsmState === "ENTERING" || fsmState === "EXITING") {
+        exitHouse(runFire);
+        return;
+      }
+      runFire();
     },
-    isActive(){ return hopT > 0 || angryT > 0 || fireCount > 0 || !!flight || !!fireAnim || !!clawAnim; },
-    maybeRoam(dt, allowRoam){
-      if (!allowRoam || flight || fireAnim || clawAnim || perches.length < 2 || (evoMode && evoStage === 0)) return false;
-      roamTimer -= dt;
+    isActive(){ return hopT > 0 || angryT > 0 || fireCount > 0 || !!flight || !!fireAnim || !!clawAnim || fsmState === "EXITING" || fsmState === "ENTERING"; },
+    maybeRoam(dt, allowRoam, isDragging = false, lowFreq = false){
+      if (!allowRoam || (evoMode && evoStage === 0)) return false;
+      if (fireAnim || clawAnim || flight) return false;
+      // 1) If currently resting IN_HOUSE, count down until exiting back out!
+      if (fsmState === "IN_HOUSE") {
+        houseStayTimer -= dt;
+        if (houseStayTimer <= 0) {
+          exitHouse();
+          return true;
+        }
+        return false;
+      }
+      if (fsmState !== "PERCHED" || perches.length < 2) return false;
+      // 2) Occasional visit into Dragon House (~40-90s random, slower on low/battery mode)
+      const rate = lowFreq ? 0.55 : 1.0;
+      if (houseCfg) {
+        houseVisitTimer -= dt * rate;
+        if (houseVisitTimer <= 0 && !isDragging) {
+          houseVisitTimer = 42 + Math.random() * 48;
+          return enterHouse();
+        }
+      }
+      // 3) Occasional safe flight around house & safe board-edge perches (NEVER flies over board while dragging!)
+      roamTimer -= dt * rate;
       if (roamTimer <= 0) {
-        roamTimer = 7.0 + Math.random() * 4.0;
+        roamTimer = (lowFreq ? 16.0 : 9.0) + Math.random() * (lowFreq ? 10.0 : 6.0);
+        if (isDragging) {
+          // Defer flight cleanly until drag ends so dragon never flies across active placement!
+          roamTimer = 2.0;
+          return false;
+        }
         let next = curPerchIdx;
         while (next === curPerchIdx) next = (Math.random() * perches.length) | 0;
         const p = perches[next];
         curPerchIdx = next;
-        // 60% graceful 360° circle RIGHT OVER THE CENTER OF THE BOARD (always 100% inside camera frame!), 40% scenic rail hop!
-        const doCenterCircle = Math.random() < 0.62;
-        startFlightTo(p.x, p.y, p.z, p.ry, doCenterCircle ? 2.65 : 1.35, doCenterCircle ? 1.85 : 1.35, () => {
+        fsmState = "FLYING";
+        const doCenterCircle = !lowFreq && Math.random() < 0.45;
+        startFlightTo(p.x, p.y, p.z, p.ry, doCenterCircle ? 2.55 : 1.35, doCenterCircle ? 1.75 : 1.15, () => {
           baseY = p.y;
+          fsmState = "PERCHED";
           hopT = 0.28;
-        }, doCenterCircle);
+        }, doCenterCircle, false);
         return true;
       }
       return false;
@@ -624,10 +801,10 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
           nz = (f.sz + (f.ez - f.sz) * s) + env * 0.65;
           ny = f.sy + (f.ey - f.sy) * s + env * f.arcH;
         }
-        // Hard portrait-frustum clamp: GUARANTEED 100% visible inside screen at all times!
-        nx = THREE.MathUtils.clamp(nx, -2.42, 2.42);
-        nz = THREE.MathUtils.clamp(nz, -3.55, 1.85);
-        ny = THREE.MathUtils.clamp(ny, 0.48, 2.95);
+        // Hard portrait-frustum clamp (allows deeper house Z when entering/exiting lair, tighter X so wings NEVER clip portrait edges!)
+        nx = THREE.MathUtils.clamp(nx, -1.95, 1.95);
+        nz = THREE.MathUtils.clamp(nz, f.safeZoneOnly ? -5.8 : -4.9, 1.85);
+        ny = THREE.MathUtils.clamp(ny, 0.40, 3.35);
         const vx = nx - f.prevX, vz = nz - f.prevZ;
         f.prevX = nx; f.prevZ = nz;
         root.position.set(nx, ny, nz);
@@ -727,6 +904,7 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
           startFlightTo(dest.x, dest.y, dest.z, dest.ry, 0.52, 1.35, () => {
             baseY = dest.y;
             fireAnim = null;
+            fsmState = "PERCHED";
             hopT = 0.26;
             if (doneCb) doneCb();
           }, false);
@@ -876,6 +1054,7 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
           armL.rotation.set(0, 0, 0); armL.scale.setScalar(1);
           armR.rotation.set(0, 0, 0); armR.scale.setScalar(1);
           baseY = ca.sy;
+          fsmState = "PERCHED";
           const cb = ca.cbs && ca.cbs.onDone;
           clawAnim = null;
           if (cb) cb();

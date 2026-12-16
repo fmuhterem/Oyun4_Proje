@@ -22,7 +22,9 @@ dependencies {
     implementation project(':capacitor-firebase-analytics')
     implementation project(':capacitor-firebase-crashlytics')
     implementation project(':capacitor-firebase-remote-config')
+    implementation project(':capacitor-filesystem')
     implementation project(':capacitor-preferences')
+    implementation project(':capacitor-share')
     implementation "com.android.billingclient:billing:9.0.0"
     implementation "androidx.core:core:1.9.0"
 }

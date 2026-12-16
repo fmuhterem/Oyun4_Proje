@@ -3075,7 +3075,18 @@ export function createShopPreview(mainRenderer, stageEl, mainScene){
 
   function renderInScissor(dt, t, isLow = false){
     if (!active) return false;
-    if (!cachedRect || cachedRect.width < 40) resize();
+    if (stageEl) {
+      const liveR = stageEl.getBoundingClientRect();
+      if (liveR.width >= 40 && liveR.height >= 40) {
+        if (!cachedRect || Math.abs(liveR.width - cachedRect.width) > 2 || Math.abs(liveR.height - cachedRect.height) > 2 || Math.abs(liveR.top - cachedRect.top) > 2) {
+          cachedRect = liveR;
+          cam.aspect = liveR.width / Math.max(1, liveR.height);
+          cam.updateProjectionMatrix();
+          const fitObj = mode === "dragon" ? pooledDragon.group : (mode === "board" ? boardGroup : blockGroup);
+          fitCameraToObject(fitObj, mode === "dragon" ? 0.74 : 0.80);
+        }
+      }
+    }
     if (!cachedRect || cachedRect.width < 40) return false;
 
     const r = cachedRect;
@@ -3145,7 +3156,7 @@ export function createShopPreview(mainRenderer, stageEl, mainScene){
     renderInScissor,
     isActive: () => active,
     perfStats: () => ({ fps: perfAcc > 0 ? +(perfFrames / perfAcc).toFixed(0) : 0, maxMs: +(perfMax * 1000).toFixed(1) }),
-    showDragon(colorHex, skinId = "ruby"){
+    showDragon(colorHex, skinId = "ruby", accId = "none"){
       mode = "dragon";
       activeSkinId = skinId;
       active = true;
@@ -3156,6 +3167,7 @@ export function createShopPreview(mainRenderer, stageEl, mainScene){
       breathAcc = 0; breathCycleT = 0;
       pooledDragon.setTint(skinId === "ruby" ? 0xffffff : colorHex);
       pooledDragon.setBreathTheme(previewTheme);
+      if (pooledDragon.setAccessory) pooledDragon.setAccessory(accId || "none");
       pooledDragon.group.visible = true;
       blockGroup.visible = false;
       boardGroup.visible = false;

@@ -169,11 +169,11 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   .brick-badge.brick-blue   { background:#1E6FFF; color:#fff; border-color:#B5D2FF; }
   .brick-badge.brick-purple { background:#B02BE0; color:#fff; border-color:#EBB8FF; }
 
-  /* Tabs */
-  .brick-tabs { display:grid; grid-template-columns:repeat(5,1fr); gap:5px; margin:10px 0; }
+  /* Tabs (auto-fit clean 2 rows when 7 shop tabs are shown — zero cramped/cut-off labels!) */
+  .brick-tabs { display:grid; grid-template-columns:repeat(4,1fr); gap:5px; margin:8px 0; }
   .brick-tabs.tabs-2 { grid-template-columns:1fr 1fr; gap:8px; }
   .brick-tab {
-    font-family:inherit; font-weight:900; font-size:clamp(10px, 2.7vw, 12px); padding:9px 2px;
+    font-family:inherit; font-weight:900; font-size:clamp(10px, 2.6vw, 11.5px); padding:8px 3px;
     border-radius:11px; border:2px solid #483d7a; border-bottom:4px solid #130e2b;
     background:#211a45; color:#d4cef5; cursor:pointer; line-height:1.1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
     transition:transform .07s ease-out;
@@ -258,11 +258,11 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   }
   .home-bottom { width:100%; max-width:360px; margin:0 auto; display:flex; flex-direction:column; gap:10px; }
   .btn-play-giant { width:100%; padding:15px 18px; font-size:clamp(19px, 5.5vw, 22px); letter-spacing:.8px; border-radius:16px; border-bottom-width:6px; }
-  .mode-switch { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .mode-switch { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
   .mode-pill {
-    font-family:inherit; font-weight:900; font-size:clamp(12.5px, 3.6vw, 14px); padding:10px 6px; border-radius:12px;
+    font-family:inherit; font-weight:900; font-size:clamp(11.5px, 3.2vw, 13.5px); padding:9px 4px; border-radius:12px;
     border:2px solid #4E438C; border-bottom:4px solid #130F2E;
-    background:#1F1942; color:#d4cef5; cursor:pointer;
+    background:#1F1942; color:#d4cef5; cursor:pointer; white-space:nowrap;
     transition:transform .07s ease-out;
   }
   .mode-pill:active, .mode-pill.pressed { transform:translateY(2px); }
@@ -271,7 +271,54 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     color:#fff; border-color:#B5D2FF; border-bottom-color:#0D40A6;
     text-shadow:0 1.5px 0 rgba(0,0,0,.45);
   }
-  .home-icon-row { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .home-icon-row { display:grid; grid-template-columns:repeat(4,1fr); gap:7px; }
+  /* Profile Frame Cosmetics (Item 5f) */
+  .pill-stat.frame-gold { border-color:#FFC800 !important; border-bottom-color:#A86D00 !important; background:linear-gradient(180deg,#5C3B00,#2B1900) !important; }
+  .pill-stat.frame-ruby { border-color:#FF5559 !important; border-bottom-color:#940E13 !important; background:linear-gradient(180deg,#6E1420,#300810) !important; }
+  .pill-stat.frame-crystal { border-color:#52E5FF !important; border-bottom-color:#006F85 !important; background:linear-gradient(180deg,#124E6E,#09253B) !important; }
+  /* Vivid Preview CTA Buttons */
+  .cta-rent {
+    background:linear-gradient(180deg, #43B0FF 0%, #0077FF 100%) !important;
+    border-color:#C2E7FF !important; border-bottom-color:#0046A8 !important;
+    font-size:clamp(14px, 4vw, 16px) !important; padding:12px 14px !important;
+  }
+  .cta-buy {
+    background:linear-gradient(180deg, #FFBE2E 0%, #FF6B00 100%) !important;
+    border-color:#FFF2A8 !important; border-bottom-color:#A83B00 !important;
+    font-size:clamp(14px, 4vw, 16px) !important; padding:12px 14px !important;
+    text-shadow:0 2px 0 rgba(100,28,0,.65) !important;
+  }
+  /* Gold Shop & Mystery Chest */
+  .gold-sec-title { font-size:13px; font-weight:900; color:#FFE04A; text-align:start; margin:12px 2px 5px; }
+  .fx-grid { display:flex; flex-wrap:wrap; gap:5px; margin-top:6px; justify-content:flex-start; }
+  .fx-chip {
+    font-family:inherit; font-weight:900; font-size:11px; padding:6px 8px; border-radius:10px;
+    background:#211A45; border:2px solid #4A4085; border-bottom:3px solid #100C26; color:#d4cef5; cursor:pointer;
+  }
+  .fx-chip.on { background:linear-gradient(180deg,#3CD68B,#17B26A); color:#fff; border-color:#A8F5CE; border-bottom-color:#0A6B3E; }
+  .fx-chip.locked { opacity:.42; pointer-events:none; }
+  .chest-card {
+    padding:12px; border-radius:15px; margin:6px 0 8px; text-align:start;
+    background:linear-gradient(180deg,#3E2278,#201148);
+    border:2px solid #FFC800; border-bottom:5px solid #A87A00;
+  }
+  .pity-track { height:9px; border-radius:6px; background:#120C2B; overflow:hidden; margin:5px 0; border:1px solid #594D9E; }
+  .pity-fill { height:100%; background:linear-gradient(90deg,#FFC800,#FF8A00); transform-origin:left center; transition:transform .2s ease-out; }
+  .house-input-row { display:flex; gap:6px; align-items:center; background:#231C4D; border:2px solid #4A4085; border-radius:12px; padding:6px 8px; }
+  .house-input-row input {
+    flex:1; min-width:0; background:#140F30; color:#fff; border:1.5px solid #594D9E; border-radius:9px;
+    padding:7px 9px; font-family:inherit; font-weight:900; font-size:13px; outline:none;
+  }
+  .house-input-row input:focus { border-color:#FFC800; }
+  /* Levels Mode HUD Bar (Item 10) */
+  #levelHudBar { position:fixed; top:calc(70px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%);
+    display:none; align-items:center; gap:7px; padding:3px 11px; border-radius:10px; white-space:nowrap;
+    background:#1B1440; border:1.5px solid #3CD68B; pointer-events:none; z-index:12; font-size:11px; font-weight:900; }
+  #levelHudBar.show { display:flex; }
+  #levelTrack { width:92px; height:8px; border-radius:6px; background:#0F0B26; overflow:hidden; }
+  #levelFill { width:100%; height:100%; transform:scaleX(0); transform-origin:left center; background:linear-gradient(90deg,#17B26A,#FFC800); transition:transform .16s ease-out; }
+  .go-badge-pill { display:none; margin:4px auto 0; }
+  .go-badge-pill.show { display:inline-block; }
   .home-icon-btn { flex-direction:column; gap:2px; padding:9px 4px; font-size:clamp(11px, 3vw, 12.5px); }
   .home-icon-btn .ic { font-size:20px; line-height:1.1; }
   .daily-dot { position:absolute; top:4px; right:6px; width:9px; height:9px; border-radius:50%;
@@ -731,9 +778,10 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   <div id="comboBanner"></div>
   <div id="feverWrap"><div id="feverFill"></div><div id="feverLbl">🔥 FEVER</div></div>
   <div id="evoHudBar"><span id="evoIcon">🥚</span><div id="evoTrack"><div id="evoFill"></div></div><span id="evoTxt">0/30</span></div>
+  <div id="levelHudBar"><span id="lvlHudLbl">Bölüm 1</span><div id="levelTrack"><div id="levelFill"></div></div><span id="lvlHudTxt">0/600</span></div>
   <div class="score-pop" id="sp0"></div><div class="score-pop" id="sp1"></div><div class="score-pop" id="sp2"></div><div class="score-pop" id="sp3"></div>
   <div class="bar">
-    <div class="pill-stat" id="scorePillTap" style="cursor:pointer;pointer-events:auto">🏆 <b id="scoreBig">0</b></div>
+    <div class="pill-stat" id="scorePillTap">🏆 <b id="scoreBig">0</b></div>
     <div class="pill-stat" id="scoreSub">Rekor 0</div>
     <div class="chip clickable" id="hudGoldChip">🪙 <b id="hudGoldVal">0</b><span class="plus-dot">+</span></div>
     <div class="chip" id="bgRentBadge" style="display:none;pointer-events:none">🎨 <b id="bgRentVal"></b></div>
@@ -772,11 +820,13 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     <button class="brick-btn brick-green btn-play-giant studs-3" id="btnPlay">▶ Oyna</button>
     <div class="mode-switch">
       <button class="mode-pill active" id="btnModeEndless">♾️ Sonsuz</button>
+      <button class="mode-pill" id="btnModeLevels">🎯 Bölüm</button>
       <button class="mode-pill" id="btnModeEvo">🥚 Evrim</button>
     </div>
     <div class="home-icon-row">
       <button class="brick-btn brick-orange small studs-2 home-icon-btn" id="btnShop"><span class="ic">🛒</span><span id="lblMenuShop">Mağaza</span></button>
       <button class="brick-btn brick-yellow small studs-2 home-icon-btn" id="btnDailyHome"><span class="daily-dot" id="dailyDot"></span><span class="ic">🎁</span><span id="lblMenuDaily">Günlük</span></button>
+      <button class="brick-btn brick-cyan small studs-2 home-icon-btn" id="btnMenuShare"><span class="ic">📤</span><span id="lblMenuShare">Paylaş</span></button>
       <button class="brick-btn brick-slate small studs-2 home-icon-btn" id="btnSettings"><span class="ic">⚙️</span><span id="lblMenuSettings">Ayarlar</span></button>
     </div>
   </div>
@@ -794,6 +844,7 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
       <div class="go-score" id="go_score">0</div>
       <div class="go-best" id="go_best">Rekor: 0</div>
       <span class="brick-badge brick-yellow go-new" id="go_new">★ Yeni Rekor! ★</span>
+      <div><span class="brick-badge brick-purple go-badge-pill" id="goBadgePill"></span></div>
     </div>
 
     <!-- Ana teklif: tek büyük parlak yeşil "Devam Et" kartı (reklam, oyun başına 1 kez) -->
@@ -815,10 +866,26 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     <!-- Küçük metin butonu: sadece ikincil stil, altın kazancı varsa -->
     <button class="go-text-btn go-stagger go-d4" id="btnGoDoubleCoins">▶ Altını 2x yap</button>
 
-    <!-- Alt bar: tam genişlik sade "Yeni Oyun" + küçük Menü ikonu (ilk andan tıklanabilir) -->
+    <!-- Alt bar: tam genişlik sade "Yeni Oyun" + Paylaş + küçük Menü ikonu (ilk andan tıklanabilir) -->
     <div class="go-actions go-stagger go-d5">
       <button class="brick-btn brick-blue studs-3 go-newgame" id="btnRetry">▶ Yeni Oyun</button>
+      <button class="brick-btn brick-cyan studs-2 go-menu-btn" id="btnGoShare" aria-label="Share">📤</button>
       <button class="brick-btn brick-slate studs-2 go-menu-btn" id="btnGoMenu" aria-label="Menu">🏠</button>
+    </div>
+  </div>
+</div>
+
+<!-- Item 10: Map-Free Level Complete Celebration Modal -->
+<div class="overlay" id="levelClearOverlay">
+  <div class="panel royal" style="max-width:min(92vw,360px)">
+    <div style="font-size:42px;line-height:1.1">🏆</div>
+    <h1 id="lvlClearTitle">Bölüm Tamamlandı!</h1>
+    <div id="lvlClearSub" style="font-size:15px;font-weight:900;color:#FFE04A;margin:4px 0"></div>
+    <div id="lvlClearGold" style="font-size:14px;font-weight:900;color:#3CD68B;margin-bottom:12px"></div>
+    <button class="brick-btn brick-green btn-play-giant studs-3" id="btnNextLevel" style="width:100%">▶ Sonraki Bölüm</button>
+    <div class="row" style="margin-top:8px">
+      <button class="brick-btn brick-cyan small studs-2" id="btnLvlShare" style="flex:1">📤 Paylaş</button>
+      <button class="brick-btn brick-slate small studs-2" id="btnLvlMenu" style="flex:1">🏠</button>
     </div>
   </div>
 </div>
@@ -873,15 +940,15 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     <div id="sp_status" style="font-size:12.5px;font-weight:900;color:#3CD68B;min-height:17px"></div>
     <div id="dsRow" class="preview-actions">
       <button class="brick-btn brick-green studs-3" id="btnSkinEquip" style="width:100%">✔ Kullan</button>
-      <button class="brick-btn brick-blue studs-3" id="btnSkinRent" style="width:100%">▶ Reklam · 1 Oyun</button>
-      <button class="brick-btn brick-purple studs-3" id="btnSkinBuy" style="width:100%">...</button>
+      <button class="brick-btn brick-blue cta-rent studs-3" id="btnSkinRent" style="width:100%">▶ Reklam · +1 sa</button>
+      <button class="brick-btn brick-orange cta-buy studs-3" id="btnSkinBuy" style="width:100%">...</button>
     </div>
     <div id="bsRow" class="preview-actions" style="display:none">
       <button class="brick-btn brick-green studs-3" id="btnBsEquip" style="width:100%;display:none">✔ Kullan</button>
       <button class="brick-btn brick-yellow studs-3" id="btnBsGold" style="width:100%"></button>
       <button class="brick-btn brick-orange studs-3" id="btnBsVoucher" style="width:100%;display:none">🎟️ Aç (3 Kupon)</button>
-      <button class="brick-btn brick-blue studs-3" id="btnBsAd" style="width:100%">▶ 1 Oyun Dene (Reklam)</button>
-      <button class="brick-btn brick-purple studs-3" id="btnBsBuy" style="width:100%;display:none">...</button>
+      <button class="brick-btn brick-blue cta-rent studs-3" id="btnBsAd" style="width:100%">▶ Reklam · +1 sa</button>
+      <button class="brick-btn brick-orange cta-buy studs-3" id="btnBsBuy" style="width:100%;display:none">...</button>
     </div>
   </div>
 </div>
@@ -897,8 +964,8 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     <div id="bp_status" style="font-size:12.5px;font-weight:900;color:#3CD68B;min-height:17px"></div>
     <div class="preview-actions">
       <button class="brick-btn brick-green studs-3" id="btnBgSelect" style="width:100%">✔ Kullan</button>
-      <button class="brick-btn brick-blue studs-3" id="btnBgRent" style="width:100%">▶ Reklam · 3 Saat</button>
-      <button class="brick-btn brick-purple studs-3" id="btnBgBuy" style="width:100%">...</button>
+      <button class="brick-btn brick-blue cta-rent studs-3" id="btnBgRent" style="width:100%">▶ Reklam · +1 sa</button>
+      <button class="brick-btn brick-orange cta-buy studs-3" id="btnBgBuy" style="width:100%">...</button>
     </div>
   </div>
 </div>
@@ -965,7 +1032,13 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
       <div class="vol-row"><span>🔊</span><span id="lblSetSfx" style="min-width:48px;text-align:start">Ses</span><input type="range" id="rngSfx" min="0" max="100" value="85" /><span id="valSfx" style="min-width:34px;text-align:end">85%</span></div>
       <div class="vol-row"><span>🎵</span><span id="lblSetMusic" style="min-width:48px;text-align:start">Müzik</span><input type="range" id="rngMusic" min="0" max="100" value="55" /><span id="valMusic" style="min-width:34px;text-align:end">55%</span></div>
+      <div style="text-align:start;font-size:12px;font-weight:900;color:#FFE04A;margin-top:2px" id="lblHouseName">🏰 Ejderha Evi Adı</div>
+      <div class="house-input-row">
+        <input type="text" id="inpHouseName" maxlength="14" autocomplete="off" spellcheck="false" placeholder="Ejderha Evi" />
+        <button class="brick-btn brick-green small studs-2" id="btnSaveHouseName" style="flex-shrink:0">Kaydet</button>
+      </div>
       <button class="brick-btn brick-green small studs-2" id="btnToggleHaptics" style="width:100%">📳 Titreşim: Açık</button>
+      <button class="brick-btn brick-slate small studs-2" id="btnTogglePowerSaver" style="width:100%">🔋 Pil Tasarrufu: Kapalı</button>
       <div style="display:flex;gap:8px">
         <button class="brick-btn brick-slate small studs-2" id="btnPrivacyPolicy" style="flex:1">🔒 Gizlilik</button>
         <button class="brick-btn brick-slate small studs-2" id="btnAdPrefs" style="flex:1">⚙️ Reklamlar</button>

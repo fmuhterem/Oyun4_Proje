@@ -90,7 +90,25 @@ export const save = {
   dailyBonusDay: "",
   dailyChestDay: "",
   gameMode: "endless",
-  evo: { stage: 0, xp: 0, totalLines: 0 }
+  evo: { stage: 0, xp: 0, totalLines: 0 },
+  // Item 3: Local-only Dragon House name (NEVER sent over network!)
+  dragonHouseName: "",
+  // Item 5: Gold Cosmetic Sinks (ZERO boosters!)
+  houseDecorOwned: [],
+  houseDecorEquipped: [],
+  dragonAccOwned: [],
+  dragonAccEquipped: "none",
+  fxPacksOwned: [],
+  favoriteFx: [],
+  profileFramesOwned: [],
+  profileFrameEquipped: "none",
+  badgesOwned: [],
+  badgeEquipped: "none",
+  // Item 6: Mystery Chest pity counter
+  chestPity: 0,
+  // Item 10: Map-free Levels Mode
+  levelModeLevel: 1,
+  levelsCompletedCount: 0
 };
 
 export const EVO_STAGES = [
@@ -276,12 +294,16 @@ export function getActiveSkin(){
   if(save.activeSkin && isSkinOwned(save.activeSkin)) return save.activeSkin;
   return save.vip ? "gold" : "ruby";
 }
-export function isSkinOwned(id){
+export function isSkinPermOwned(id){
   if(id === "ruby") return true;
-  if(rentInfo("dragon", id).active) return true; // active timed rental counts as usable
   if(id === "gold" && save.vip) return true;
   if(id === "crystal" && save.dragonPass && (save.dragonPassClaims||[]).includes(20)) return true;
   return Array.isArray(save.ownedSkins) && save.ownedSkins.includes(id);
+}
+export function isSkinOwned(id){
+  if(isSkinPermOwned(id)) return true;
+  if(rentInfo("dragon", id).active) return true; // active timed rental counts as usable
+  return false;
 }
 export function unlockSkin(id){
   if(!Array.isArray(save.ownedSkins)) save.ownedSkins = ["ruby"];
@@ -627,22 +649,178 @@ export function buyDragonFeedWithGold(){
   persist(true);
   return { ok: true, cost, xp, leveledUp: res.leveledUp, info: res.info };
 }
+// Item 6: Grant stacked TIMED reward from Mystery Chest (24-72h, stacks on repeat up to 168h; NEVER grants permanent IAP ownership!)
+export function grantTimedReward(cat, id, hours){
+  const st = _rentStore();
+  const key = cat + ":" + id;
+  const now = nowSecure();
+  let it = st.items[key];
+  if (!it) it = st.items[key] = { end: 0, capEnd: 0, adsDay: "", ads: 0 };
+  const base = it.end > now ? it.end : now;
+  const maxEnd = now + 168 * 3600_000;
+  it.end = Math.min(maxEnd, base + hours * 3600_000);
+  it.capEnd = Math.max(it.capEnd || 0, it.end);
+  persist(true);
+  return { end: it.end, hoursLeft: (it.end - now) / 3600_000 };
+}
+
+export function getMysteryChestOdds(){
+  const cfg = ECONOMY.mysteryChest || { cost: 350, pityThreshold: 5, tiers: [] };
+  const tiers = cfg.tiers || [];
+  const totalW = tiers.reduce((s, x) => s + (x.weight || 0), 0) || 100;
+  return {
+    cost: cfg.cost || 350,
+    pity: save.chestPity || 0,
+    pityThreshold: cfg.pityThreshold || 5,
+    tiers: tiers.map(x => ({ ...x, pct: +((x.weight / totalW) * 100).toFixed(1) }))
+  };
+}
+
+const CHEST_BLOCK_POOL = ["diamond", "gold", "neon", "ice", "lava", "galaxy", "rune", "rainbow", "syncglow"];
+const CHEST_DRAGON_POOL = ["sapphire", "emerald", "gold", "cosmic"];
+const CHEST_BOARD_POOL = ["royal_velvet", "stone_keep", "ice_palace", "lava_core", "forest", "neon_arcade", "sky_glass"];
+
 export function openMysteryChestWithGold(){
-  const cost = ECONOMY.goldSinks?.mysteryChestCost || 250;
+  const cfg = ECONOMY.mysteryChest || { cost: 350, pityThreshold: 5, tiers: [] };
+  const cost = cfg.cost || 350;
   if (save.gold < cost) return { ok: false, reason: "gold", cost };
   save.gold -= cost;
-  const locked = ["sugar", "wood", "diamond", "gold", "neon", "ice", "lava", "galaxy", "rune"].filter(id => !isBlockSkinOwned(id));
+  save.chestPity = (save.chestPity || 0) + 1;
+  const hitPity = save.chestPity >= (cfg.pityThreshold || 5);
+  const allTiers = cfg.tiers || [];
+  const pool = hitPity ? allTiers.filter(x => x.rarity !== "common") : allTiers;
+  const sumW = pool.reduce((s, x) => s + (x.weight || 1), 0);
+  let r = Math.random() * sumW;
+  let picked = pool[pool.length - 1];
+  for (const t0 of pool) {
+    r -= (t0.weight || 1);
+    if (r <= 0) { picked = t0; break; }
+  }
+  if (picked.rarity !== "common") save.chestPity = 0;
+
   let reward;
-  if (locked.length && Math.random() < 0.35) {
-    const sk = locked[(Math.random() * locked.length) | 0];
-    unlockBlockSkin(sk);
-    reward = { kind: "blockSkin", id: sk };
+  if (picked.id === "evo_xp") {
+    const res = feedDragonEvo(Math.max(1, Math.round((picked.xp || 60) / 10)), true);
+    reward = { kind: "evo", rarity: picked.rarity, xp: res.xpGained, leveledUp: res.leveledUp, hitPity };
+  } else if (picked.id === "gold_refund") {
+    const g = picked.gold || 180;
+    save.gold += g;
+    reward = { kind: "gold", rarity: picked.rarity, gold: g, hitPity };
+  } else if (picked.cat === "block") {
+    const id = CHEST_BLOCK_POOL[(Math.random() * CHEST_BLOCK_POOL.length) | 0];
+    const gr = grantTimedReward("block", id, picked.hours || 24);
+    reward = { kind: "timed", cat: "block", id, hours: picked.hours || 24, totalHours: Math.round(gr.hoursLeft), rarity: picked.rarity, hitPity };
+  } else if (picked.cat === "bg") {
+    const bgs = (_bgMetaCache || []).filter(x => x.erisim === "rent");
+    const id = bgs.length ? bgs[(Math.random() * bgs.length) | 0].id : "gece_yildiz";
+    const gr = grantTimedReward("bg", id, picked.hours || 24);
+    reward = { kind: "timed", cat: "bg", id, hours: picked.hours || 24, totalHours: Math.round(gr.hoursLeft), rarity: picked.rarity, hitPity };
+  } else if (picked.cat === "board") {
+    const id = CHEST_BOARD_POOL[(Math.random() * CHEST_BOARD_POOL.length) | 0];
+    const gr = grantTimedReward("board", id, picked.hours || 48);
+    reward = { kind: "timed", cat: "board", id, hours: picked.hours || 48, totalHours: Math.round(gr.hoursLeft), rarity: picked.rarity, hitPity };
   } else {
-    const res = feedDragonEvo(5, true);
-    reward = { kind: "evo", xp: res.xpGained, leveledUp: res.leveledUp };
+    const id = CHEST_DRAGON_POOL[(Math.random() * CHEST_DRAGON_POOL.length) | 0];
+    const gr = grantTimedReward("dragon", id, picked.hours || 72);
+    reward = { kind: "timed", cat: "dragon", id, hours: picked.hours || 72, totalHours: Math.round(gr.hoursLeft), rarity: picked.rarity, hitPity };
   }
   persist(true);
-  return { ok: true, cost, reward };
+  return { ok: true, cost, reward, pity: save.chestPity, pityThreshold: cfg.pityThreshold || 5 };
+}
+
+// Item 5: Gold Cosmetic Shop Helpers (STRICTLY Cosmetic/Progression — NEVER Boosters!)
+export function buyGoldCosmetic(category, id){
+  const sinks = ECONOMY.goldSinks || {};
+  const list = sinks[category] || [];
+  const item = list.find(x => x.id === id);
+  if (!item) return { ok: false, reason: "invalid" };
+  const ownedKey = {
+    houseDecor: "houseDecorOwned",
+    dragonAccessories: "dragonAccOwned",
+    fxPacks: "fxPacksOwned",
+    profileFrames: "profileFramesOwned",
+    badges: "badgesOwned"
+  }[category];
+  if (!ownedKey) return { ok: false, reason: "invalid" };
+  if (!Array.isArray(save[ownedKey])) save[ownedKey] = [];
+  if (save[ownedKey].includes(id)) return { ok: true, already: true };
+  if (save.gold < item.price) return { ok: false, reason: "gold", price: item.price };
+  save.gold -= item.price;
+  save[ownedKey].push(id);
+  // Auto-equip immediately upon purchase!
+  toggleEquipGoldCosmetic(category, id, true);
+  persist(true);
+  return { ok: true, item };
+}
+
+export function toggleEquipGoldCosmetic(category, id, forceOn = false){
+  if (category === "houseDecor") {
+    if (!Array.isArray(save.houseDecorEquipped)) save.houseDecorEquipped = [];
+    const has = save.houseDecorEquipped.includes(id);
+    if (has && !forceOn) {
+      save.houseDecorEquipped = save.houseDecorEquipped.filter(x => x !== id);
+    } else if (!has) {
+      // Sign frames are mutually exclusive
+      if (id === "sign_gold" || id === "sign_diamond") {
+        save.houseDecorEquipped = save.houseDecorEquipped.filter(x => x !== "sign_gold" && x !== "sign_diamond");
+      }
+      save.houseDecorEquipped.push(id);
+    }
+  } else if (category === "dragonAccessories") {
+    save.dragonAccEquipped = (!forceOn && save.dragonAccEquipped === id) ? "none" : id;
+  } else if (category === "profileFrames") {
+    save.profileFrameEquipped = (!forceOn && save.profileFrameEquipped === id) ? "none" : id;
+  } else if (category === "badges") {
+    save.badgeEquipped = (!forceOn && save.badgeEquipped === id) ? "none" : id;
+  }
+  persist(true);
+  return true;
+}
+
+export function getUnlockedFxIds(){
+  const ids = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  const ownedPacks = Array.isArray(save.fxPacksOwned) ? save.fxPacksOwned : [];
+  for (const p of (ECONOMY.goldSinks?.fxPacks || [])) {
+    if (ownedPacks.includes(p.id) && Array.isArray(p.fxIds)) {
+      for (const n of p.fxIds) if (!ids.includes(n)) ids.push(n);
+    }
+  }
+  return ids;
+}
+
+export function toggleFavoriteFx(fxId){
+  const unlocked = getUnlockedFxIds();
+  if (!unlocked.includes(fxId)) return false;
+  if (!Array.isArray(save.favoriteFx)) save.favoriteFx = [];
+  const idx = save.favoriteFx.indexOf(fxId);
+  if (idx >= 0) save.favoriteFx.splice(idx, 1);
+  else save.favoriteFx.push(fxId);
+  persist(true);
+  return true;
+}
+
+export function getActiveFxPool(){
+  const unlocked = getUnlockedFxIds();
+  const favs = Array.isArray(save.favoriteFx) ? save.favoriteFx.filter(id => unlocked.includes(id)) : [];
+  return favs.length > 0 ? favs : unlocked;
+}
+
+// Item 10: Map-Free Levels Mode (target score per level + interstitial every 4 completed levels)
+export function getLevelTargetScore(level = save.levelModeLevel || 1){
+  const lv = Math.max(1, Math.floor(level));
+  return Math.round(350 + lv * 220 + Math.pow(lv, 1.32) * 45);
+}
+
+export function completeLevelModeStage(){
+  const cur = Math.max(1, save.levelModeLevel || 1);
+  const bonusGold = Math.min(80, 25 + cur * 3);
+  save.gold += bonusGold;
+  save.levelModeLevel = cur + 1;
+  save.levelsCompletedCount = (save.levelsCompletedCount || 0) + 1;
+  const every = ECONOMY.levelMode?.interstitialEvery || 4;
+  const shouldShowInterstitial = (save.levelsCompletedCount % every === 0);
+  persist(true);
+  return { clearedLevel: cur, nextLevel: save.levelModeLevel, completedCount: save.levelsCompletedCount, bonusGold, shouldShowInterstitial };
 }
 export function bgThemeOwned(id, access){
   if(!save.bgTheme) return false;
@@ -774,10 +952,14 @@ export function getBlockSkin(){
   if(save.blockSkin && isBlockSkinOwned(save.blockSkin)) return save.blockSkin;
   return "classic";
 }
-export function isBlockSkinOwned(id){
+export function isBlockSkinPermOwned(id){
   if(id === "classic") return true;
-  if(rentInfo("block", id).active) return true; // active timed rental counts as usable
   return Array.isArray(save.ownedBlockSkins) && save.ownedBlockSkins.includes(id);
+}
+export function isBlockSkinOwned(id){
+  if(isBlockSkinPermOwned(id)) return true;
+  if(rentInfo("block", id).active) return true; // active timed rental counts as usable
+  return false;
 }
 export function unlockBlockSkin(id){
   if(!Array.isArray(save.ownedBlockSkins)) save.ownedBlockSkins = ["classic"];
@@ -1005,6 +1187,28 @@ export const ads = {
     try{ await c.prepareInterstitial({ adId: getAdUnitId("interstitial") }); this._interstitialReady = true; }catch(e){}
   },
   markLevelPlayed(){ save.levelsSinceAd++; persist(); },
+  async showLevelInterstitial(completedCount){
+    const every = ECONOMY.levelMode?.interstitialEvery || 4;
+    if (completedCount <= 0 || completedCount % every !== 0) return false;
+    if (save.vip || save.noAds || isAdFreeActive()) return false;
+    const c = this._cap();
+    const adId = getAdUnitId("interstitial");
+    if (c) {
+      window.__adOpen = true;
+      try {
+        if (!this._interstitialReady) await c.prepareInterstitial({ adId });
+        this._interstitialReady = false;
+        await c.showInterstitial();
+      } catch (e) { this._interstitialReady = false; return false; }
+      finally { window.__adOpen = false; }
+    } else {
+      await new Promise(r => setTimeout(r, 320));
+    }
+    save.lastInterstitialAt = Date.now();
+    persist();
+    ev.interstitialShown(completedCount);
+    return true;
+  },
   async showInterstitial(level = save.unlockedLevel){
     if(!this.shouldShowInterstitial(level)) return false;
     const c = this._cap();

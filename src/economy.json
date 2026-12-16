@@ -78,15 +78,58 @@
     "bonusGold": 35
   },
   "goldSinks": {
-    "dragonFeedCost": 120,
-    "dragonFeedXp": 30,
-    "mysteryChestCost": 250,
+    "dragonFeedCost": 180,
+    "dragonFeedXp": 40,
+    "mysteryChestCost": 350,
     "blockSkins": {
       "classic": 0,
-      "sugar": 350,
-      "wood": 450
+      "sugar": 450,
+      "wood": 650
     },
-    "voucherUnlockCost": 3
+    "voucherUnlockCost": 3,
+    "houseDecor": [
+      { "id": "flag",         "icon": "🚩", "price": 350 },
+      { "id": "torch",        "icon": "🔥", "price": 550 },
+      { "id": "sign_gold",    "icon": "🪵", "price": 700 },
+      { "id": "crystals",     "icon": "💎", "price": 950 },
+      { "id": "gold_hoard",   "icon": "💰", "price": 1350 },
+      { "id": "sign_diamond", "icon": "✨", "price": 1650 }
+    ],
+    "dragonAccessories": [
+      { "id": "scarf",      "icon": "🧣", "price": 450 },
+      { "id": "shades",     "icon": "🕶️", "price": 750 },
+      { "id": "wizard_hat", "icon": "🧙", "price": 1200 },
+      { "id": "crown",      "icon": "👑", "price": 2200 }
+    ],
+    "fxPacks": [
+      { "id": "fx_cosmic", "icon": "🌌", "price": 900,  "fxIds": [11, 12, 13, 14, 15] },
+      { "id": "fx_storm",  "icon": "⚡", "price": 1400, "fxIds": [16, 17, 18, 19, 20] }
+    ],
+    "profileFrames": [
+      { "id": "frame_gold",    "icon": "🟨", "price": 600 },
+      { "id": "frame_ruby",    "icon": "🟥", "price": 1100 },
+      { "id": "frame_crystal", "icon": "💠", "price": 1900 }
+    ],
+    "badges": [
+      { "id": "badge_combo",   "icon": "⚡", "price": 500 },
+      { "id": "badge_dragon",  "icon": "🐉", "price": 1100 },
+      { "id": "badge_master",  "icon": "🏆", "price": 2600 }
+    ]
+  },
+  "mysteryChest": {
+    "cost": 350,
+    "pityThreshold": 5,
+    "tiers": [
+      { "id": "evo_xp",       "weight": 34, "rarity": "common", "xp": 60 },
+      { "id": "gold_refund",  "weight": 20, "rarity": "common", "gold": 180 },
+      { "id": "block_24h",    "weight": 18, "rarity": "rare",   "cat": "block",  "hours": 24 },
+      { "id": "bg_24h",       "weight": 12, "rarity": "rare",   "cat": "bg",     "hours": 24 },
+      { "id": "board_48h",    "weight": 9,  "rarity": "epic",   "cat": "board",  "hours": 48 },
+      { "id": "dragon_72h",   "weight": 7,  "rarity": "legend", "cat": "dragon", "hours": 72 }
+    ]
+  },
+  "levelMode": {
+    "interstitialEvery": 4
   },
   "offers": {
     "spaceTightFillRatio": 0.80,
