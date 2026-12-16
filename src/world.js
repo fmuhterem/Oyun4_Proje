@@ -96,9 +96,9 @@ export function saveQualityProfile(p){
 }
 export function profileMaxDpr(profile){
   const devDpr = (typeof window !== "undefined" && window.devicePixelRatio) || 1;
-  // Crisp mobile DPR tuned for locked 55-60 FPS on mid-tier Mali-G51 GPUs (1.5 low / 1.65 mid / 2.0 desktop-high)
+  // Crisp mobile DPR tuned for locked 55-60 FPS on mid-tier Mali-G51 GPUs (1.6 low / 2.0 mid / 2.25 high)
   const cap = IS_MOBILE_GPU
-    ? (profile === "low" ? 1.4 : (profile === "mid" ? 1.65 : 1.75))
+    ? (profile === "low" ? 1.6 : (profile === "mid" ? 2.0 : 2.25))
     : (profile === "low" ? 1.5 : 2.0);
   return Math.min(devDpr, cap);
 }
