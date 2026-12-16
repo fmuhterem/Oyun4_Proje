@@ -33,7 +33,7 @@ import {
   canClaimDailyLogin, claimDailyLoginReward, hasAnyDailyNotification,
   getBoosterAdState, addFeatureViaAd, calcRunGold, buyDragonFeedWithGold, openMysteryChestWithGold,
   getMysteryChestOdds, buyGoldCosmetic, toggleEquipGoldCosmetic, getUnlockedFxIds, toggleFavoriteFx, getActiveFxPool,
-  getLevelTargetScore, completeLevelModeStage,
+  getLevelTargetScore, completeLevelModeStage, resetRunEvo, claimShareReward,
   EVO_STAGES, ensureEvo, feedDragonEvo
 } from "./save.js";
 import { createDailyController } from "./daily_ui.js";
@@ -642,15 +642,15 @@ const clearFxStats = CLEAR_FX_LIST.map(f => ({ id: f.id, name: f.name, frames: 0
 
 function pickClearStyle(){
   if (FORCED_CLEAR_FX >= 0) return FORCED_CLEAR_FX;
-  // Item 5c: Respect unlocked explosion FX packs & player's Favorite FX selection (no repeat of last 5 when possible!)
-  const allowedIds = getActiveFxPool();
-  const allowedIdxs = allowedIds.map(id => id - 1).filter(i => i >= 0 && i < CLEAR_FX_LIST.length);
-  const base = allowedIdxs.length ? allowedIdxs : CLEAR_FX_LIST.map((_, i) => i);
-  const fresh = base.filter(i => !recentClearStyles.includes(i));
-  const pool = fresh.length ? fresh : base;
+  // All 20 explosion FX are ALWAYS unlocked; strictly never repeat any of the last 5!
+  const fresh = [];
+  for (let i = 0; i < CLEAR_FX_LIST.length; i++) {
+    if (!recentClearStyles.includes(i)) fresh.push(i);
+  }
+  const pool = fresh.length ? fresh : CLEAR_FX_LIST.map((_, i) => i);
   const s = pool[(Math.random() * pool.length) | 0];
   recentClearStyles.push(s);
-  if (recentClearStyles.length > Math.min(5, Math.max(1, base.length - 1))) recentClearStyles.shift();
+  if (recentClearStyles.length > 5) recentClearStyles.shift();
   return s;
 }
 
@@ -1437,7 +1437,7 @@ function resumeRun(){
   const run = save.run;
   if (!hasResumableRun()) { toast(t("notReady")); return; }
   cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
-  hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner();
+  hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner(); hideAdOfferToast();
   flushReturningPad(); drag = null; dragGroup.visible = false; hideGhost();
   boardAPI.setMenuMode(false);
   rescueUsed = 0;
@@ -2369,21 +2369,22 @@ function openRefillOffer(name){
   if ($("refillOut")) $("refillOut").textContent = t("outOfCharges");
   const adSt = getBoosterAdState(name);
   const adReady = ads.isRewardedReady();
+  const adGrant = (ECONOMY.rewardedAds && ECONOMY.rewardedAds.featureGrantCount) || 3;
   const adBtn = $("btnRefillAd");
   if (adBtn) {
     if (!adSt.allowed) {
       adBtn.disabled = true;
-      adBtn.textContent = `${t("watchAd")}: +1 ${t(name)} (${adSt.used}/${adSt.limit})`;
+      adBtn.textContent = `${t("watchAd")}: +${adGrant} ${t(name)} (${adSt.used}/${adSt.limit})`;
     } else if (!adReady) {
       adBtn.disabled = true;
       const _st = ads.rewardedStatus();
       adBtn.textContent = _st === "loading" || _st === "showing"
-        ? `⏳ ${t("loading")}: +1 ${t(name)}`
-        : `${t("watchAd")}: +1 ${t(name)} · ${t("notReady")}`;
+        ? `⏳ ${t("loading")}: +${adGrant} ${t(name)}`
+        : `${t("watchAd")}: +${adGrant} ${t(name)} · ${t("notReady")}`;
     } else {
       const left = Math.max(0, (adSt.limit || 0) - (adSt.used || 0));
       adBtn.disabled = false;
-      adBtn.textContent = `▶ ${t("watchAd")}: +1 ${t(name)} (${left}/${adSt.limit})`;
+      adBtn.textContent = `▶ ${t("watchAd")}: +${adGrant} ${t(name)} (${left}/${adSt.limit})`;
     }
   }
   renderRefillPacks();
@@ -2920,7 +2921,7 @@ function showMenu(){
   const t0 = performance.now();
   const prevState = state;
   cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
-  hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner();
+  hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner(); hideAdOfferToast();
   state = "menu"; paused = false;
   voxelDragon.setSad(false);
   boardAPI.setMenuMode(true);
@@ -2946,7 +2947,7 @@ let rescueUsed = 0;
 
 function startGame(){
   cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
-  hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner();
+  hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner(); hideAdOfferToast();
   flushReturningPad(); drag = null; dragGroup.visible = false; hideGhost();
   boardAPI.setMenuMode(false);
   rescueUsed = 0;
@@ -2965,6 +2966,10 @@ function startGame(){
   resetIdleTimer();
   wasInDanger = false;
   runEvoLines = 0; runEvoXp = 0;
+  // Evolution Mode ALWAYS starts fresh as a Dragon Egg (stage 0) and evolves live during the run!
+  if ((save.gameMode || "endless") === "evo") resetRunEvo();
+  hideAdOfferToast();
+  adToastTimer = (ECONOMY.toastOffer?.firstDelaySec || 120);
   applyDragonColor();
   skinId = getBlockSkin();
   applyBoardSkinMaterials();
@@ -3057,7 +3062,7 @@ safeClick($("btnRefillAd"), async () => {
     if (g.ok) {
       closeRefillOffer(false);
       refreshBoosterStates();
-      toast(`✅ +1 ${t(target)}`);
+      toast(`✅ +${g.granted} ${t(target)}`);
     } else {
       toast(g.reason === "feature_cap" ? t("dailyLimitReached") : t("notReady"));
     }
@@ -3230,7 +3235,7 @@ function gameOver(){
   state = "over";
   save.run = null; // run finished — nothing left to resume
   cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
-  hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner();
+  hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner(); hideAdOfferToast();
   clearRentedSkin();
   clearRentedBlockSkin();
   skinId = getBlockSkin();
@@ -3303,6 +3308,13 @@ function gameOver(){
   }
   const scoreCard = $("goScoreCard");
   if (scoreCard) scoreCard.classList.toggle("record", isRecord);
+  hideAdOfferToast();
+  const gsBtn = $("btnGoShare");
+  if (gsBtn) {
+    const shareBonus = ECONOMY.shareRewardGold || 25;
+    const todayStr = new Date().toISOString().slice(0, 10);
+    gsBtn.textContent = save.shareRewardDay === todayStr ? "📤" : `📤 +${shareBonus}🪙`;
+  }
   voxelDragon.setSad(true); // sakin/üzgün ejderha pozu (3D sahne, küçük ikon başlık yanında)
   drawGameOverSnap();
   animateGoScore(score, isRecord);
@@ -3617,45 +3629,7 @@ function renderShop(){
     addGoldSec(t("secDragonAcc"), "dragonAccessories", ECONOMY.goldSinks?.dragonAccessories || [], save.dragonAccOwned,
       id => save.dragonAccEquipped === id);
 
-    // 3) Explosion FX Packs + Favorite FX Selector (Item 5c)
-    const fxH = document.createElement("div");
-    fxH.className = "gold-sec-title";
-    fxH.textContent = t("secFxPacks");
-    body.appendChild(fxH);
-    const fxList = document.createElement("div");
-    fxList.className = "shop-list";
-    for (const pk of (ECONOMY.goldSinks?.fxPacks || [])) {
-      const owned = (save.fxPacksOwned || []).includes(pk.id);
-      fxList.appendChild(makeShopRow(pk.icon, t(pk.id), "", owned ? "✔ " + t("owned") : `🪙 ${fmtNum(pk.price)}`,
-        owned ? "slate" : "yellow", owned || save.gold < pk.price, () => {
-          const r = buyGoldCosmetic("fxPacks", pk.id);
-          if (r.ok) { sfx.shopBuy(); updateHUD(); renderShop(); toast("✅ " + t(pk.id)); }
-          else toast(t("cantAfford"));
-        }));
-    }
-    body.appendChild(fxList);
-
-    const favBox = document.createElement("div");
-    favBox.style.cssText = "background:#171236;border:2px solid #4A4085;border-radius:13px;padding:9px;margin-top:7px;text-align:start";
-    favBox.innerHTML = `<div style="font-size:12px;font-weight:900;color:#FFE04A">⭐ ${t("favFxTitle")}</div>
-      <div style="font-size:10.5px;color:#d4cef2;margin-top:2px">${t("favFxHint")}</div>`;
-    const fxGrid = document.createElement("div");
-    fxGrid.className = "fx-grid";
-    const unlockedFx = getUnlockedFxIds();
-    const favs = save.favoriteFx || [];
-    for (const def of CLEAR_FX_LIST) {
-      const isUnl = unlockedFx.includes(def.id);
-      const isOn = isUnl && (favs.length === 0 || favs.includes(def.id));
-      const chip = document.createElement("button");
-      chip.className = "fx-chip" + (isOn ? " on" : "") + (!isUnl ? " locked" : "");
-      chip.textContent = `${isUnl ? "" : "🔒 "}#${def.id} ${def.name}`;
-      if (isUnl) safeClick(chip, () => { toggleFavoriteFx(def.id); sfx.select(); renderShop(); });
-      fxGrid.appendChild(chip);
-    }
-    favBox.appendChild(fxGrid);
-    body.appendChild(favBox);
-
-    // 4) Profile Frames & Game-Over Badges (Item 5f)
+    // 3) Profile Frames & Game-Over Badges (All 20 explosion FX are always free & unlocked — removed from shop!)
     addGoldSec(t("secFramesBadges"), "profileFrames", ECONOMY.goldSinks?.profileFrames || [], save.profileFramesOwned,
       id => save.profileFrameEquipped === id);
     const bList = document.createElement("div");
@@ -3692,33 +3666,33 @@ function renderShop(){
         else toast(res.reason === "clock" ? t("clockError") : t("dailyClaimed"));
       }));
 
-    // 2) All 6 Powers: STRICTLY Rewarded Ad (max 5/day per power) OR Real-Money Packs — ZERO GOLD BUY!
+    // 2) All 6 Powers: STRICTLY Rewarded Ad (1 Ad = +3 charges, crystal-clear copy — ZERO confusion with owned count, ZERO GOLD BUY!)
     const icons = { hammer: "🔨", undo: "↩️", rotate: "🔄", refresh: "✨", dragonFire: "🔥", dragonClaw: "🐾" };
-    const adReady = ads.isRewardedReady();
+    const adGrant = (ECONOMY.rewardedAds && ECONOMY.rewardedAds.featureGrantCount) || 3;
     for (const id of BOOSTER_IDS) {
       const adSt = getBoosterAdState(id);
       const row = document.createElement("div");
       row.className = "shop-item";
       const count = save.boosters[id] || 0;
-      const badgeHtml = (id === "dragonClaw" || id === "undo") ? `<span class="brick-badge brick-green">${t("badgeNew")}</span>` : "";
+      const stockHtml = `<span class="brick-badge brick-blue">${t("inStock", { n: fmtNum(count) })}</span>`;
       row.innerHTML = `<div class="shop-item-ic">${icons[id]}</div>
         <div class="shop-item-info">
-          <div class="shop-item-name">${t(id)} (×${fmtNum(count)}) ${badgeHtml}</div>
-          <div class="shop-item-desc">▶ ${t("watchAd")}: ${adSt.used}/${adSt.limit}</div>
+          <div class="shop-item-name">${t(id)} ${stockHtml}</div>
+          <div class="shop-item-desc">${t("shopAdGrantDesc", { grant: adGrant, used: adSt.used, limit: adSt.limit })}</div>
         </div>
         <div style="display:flex;gap:6px;flex-shrink:0"></div>`;
       const actWrap = row.lastElementChild;
       const aBtn = document.createElement("button");
       aBtn.className = "brick-btn brick-blue small studs-2";
       const _ast = ads.rewardedStatus();
-      aBtn.textContent = !adSt.allowed ? `${adSt.used}/${adSt.limit}` : (_ast === "ready" ? "▶ +1" : adBtnLabel());
+      aBtn.textContent = !adSt.allowed ? `${adSt.used}/${adSt.limit}` : (_ast === "ready" ? `▶ +${adGrant}` : adBtnLabel());
       aBtn.disabled = !adSt.allowed || _ast !== "ready";
       safeClick(aBtn, async () => {
         if (ads.rewardedStatus()==="showing") { toast(t("loading")); return; }
         const ok = await ads.showRewarded("shop_" + id);
         if (ok) {
           const g = addFeatureViaAd(id);
-          if (g.ok) { sfx.coin(); toast(`+1 ${t(id)}`); refreshBoosterStates(); renderShop(); }
+          if (g.ok) { sfx.coin(); toast(`+${g.granted} ${t(id)}`); refreshBoosterStates(); renderShop(); }
           else toast(g.reason === "feature_cap" ? t("dailyLimitReached") : t("notReady"));
         }
         else toast(t("notReady"));
@@ -4320,7 +4294,65 @@ safeClick($("btnModeEndless"), () => { save.gameMode = "endless"; persist(); sfx
 safeClick($("btnModeLevels"),  () => { save.gameMode = "levels";  persist(); sfx.select(); syncModeUI(); applyEvoDragonVisual(); });
 safeClick($("btnModeEvo"),     () => { save.gameMode = "evo";     persist(); sfx.select(); syncModeUI(); applyEvoDragonVisual(); });
 
-// Item 4: Share Score Card button (Menu, Game Over & Level Clear — Capacitor Share + FileProvider, zero user/ad/tracking data!)
+// Right-Edge Static Toy-Brick Rewarded Offer Toast (All Modes, ~5 min interval, thumb height, zero wobble, top-right X!)
+const TOAST_OFFERS = [
+  { booster: "hammer",     icon: "🔨", cls: "toast-red" },
+  { booster: "dragonFire", icon: "🔥", cls: "toast-orange" },
+  { booster: "rotate",     icon: "🔄", cls: "toast-blue" },
+  { booster: "refresh",    icon: "✨", cls: "toast-purple" }
+];
+let adToastTimer = (ECONOMY.toastOffer?.firstDelaySec || 120);
+let adToastVisibleLeft = 0;
+let adToastIdx = 0;
+let adToastCurOffer = null;
+function hideAdOfferToast(){
+  adToastVisibleLeft = 0;
+  adToastCurOffer = null;
+  const el = $("adOfferToast");
+  if (el) el.classList.remove("show");
+}
+function showAdOfferToast(forceIdx = -1){
+  const el = $("adOfferToast");
+  if (!el) return false;
+  if (!ads.isRewardedReady()) return false;
+  const idx = forceIdx >= 0 ? (forceIdx % TOAST_OFFERS.length) : (adToastIdx++ % TOAST_OFFERS.length);
+  const offer = TOAST_OFFERS[idx];
+  const adSt = getBoosterAdState(offer.booster);
+  if (!adSt.allowed) return false;
+  const grantN = (ECONOMY.toastOffer?.rewardCount || ECONOMY.rewardedAds?.featureGrantCount || 3);
+  adToastCurOffer = offer;
+  adToastVisibleLeft = (ECONOMY.toastOffer?.visibleSec || 18);
+  el.classList.remove("toast-red", "toast-orange", "toast-blue", "toast-purple");
+  el.classList.add(offer.cls);
+  if ($("toastAdIcon")) $("toastAdIcon").textContent = offer.icon;
+  if ($("toastAdTitle")) $("toastAdTitle").textContent = t("toastOfferTitle", { n: grantN, item: t(offer.booster) });
+  if ($("btnToastAdWatch")) $("btnToastAdWatch").textContent = t("toastAdWatch", { n: grantN });
+  el.classList.add("show");
+  return true;
+}
+safeClick($("btnToastAdClose"), () => { sfx.uiClose(); hideAdOfferToast(); });
+safeClick($("btnToastAdWatch"), async () => {
+  const offer = adToastCurOffer;
+  if (!offer) return;
+  if (ads.rewardedStatus() === "showing") { toast(t("loading")); return; }
+  hideAdOfferToast();
+  const ok = await ads.showRewarded("toast_" + offer.booster);
+  if (ok) {
+    const g = addFeatureViaAd(offer.booster);
+    if (g.ok) {
+      sfx.coin();
+      refreshBoosterStates();
+      updateHUD();
+      toast(`🎁 +${g.granted} ${t(offer.booster)}!`);
+    } else {
+      toast(g.reason === "feature_cap" ? t("dailyLimitReached") : t("notReady"));
+    }
+  } else {
+    toast(t("notReady"));
+  }
+});
+
+// Share Score Card button (Game Over & Level Clear — awards small daily gold bonus!)
 async function handleShareClick(){
   sfx.select();
   const res = await shareScoreCard({
@@ -4332,10 +4364,20 @@ async function handleShareClick(){
     shareTitle: t("shareBtn"),
     isRtl: isRTL()
   });
-  if (res.ok) toast("📤 " + t("shareReady"));
-  else if (!String(res.reason || "").toLowerCase().includes("cancel")) toast(t("shareFailed"));
+  if (res.ok) {
+    const rw = claimShareReward();
+    if (rw.ok) {
+      sfx.coin();
+      updateHUD();
+      if ($("btnGoShare")) $("btnGoShare").textContent = "📤";
+      toast(`📤 ${t("shareReady")} +${fmtNum(rw.gold)} 🪙`);
+    } else {
+      toast("📤 " + t("shareReady"));
+    }
+  } else if (!String(res.reason || "").toLowerCase().includes("cancel")) {
+    toast(t("shareFailed"));
+  }
 }
-safeClick($("btnMenuShare"), handleShareClick);
 safeClick($("btnGoShare"), handleShareClick);
 safeClick($("btnLvlShare"), handleShareClick);
 
@@ -4880,12 +4922,23 @@ function loop(){
   }
 
   const camMoving = camRig.pos.distanceToSquared(camGoal.pos) > 1e-4 || camRig.tgt.distanceToSquared(camGoal.tgt) > 1e-4;
-  // Fever countdown, 6-second idle dragon visual tantrum & autonomous 360° roaming (NO text bubbles!)
+  // Fever countdown, right-edge toast offer timer (all modes, ~5 min interval), idle dragon & autonomous roaming
   if (state === "playing") {
     tickFever(dt);
     tickFeverBoardFx(t, dt);
-    // Item 1: throttled run snapshot — boosters/line-clears also mutate the board between placements
-    if (!paused && t - _runSnapT > 2.5){ _runSnapT = t; saveRunSnapshot(); }
+    // Removed 2.5s rAF saveRunSnapshot() stall — snapshots now flush ONLY on placement/pause/pagehide!
+    if (!paused) {
+      if (adToastVisibleLeft > 0) {
+        adToastVisibleLeft -= dt;
+        if (adToastVisibleLeft <= 0) hideAdOfferToast();
+      } else if (!drag && !hammerBusy && !rotateState && ScreenMgr.stack.length === 0) {
+        adToastTimer -= dt;
+        if (adToastTimer <= 0) {
+          adToastTimer = (ECONOMY.toastOffer?.intervalSec || 300);
+          showAdOfferToast();
+        }
+      }
+    }
     if (!paused && !drag && !hammerBusy && !activeRockets.length && !rotateState) {
       idlePlaceTimer += dt;
       if (idlePlaceTimer >= 6.0) {
@@ -4937,7 +4990,7 @@ function loop(){
     camera.position.y += (Math.random() - 0.5) * 0.1 * shakeT * 3;
   }
   camera.lookAt(camRig.tgt);
-  if (!drag) layoutBoosters(); // keep buttons glued to 3D sockets while the camera eases (no DOM writes mid-drag)
+  if (!drag && camMoving) layoutBoosters(); // only re-project 3D sockets when camera actually moved (0 wasted per-frame math!)
   const _renT0 = drag ? performance.now() : 0;
   if (logPerfAfterRender) renderer.info.reset();
   if (previewLive) {
@@ -4965,8 +5018,8 @@ function loop(){
   }
 }
 
-// debug / test handle
-window.__rb = {
+// debug / test handle — STRICTLY stripped in production/release builds (Play compliance!)
+if (import.meta.env.DEV) window.__rb = {
   state: () => state, score: () => score, grid: () => grid, tray: () => tray,
   best: () => best, skin: () => skinId,
   project: v => {
@@ -5065,10 +5118,12 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
 (async function init(){
   try{ await loadSave(); }catch(_){}
   if (save.batterySaverManual) powerSaver = true;
-  try{ ads.init().catch(()=>{}); }catch(_){}
-  // Item 1: silent purchase sync on boot — queryPurchases merges Play-owned items into local save
-  try{ iap.init().then(() => { shopDirty = true; if ($("shopOverlay")?.classList.contains("show")) renderShop(); iap.restore().catch(()=>{}); }).catch(()=>{}); }catch(_){}
-  try{ Promise.resolve(analytics.init && analytics.init()).catch(()=>{}); }catch(_){}
+  // Defer native SDK init slightly so splash & WebGL boot NEVER stall on startup!
+  setTimeout(() => {
+    try{ ads.init().catch(()=>{}); }catch(_){}
+    try{ iap.init().then(() => { shopDirty = true; if ($("shopOverlay")?.classList.contains("show")) renderShop(); iap.restore().catch(()=>{}); }).catch(()=>{}); }catch(_){}
+    try{ Promise.resolve(analytics.init && analytics.init()).catch(()=>{}); }catch(_){}
+  }, 450);
   // Item 4: Auto-detect device language if not saved
   setLang(save.lang && LANGS.includes(save.lang) ? save.lang : "");
   applyLang();
@@ -5194,8 +5249,8 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
   } catch (_) {}
   loop();
   requestAnimationFrame(() => requestAnimationFrame(bootDone));
-  // Optional visual QA query (?demo=rocket / ?demo=blocks)
-  if (typeof location !== "undefined" && location.search.includes("demo=blocks")) {
+  // Optional visual QA queries — strictly DEV builds ONLY (completely disabled in release!)
+  if (import.meta.env.DEV && typeof location !== "undefined" && location.search.includes("demo=blocks")) {
     setTimeout(() => {
       bootDone();
       setTimeout(() => {
@@ -5217,7 +5272,7 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
       }, 360);
     }, 300);
   }
-  if (typeof location !== "undefined" && location.search.includes("benchclearfx=1")) {
+  if (import.meta.env.DEV && typeof location !== "undefined" && location.search.includes("benchclearfx=1")) {
     setTimeout(async () => {
       bootDone();
       await new Promise(r => setTimeout(r, 350));
@@ -5239,7 +5294,7 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
     }, 300);
   }
   // Item 8: ?debug&perfectclear=1 test trigger — clears board to 100% empty and launches full Perfect Clear celebration!
-  if (typeof location !== "undefined" && location.search.includes("perfectclear=1")) {
+  if (import.meta.env.DEV && typeof location !== "undefined" && location.search.includes("perfectclear=1")) {
     setTimeout(() => {
       bootDone();
       setTimeout(() => {
@@ -5252,7 +5307,7 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
       }, 360);
     }, 300);
   }
-  if (typeof location !== "undefined" && location.search.includes("demo=rocket")) {
+  if (import.meta.env.DEV && typeof location !== "undefined" && location.search.includes("demo=rocket")) {
     setTimeout(() => {
       bootDone();
       startGame();

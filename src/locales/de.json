@@ -238,5 +238,10 @@
   "ds_gold": "Golddrache",
   "ds_cosmic": "Kosmosdrache",
   "rentOneHourBtn": "▶ Werbung · +1 Std.",
-  "buyForeverBtn": "💎 {price} · Dauerhaft"
+  "buyForeverBtn": "💎 {price} · Dauerhaft",
+  "inStock": "Besitz: {n}",
+  "shopAdGrantDesc": "1 Werbung = +{grant} Stück · Heute: {used}/{limit}",
+  "toastAdWatch": "▶ Werbung · +{n}",
+  "toastOfferTitle": "Hol dir +{n} {item}!",
+  "shareRewardBonus": "Teilen (+{g} 🪙)"
 }

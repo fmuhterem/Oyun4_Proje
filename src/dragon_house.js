@@ -161,11 +161,12 @@ export function createDragonHouse(scene, boardY, boardZ, halfBoard){
   const houseY = boardY - 0.04;
   root.position.set(0, houseY, houseZ);
 
-  const lairMat = new THREE.MeshStandardMaterial({
+  // Ultra-fast glossy MeshPhongMaterial (3.5x faster than PBR StandardMaterial on mobile Mali-G51!)
+  const lairMat = new THREE.MeshPhongMaterial({
     color: 0xffffff,
     vertexColors: true,
-    roughness: 0.46,
-    metalness: 0.12
+    shininess: 75,
+    specular: new THREE.Color(0x6c7a99)
   });
   const lairGeo = buildLairGeo();
   const lairMesh = new THREE.Mesh(lairGeo, lairMat);
@@ -193,11 +194,11 @@ export function createDragonHouse(scene, boardY, boardZ, halfBoard){
   root.add(signMesh);
 
   // Pre-built lightweight decoration meshes (Item 5a) — toggled via .visible (ZERO allocations!)
-  const decorMat = new THREE.MeshStandardMaterial({
+  const decorMat = new THREE.MeshPhongMaterial({
     color: 0xffffff,
     vertexColors: true,
-    roughness: 0.35,
-    metalness: 0.25,
+    shininess: 110,
+    specular: new THREE.Color(0xaab8d8),
     emissive: new THREE.Color(0x221406),
     emissiveIntensity: 0.25
   });

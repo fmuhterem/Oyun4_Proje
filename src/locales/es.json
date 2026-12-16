@@ -238,5 +238,10 @@
   "ds_gold": "Dragón Dorado",
   "ds_cosmic": "Dragón Cósmico",
   "rentOneHourBtn": "▶ Ver Anuncio · +1h",
-  "buyForeverBtn": "💎 {price} · Para Siempre"
+  "buyForeverBtn": "💎 {price} · Para Siempre",
+  "inStock": "Tienes: {n}",
+  "shopAdGrantDesc": "1 Anuncio = +{grant} usos · Hoy: {used}/{limit}",
+  "toastAdWatch": "▶ Ver Anuncio · +{n}",
+  "toastOfferTitle": "¡Gana +{n} {item}!",
+  "shareRewardBonus": "Compartir (+{g} 🪙)"
 }

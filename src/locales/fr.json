@@ -238,5 +238,10 @@
   "ds_gold": "Dragon d'Or",
   "ds_cosmic": "Dragon Cosmique",
   "rentOneHourBtn": "▶ Voir Pub · +1h",
-  "buyForeverBtn": "💎 {price} · À Vie"
+  "buyForeverBtn": "💎 {price} · À Vie",
+  "inStock": "En stock : {n}",
+  "shopAdGrantDesc": "1 Pub = +{grant} unités · Aujourd'hui : {used}/{limit}",
+  "toastAdWatch": "▶ Voir Pub · +{n}",
+  "toastOfferTitle": "Gagne +{n} {item} !",
+  "shareRewardBonus": "Partager (+{g} 🪙)"
 }

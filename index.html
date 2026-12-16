@@ -271,7 +271,37 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     color:#fff; border-color:#B5D2FF; border-bottom-color:#0D40A6;
     text-shadow:0 1.5px 0 rgba(0,0,0,.45);
   }
-  .home-icon-row { display:grid; grid-template-columns:repeat(4,1fr); gap:7px; }
+  .home-icon-row { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  /* Right-Edge Static Toy-Brick Rewarded Ad Offer Toast (Thumb-Height, Multi-Color, Zero Wobble, Top-Right Close!) */
+  #adOfferToast {
+    position:fixed; right:calc(8px + env(safe-area-inset-right)); top:56%;
+    transform:translate3d(130%, -50%, 0); opacity:0; pointer-events:none; z-index:44;
+    width:min(56vw, 206px); border-radius:15px; padding:10px 10px 9px;
+    border:2.5px solid rgba(255,255,255,.68); border-bottom:5px solid rgba(0,0,0,.45);
+    color:#fff; text-align:start;
+    transition:transform .26s cubic-bezier(.22,1,.36,1), opacity .2s ease-out;
+  }
+  #adOfferToast.show { transform:translate3d(0, -50%, 0); opacity:1; pointer-events:auto; }
+  #adOfferToast::before {
+    content:""; position:absolute; top:-6px; left:14px; right:36px; height:6px; pointer-events:none;
+    background-repeat:no-repeat;
+    background-image:
+      radial-gradient(ellipse 9px 4px at 26% 100%, rgba(255,255,255,.7) 0 70%, rgba(0,0,0,.25) 72% 95%, transparent 96%),
+      radial-gradient(ellipse 9px 4px at 74% 100%, rgba(255,255,255,.7) 0 70%, rgba(0,0,0,.25) 72% 95%, transparent 96%);
+  }
+  #adOfferToast.toast-red    { background:linear-gradient(180deg,#FF5257,#C9181D); border-color:#FFB8BA; border-bottom-color:#7A0B0F; }
+  #adOfferToast.toast-orange { background:linear-gradient(180deg,#FFA538,#E06800); border-color:#FFE0A6; border-bottom-color:#8A3D00; }
+  #adOfferToast.toast-blue   { background:linear-gradient(180deg,#4D90FF,#1456D6); border-color:#B8D4FF; border-bottom-color:#093080; }
+  #adOfferToast.toast-purple { background:linear-gradient(180deg,#C85CF2,#8B1EC4); border-color:#EBB8FF; border-bottom-color:#530B7A; }
+  .toast-ad-close {
+    position:absolute; top:-8px; right:-6px; width:26px; height:26px; padding:0; border-radius:9px;
+    background:linear-gradient(180deg,#3C4566,#1D2238); color:#fff; border:2px solid #C6D0F0;
+    font-size:12px; font-weight:900; display:flex; align-items:center; justify-content:center; cursor:pointer;
+  }
+  .toast-ad-row { display:flex; align-items:center; gap:8px; margin-bottom:7px; }
+  .toast-ad-ic { font-size:26px; line-height:1; flex-shrink:0; }
+  .toast-ad-ttl { font-size:12.5px; font-weight:900; line-height:1.18; text-shadow:0 1.5px 0 rgba(0,0,0,.45); }
+  .toast-ad-cta { width:100%; padding:7px 8px !important; font-size:12px !important; border-radius:10px !important; }
   /* Profile Frame Cosmetics (Item 5f) */
   .pill-stat.frame-gold { border-color:#FFC800 !important; border-bottom-color:#A86D00 !important; background:linear-gradient(180deg,#5C3B00,#2B1900) !important; }
   .pill-stat.frame-ruby { border-color:#FF5559 !important; border-bottom-color:#940E13 !important; background:linear-gradient(180deg,#6E1420,#300810) !important; }
@@ -801,6 +831,15 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
 </div>
 
 <div id="toast"></div>
+<!-- Right-Edge Static Toy-Brick Rewarded Offer Toast (All Modes, ~5min interval, thumb height, zero wobble!) -->
+<div id="adOfferToast" class="toast-orange" role="dialog" aria-live="polite">
+  <button class="toast-ad-close" id="btnToastAdClose" aria-label="Close">✕</button>
+  <div class="toast-ad-row">
+    <span class="toast-ad-ic" id="toastAdIcon">🔨</span>
+    <div class="toast-ad-ttl" id="toastAdTitle">+3 Çekiç Kazan!</div>
+  </div>
+  <button class="brick-btn brick-green small studs-2 toast-ad-cta" id="btnToastAdWatch">▶ Reklam · +3</button>
+</div>
 <div id="playableBanner" style="display:none;position:fixed;top:56px;left:50%;transform:translateX(-50%);z-index:46;background:#FF8A00;color:#2b1500;font-weight:900;font-size:13px;padding:6px 14px;border-radius:10px;border:2px solid #FFE494"></div>
 
 <!-- Clean Vivid Home Menu -->
@@ -826,7 +865,6 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     <div class="home-icon-row">
       <button class="brick-btn brick-orange small studs-2 home-icon-btn" id="btnShop"><span class="ic">🛒</span><span id="lblMenuShop">Mağaza</span></button>
       <button class="brick-btn brick-yellow small studs-2 home-icon-btn" id="btnDailyHome"><span class="daily-dot" id="dailyDot"></span><span class="ic">🎁</span><span id="lblMenuDaily">Günlük</span></button>
-      <button class="brick-btn brick-cyan small studs-2 home-icon-btn" id="btnMenuShare"><span class="ic">📤</span><span id="lblMenuShare">Paylaş</span></button>
       <button class="brick-btn brick-slate small studs-2 home-icon-btn" id="btnSettings"><span class="ic">⚙️</span><span id="lblMenuSettings">Ayarlar</span></button>
     </div>
   </div>
@@ -866,10 +904,10 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     <!-- Küçük metin butonu: sadece ikincil stil, altın kazancı varsa -->
     <button class="go-text-btn go-stagger go-d4" id="btnGoDoubleCoins">▶ Altını 2x yap</button>
 
-    <!-- Alt bar: tam genişlik sade "Yeni Oyun" + Paylaş + küçük Menü ikonu (ilk andan tıklanabilir) -->
+    <!-- Alt bar: tam genişlik sade "Yeni Oyun" + Paylaş (+ödül) + küçük Menü ikonu -->
     <div class="go-actions go-stagger go-d5">
       <button class="brick-btn brick-blue studs-3 go-newgame" id="btnRetry">▶ Yeni Oyun</button>
-      <button class="brick-btn brick-cyan studs-2 go-menu-btn" id="btnGoShare" aria-label="Share">📤</button>
+      <button class="brick-btn brick-cyan studs-2 go-menu-btn" id="btnGoShare" aria-label="Share" style="width:auto;padding:0 11px;font-size:12.5px;white-space:nowrap">📤</button>
       <button class="brick-btn brick-slate studs-2 go-menu-btn" id="btnGoMenu" aria-label="Menu">🏠</button>
     </div>
   </div>

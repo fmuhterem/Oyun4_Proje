@@ -9,8 +9,8 @@
   "boosterAdDailyLimitPerType": 5,
   "freeDailyBoosterCapPerType": 2,
   "rewardedAds": {
-    "featureGrantCount": 1,
-    "dailyFeatureCapAllSources": 12,
+    "featureGrantCount": 3,
+    "dailyFeatureCapAllSources": 36,
     "grantDedupeMs": 10000
   },
   "undoPerGame": 3,
@@ -101,10 +101,6 @@
       { "id": "wizard_hat", "icon": "🧙", "price": 1200 },
       { "id": "crown",      "icon": "👑", "price": 2200 }
     ],
-    "fxPacks": [
-      { "id": "fx_cosmic", "icon": "🌌", "price": 900,  "fxIds": [11, 12, 13, 14, 15] },
-      { "id": "fx_storm",  "icon": "⚡", "price": 1400, "fxIds": [16, 17, 18, 19, 20] }
-    ],
     "profileFrames": [
       { "id": "frame_gold",    "icon": "🟨", "price": 600 },
       { "id": "frame_ruby",    "icon": "🟥", "price": 1100 },
@@ -130,6 +126,13 @@
   },
   "levelMode": {
     "interstitialEvery": 4
+  },
+  "shareRewardGold": 25,
+  "toastOffer": {
+    "intervalSec": 300,
+    "firstDelaySec": 120,
+    "visibleSec": 18,
+    "rewardCount": 3
   },
   "offers": {
     "spaceTightFillRatio": 0.80,

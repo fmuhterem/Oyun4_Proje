@@ -238,5 +238,10 @@
   "ds_gold": "Golden Dragon",
   "ds_cosmic": "Cosmic Dragon",
   "rentOneHourBtn": "▶ Watch Ad · Rent +1h",
-  "buyForeverBtn": "💎 {price} · Buy Forever"
+  "buyForeverBtn": "💎 {price} · Buy Forever",
+  "inStock": "Owned: {n}",
+  "shopAdGrantDesc": "1 Ad = +{grant} charges · Today: {used}/{limit}",
+  "toastAdWatch": "▶ Watch Ad · +{n}",
+  "toastOfferTitle": "Get +{n} {item}!",
+  "shareRewardBonus": "Share (+{g} 🪙)"
 }

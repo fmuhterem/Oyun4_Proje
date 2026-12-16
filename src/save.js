@@ -108,7 +108,8 @@ export const save = {
   chestPity: 0,
   // Item 10: Map-free Levels Mode
   levelModeLevel: 1,
-  levelsCompletedCount: 0
+  levelsCompletedCount: 0,
+  shareRewardDay: ""
 };
 
 export const EVO_STAGES = [
@@ -120,8 +121,17 @@ export const EVO_STAGES = [
 ];
 
 export function ensureEvo(){
-  if (!save.evo) save.evo = { stage: 0, xp: 0, totalLines: 0 };
+  if (!save.evo) save.evo = { stage: 0, xp: 0, totalLines: 0, bestStage: 0 };
   return save.evo;
+}
+// Evolution Mode ALWAYS starts each run as a Dragon Egg (stage 0) and evolves live during the run!
+export function resetRunEvo(){
+  const e = ensureEvo();
+  e.bestStage = Math.max(e.bestStage || 0, e.stage || 0);
+  e.stage = 0;
+  e.xp = 0;
+  persist();
+  return e;
 }
 export function feedDragonEvo(linesCleared, isCombo = false){
   const e = ensureEvo();
@@ -133,10 +143,21 @@ export function feedDragonEvo(linesCleared, isCombo = false){
   while (e.stage < EVO_STAGES.length - 1 && e.xp >= EVO_STAGES[e.stage].nextXp) {
     e.stage++;
     leveledUp = true;
+    e.bestStage = Math.max(e.bestStage || 0, e.stage);
     save.gold += EVO_STAGES[e.stage].rewardGold;
   }
   persist();
   return { leveledUp, prevStage, newStage: e.stage, xpGained, info: EVO_STAGES[e.stage] };
+}
+// Small honest reward for sharing score from Game Over (1x/day)
+export function claimShareReward(){
+  const today = secureLocalDay();
+  if (save.shareRewardDay === today) return { ok: false, gold: 0, already: true };
+  const g = ECONOMY.shareRewardGold || 25;
+  save.shareRewardDay = today;
+  save.gold += g;
+  persist(true);
+  return { ok: true, gold: g };
 }
 
 // ---------------- Item 1: Crash-Safe Persistent SaveManager ----------------
@@ -215,7 +236,7 @@ export function persist(immediate = false){
   save.lang = getLang();
   if (immediate){ flushPersist(); return; }
   if (_persistTimer) clearTimeout(_persistTimer);
-  _persistTimer = setTimeout(flushPersist, 400); // 400ms debounce — no big sync writes on the main thread
+  _persistTimer = setTimeout(flushPersist, 1200); // 1.2s debounce — zero mid-play Android bridge hitches
 }
 
 export async function load(){
@@ -777,33 +798,10 @@ export function toggleEquipGoldCosmetic(category, id, forceOn = false){
   return true;
 }
 
-export function getUnlockedFxIds(){
-  const ids = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-  const ownedPacks = Array.isArray(save.fxPacksOwned) ? save.fxPacksOwned : [];
-  for (const p of (ECONOMY.goldSinks?.fxPacks || [])) {
-    if (ownedPacks.includes(p.id) && Array.isArray(p.fxIds)) {
-      for (const n of p.fxIds) if (!ids.includes(n)) ids.push(n);
-    }
-  }
-  return ids;
-}
-
-export function toggleFavoriteFx(fxId){
-  const unlocked = getUnlockedFxIds();
-  if (!unlocked.includes(fxId)) return false;
-  if (!Array.isArray(save.favoriteFx)) save.favoriteFx = [];
-  const idx = save.favoriteFx.indexOf(fxId);
-  if (idx >= 0) save.favoriteFx.splice(idx, 1);
-  else save.favoriteFx.push(fxId);
-  persist(true);
-  return true;
-}
-
-export function getActiveFxPool(){
-  const unlocked = getUnlockedFxIds();
-  const favs = Array.isArray(save.favoriteFx) ? save.favoriteFx.filter(id => unlocked.includes(id)) : [];
-  return favs.length > 0 ? favs : unlocked;
-}
+const ALL_FX_IDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+export function getUnlockedFxIds(){ return ALL_FX_IDS; }
+export function toggleFavoriteFx(){ return false; }
+export function getActiveFxPool(){ return ALL_FX_IDS; }
 
 // Item 10: Map-Free Levels Mode (target score per level + interstitial every 4 completed levels)
 export function getLevelTargetScore(level = save.levelModeLevel || 1){
@@ -1127,23 +1125,32 @@ export function applyWheelPrize(p){
 // ---------- D1-Protected AdMob Service (Capacitor + graceful web fallback) ----------
 export const ads = {
   _ready: false,
+  _canPersonalize: false,
   _cap(){ return typeof window!=="undefined" && window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.AdMob; },
   async init(){
     const c = this._cap();
     if(c){
-      // GDPR/UMP consent must run before MobileAds init; never block gameplay on failure
+      // GDPR/UK/TR UMP consent MUST run before MobileAds init; NO personalized ads without consent!
       try{
-        const info = await c.requestConsentInfo({});
+        let info = await c.requestConsentInfo({ tagForUnderAgeOfConsent: ADMOB_CONFIG.tagForUnderAgeOfConsent });
         this._consent = info || null;
         if(info && info.status === "REQUIRED" && info.isConsentFormAvailable){
           try{ await c.showConsentForm(); }catch(_){}
+          try{ info = await c.requestConsentInfo({ tagForUnderAgeOfConsent: ADMOB_CONFIG.tagForUnderAgeOfConsent }); this._consent = info; }catch(_){}
         }
-      }catch(e){ this._consent = null; }
-      try{ await c.initialize({ initializeForTesting: ADMOB_CONFIG.useTestIds }); this._ready=true; }
-      catch(e){ try{ await c.initialize({ initializeForTesting:false }); }catch(_){} }
+        this._canPersonalize = !!(info && (info.status === "OBTAINED" || info.status === "NOT_REQUIRED"));
+      }catch(e){ this._consent = null; this._canPersonalize = false; }
+      const initOpts = {
+        initializeForTesting: ADMOB_CONFIG.useTestIds,
+        tagForChildDirectedTreatment: ADMOB_CONFIG.tagForChildDirectedTreatment,
+        tagForUnderAgeOfConsent: ADMOB_CONFIG.tagForUnderAgeOfConsent,
+        maxAdContentRating: ADMOB_CONFIG.maxAdContentRating
+      };
+      try{ await c.initialize(initOpts); this._ready=true; }
+      catch(e){ try{ await c.initialize({ initializeForTesting: ADMOB_CONFIG.useTestIds }); }catch(_){} }
     }
     this._ready = true;
-    // Proactively preload both Rewarded & Interstitial ads in the background so tapping any AD button opens INSTANTLY (0ms wait)!
+    // Proactively preload both Rewarded & Interstitial ads in the background so tapping any AD button opens INSTANTLY!
     this.preloadRewarded();
     this.preloadInterstitial();
   },
@@ -1184,7 +1191,7 @@ export const ads = {
   _interstitialReady: false,
   async preloadInterstitial(){
     const c = this._cap(); if(!c || this._interstitialReady) return;
-    try{ await c.prepareInterstitial({ adId: getAdUnitId("interstitial") }); this._interstitialReady = true; }catch(e){}
+    try{ await c.prepareInterstitial({ adId: getAdUnitId("interstitial"), npa: !this._canPersonalize }); this._interstitialReady = true; }catch(e){}
   },
   markLevelPlayed(){ save.levelsSinceAd++; persist(); },
   async showLevelInterstitial(completedCount){
@@ -1287,7 +1294,7 @@ export const ads = {
     this._emitAdState();
     this._rewardedLoadingPromise = (async () => {
       try{
-        await c.prepareRewardVideoAd({ adId: getAdUnitId("rewarded") });
+        await c.prepareRewardVideoAd({ adId: getAdUnitId("rewarded"), npa: !this._canPersonalize });
         if(this._rewardedState === "loading"){ this._rewardedState = "ready"; this._rewardedFailCount = 0; }
       }catch(e){
         if(this._rewardedState !== "showing") this._onRewardedLoadFail();

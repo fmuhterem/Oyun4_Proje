@@ -1,22 +1,30 @@
-// Centralized AdMob configuration with D1 retention protection & rewarded immunity.
+// Centralized AdMob configuration with strict Debug/Release separation, UMP/NPA & 13+ content policy flags.
+import PROD_IDS from "./admob_prod.json";
+
+const IS_DEV = typeof import.meta !== "undefined" && import.meta.env && import.meta.env.DEV;
+// Test IDs are ALWAYS enforced in DEV builds, or until `useProductionIds: true` is flipped in src/admob_prod.json for Play Store release!
+const USE_TEST_IDS = IS_DEV || !PROD_IDS.useProductionIds;
+
 export const ADMOB_CONFIG = {
-  // Development safety: ALWAYS keep useTestIds=true during dev/testing (never click live ads!)
-  useTestIds: true,
+  useTestIds: USE_TEST_IDS,
+  // Google Play / AdMob 13+ target audience (NOT child-directed)
+  tagForChildDirectedTreatment: false,
+  tagForUnderAgeOfConsent: false,
+  maxAdContentRating: "T",
   test: {
     interstitial: "ca-app-pub-3940256099942544/1033173712",
     rewarded:     "ca-app-pub-3940256099942544/5224354917"
   },
   live: {
-    appIdAndroid:        "ca-app-pub-1981864744211677~8530915374",
-    interstitialAndroid: "ca-app-pub-1981864744211677/8858218435",
-    rewardedAndroid:     "ca-app-pub-1981864744211677/5142334703"
+    appIdAndroid:        PROD_IDS.androidAppId,
+    interstitialAndroid: PROD_IDS.interstitialAndroid,
+    rewardedAndroid:     PROD_IDS.rewardedAndroid
   },
-  // D1-protected smart ad pacing
-  minLevelForInterstitial: 7,       // Levels 1..6: ZERO forced interstitial ads
-  firstSessionGraceMs: 90_000,      // first 90 seconds of a session: no forced interstitial
-  interstitialLevelGap: 3,          // Show at most once every 2-3 levels
-  interstitialCooldownMs: 65_000,   // Minimum 65s between forced interstitials
-  rewardedImmunityMs: 150_000       // 2.5 minutes immunity after voluntarily watching a rewarded ad
+  minLevelForInterstitial: 7,
+  firstSessionGraceMs: 90_000,
+  interstitialLevelGap: 3,
+  interstitialCooldownMs: 65_000,
+  rewardedImmunityMs: 150_000
 };
 
 export function getAdUnitId(kind){

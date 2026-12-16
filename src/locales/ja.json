@@ -238,5 +238,10 @@
   "ds_gold": "ゴールデンドラゴン",
   "ds_cosmic": "コズミックドラゴン",
   "rentOneHourBtn": "▶ 広告で+1時間レンタル",
-  "buyForeverBtn": "💎 {price} · 永久購入"
+  "buyForeverBtn": "💎 {price} · 永久購入",
+  "inStock": "所持: {n}",
+  "shopAdGrantDesc": "広告1回 = +{grant}個 · 今日: {used}/{limit}",
+  "toastAdWatch": "▶ 広告を見る · +{n}",
+  "toastOfferTitle": "+{n} {item}を獲得！",
+  "shareRewardBonus": "シェア (+{g} 🪙)"
 }

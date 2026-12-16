@@ -238,5 +238,10 @@
   "ds_gold": "Altın Ejderha",
   "ds_cosmic": "Kozmik Ejderha",
   "rentOneHourBtn": "▶ Reklam · +1 sa Kirala",
-  "buyForeverBtn": "💎 {price} · Sınırsız Al"
+  "buyForeverBtn": "💎 {price} · Sınırsız Al",
+  "inStock": "Elinde: {n}",
+  "shopAdGrantDesc": "1 Reklam = +{grant} adet · Bugün: {used}/{limit}",
+  "toastAdWatch": "▶ Reklam · +{n}",
+  "toastOfferTitle": "+{n} {item} Kazan!",
+  "shareRewardBonus": "Paylaş (+{g} 🪙)"
 }

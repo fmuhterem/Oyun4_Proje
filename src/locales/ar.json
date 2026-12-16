@@ -238,5 +238,10 @@
   "ds_gold": "التنين الذهبي",
   "ds_cosmic": "التنين الكوني",
   "rentOneHourBtn": "▶ شاهد إعلان · +1س",
-  "buyForeverBtn": "💎 {price} · دائم"
+  "buyForeverBtn": "💎 {price} · دائم",
+  "inStock": "لديك: {n}",
+  "shopAdGrantDesc": "1 إعلان = +{grant} · اليوم: {used}/{limit}",
+  "toastAdWatch": "▶ شاهد إعلان · +{n}",
+  "toastOfferTitle": "احصل على +{n} {item}!",
+  "shareRewardBonus": "مشاركة (+{g} 🪙)"
 }

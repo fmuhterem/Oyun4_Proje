@@ -238,5 +238,10 @@
   "ds_gold": "गोल्डन ड्रैगन",
   "ds_cosmic": "कॉस्मिक ड्रैगन",
   "rentOneHourBtn": "▶ विज्ञापन · +1घं",
-  "buyForeverBtn": "💎 {price} · हमेशा"
+  "buyForeverBtn": "💎 {price} · हमेशा",
+  "inStock": "आपके पास: {n}",
+  "shopAdGrantDesc": "1 विज्ञापन = +{grant} · आज: {used}/{limit}",
+  "toastAdWatch": "▶ विज्ञापन · +{n}",
+  "toastOfferTitle": "+{n} {item} पाएं!",
+  "shareRewardBonus": "शेयर (+{g} 🪙)"
 }

@@ -238,5 +238,10 @@
   "ds_gold": "골든 드래곤",
   "ds_cosmic": "코스믹 드래곤",
   "rentOneHourBtn": "▶ 광고 시청 · +1시간",
-  "buyForeverBtn": "💎 {price} · 영구 구매"
+  "buyForeverBtn": "💎 {price} · 영구 구매",
+  "inStock": "보유: {n}",
+  "shopAdGrantDesc": "광고 1회 = +{grant}개 · 오늘: {used}/{limit}",
+  "toastAdWatch": "▶ 광고 시청 · +{n}",
+  "toastOfferTitle": "+{n} {item} 획득!",
+  "shareRewardBonus": "공유 (+{g} 🪙)"
 }

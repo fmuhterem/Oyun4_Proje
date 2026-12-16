@@ -238,5 +238,10 @@
   "ds_gold": "黄金神龙",
   "ds_cosmic": "星辰神龙",
   "rentOneHourBtn": "▶ 看广告 · 体验+1小时",
-  "buyForeverBtn": "💎 {price} · 永久拥有"
+  "buyForeverBtn": "💎 {price} · 永久拥有",
+  "inStock": "拥有: {n}",
+  "shopAdGrantDesc": "1次广告 = +{grant}个 · 今日: {used}/{limit}",
+  "toastAdWatch": "▶ 看广告 · +{n}",
+  "toastOfferTitle": "获得 +{n} {item}！",
+  "shareRewardBonus": "分享 (+{g} 🪙)"
 }

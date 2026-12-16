@@ -238,5 +238,10 @@
   "ds_gold": "Золотой Дракон",
   "ds_cosmic": "Космический Дракон",
   "rentOneHourBtn": "▶ Реклама · +1ч",
-  "buyForeverBtn": "💎 {price} · Навсегда"
+  "buyForeverBtn": "💎 {price} · Навсегда",
+  "inStock": "Есть: {n}",
+  "shopAdGrantDesc": "1 Реклама = +{grant} шт. · Сегодня: {used}/{limit}",
+  "toastAdWatch": "▶ Реклама · +{n}",
+  "toastOfferTitle": "Получи +{n} {item}!",
+  "shareRewardBonus": "Поделиться (+{g} 🪙)"
 }

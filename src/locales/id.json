@@ -238,5 +238,10 @@
   "ds_gold": "Naga Emas",
   "ds_cosmic": "Naga Kosmik",
   "rentOneHourBtn": "▶ Tonton Iklan · +1j",
-  "buyForeverBtn": "💎 {price} · Permanen"
+  "buyForeverBtn": "💎 {price} · Permanen",
+  "inStock": "Dimiliki: {n}",
+  "shopAdGrantDesc": "1 Iklan = +{grant} · Hari ini: {used}/{limit}",
+  "toastAdWatch": "▶ Tonton Iklan · +{n}",
+  "toastOfferTitle": "Dapat +{n} {item}!",
+  "shareRewardBonus": "Bagikan (+{g} 🪙)"
 }
