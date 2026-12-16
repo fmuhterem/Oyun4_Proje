@@ -3970,32 +3970,162 @@ function renderShop(){
     return;
   }
 
-  // Tab 4: Paketler (Honest badges ONLY, live Play Billing prices, "..." disabled if unloaded!)
-  const list = document.createElement("div");
-  list.className = "shop-list";
-  const packDefs = [
-    { key: "remove_ads",  ic: "🚫", name: t("removeAdsName"),  desc: t("removeAdsDesc"),  owned: !!save.noAds, col: "orange" },
-    { key: "boost_small", ic: "⚡", name: t("boostSmallName"), desc: t("boostSmallDesc"), owned: false, col: "blue" },
-    { key: "boost_medium",ic: "⚡", name: t("boostMedName"),   desc: t("boostMedDesc"),   owned: false, col: "purple" },
-    { key: "boost_large", ic: "⚡", name: t("boostLargeName"), desc: t("boostLargeDesc"), owned: false, col: "green", badge: t("badgeBestValue") },
-    { key: "vip",         ic: "👑", name: t("vipName"),        desc: t("vipDesc"),        owned: !!save.vip, col: "yellow" },
-    { key: "chest_gold",  ic: "🪙", name: t("goldPouchName"),  desc: t("goldPouchDesc"),  owned: false, col: "yellow" },
-    { key: "chest_royal", ic: "💎", name: t("royalChestName"), desc: t("royalChestDesc"), owned: false, col: "purple", badge: t("badgeBestValue") }
-  ];
-  for (const p of packDefs) {
-    const ps = iap.getPriceState(p.key);
-    list.appendChild(makeShopRow(p.ic, p.name, p.desc,
-      p.owned ? "✔ " + t("owned") : ps.text,
-      p.owned ? "slate" : p.col,
-      p.owned || !ps.ready,
-      async () => {
-        console.log(`[SHOP] pack buy clicked key=${p.key}`);
-        const ok = await iap.buy(p.key);
-        if (ok) { sfx.shopBuy(); toast("✅ " + t("owned")); updateHUD(); refreshBoosterStates(); renderShop(); }
-        else toast(iap._lastError || "—");
-      }, p.badge));
+  // Tab 4: AAA High-Value Store Bundles (Royal Match / Brawl Stars visual cards — honest badges ONLY, live Play Billing prices!)
+  const PACK_SVGS = {
+    starter: `<svg viewBox="0 0 64 64"><defs><linearGradient id="pg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffe766"/><stop offset="100%" stop-color="#ff7b00"/></linearGradient><linearGradient id="pg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ff4b5c"/><stop offset="100%" stop-color="#a80c2c"/></linearGradient></defs><rect x="8" y="24" width="48" height="30" rx="8" fill="url(#pg2)" stroke="#ffe066" stroke-width="3"/><path d="M10 26 C10 14 54 14 54 26 Z" fill="url(#pg1)" stroke="#fff3a8" stroke-width="2.5"/><rect x="8" y="30" width="48" height="6" fill="#ffd02b"/><rect x="26" y="25" width="12" height="15" rx="4" fill="#fff3a8" stroke="#a65a00" stroke-width="2.5"/><circle cx="32" cy="32" r="3" fill="#ff3b44"/><path d="M32 6 L35 13 L42 14 L36 18 L38 24 L32 20 L26 24 L28 18 L22 14 L29 13 Z" fill="#fff7b8"/></svg>`,
+    vip: `<svg viewBox="0 0 64 64"><defs><linearGradient id="vg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fff07a"/><stop offset="100%" stop-color="#f59e0b"/></linearGradient></defs><path d="M8 44 L13 18 L24 30 L32 12 L40 30 L51 18 L56 44 Z" fill="url(#vg1)" stroke="#fff8c4" stroke-width="2.8" stroke-linejoin="round"/><rect x="10" y="44" width="44" height="10" rx="4" fill="#b45309" stroke="#fde047" stroke-width="2.5"/><circle cx="32" cy="34" r="5.5" fill="#e11d48" stroke="#fff" stroke-width="2"/><circle cx="19" cy="37" r="3.5" fill="#38bdf8" stroke="#fff" stroke-width="1.5"/><circle cx="45" cy="37" r="3.5" fill="#38bdf8" stroke="#fff" stroke-width="1.5"/><circle cx="32" cy="12" r="3.5" fill="#fff9c4"/></svg>`,
+    noads: `<svg viewBox="0 0 64 64"><defs><linearGradient id="ng1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#34d399"/><stop offset="100%" stop-color="#047857"/></linearGradient></defs><path d="M32 6 L54 15 V33 C54 46 44 54 32 59 C20 54 10 46 10 33 V15 Z" fill="url(#ng1)" stroke="#a7f3d0" stroke-width="3"/><circle cx="32" cy="32" r="14" fill="none" stroke="#fff" stroke-width="4"/><line x1="22" y1="22" x2="42" y2="42" stroke="#ffe066" stroke-width="4.5" stroke-linecap="round"/><text x="32" y="36" text-anchor="middle" font-size="11" font-weight="900" fill="#fff">AD</text></svg>`,
+    royal: `<svg viewBox="0 0 64 64"><defs><linearGradient id="rg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#7dd3fc"/><stop offset="50%" stop-color="#a855f7"/><stop offset="100%" stop-color="#4c1d95"/></linearGradient></defs><polygon points="32,6 56,22 47,56 17,56 8,22" fill="url(#rg1)" stroke="#f5d0fe" stroke-width="3" stroke-linejoin="round"/><polygon points="32,6 44,22 32,56 20,22" fill="rgba(255,255,255,0.22)"/><polygon points="8,22 56,22 32,33" fill="rgba(255,255,255,0.28)"/><circle cx="22" cy="18" r="3" fill="#fff"/></svg>`,
+    gold: `<svg viewBox="0 0 64 64"><defs><linearGradient id="gg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fff394"/><stop offset="100%" stop-color="#d97706"/></linearGradient></defs><ellipse cx="24" cy="44" rx="14" ry="9" fill="#b45309"/><ellipse cx="24" cy="40" rx="14" ry="9" fill="url(#gg1)" stroke="#fff7c2" stroke-width="2"/><ellipse cx="42" cy="42" rx="14" ry="9" fill="#b45309"/><ellipse cx="42" cy="38" rx="14" ry="9" fill="url(#gg1)" stroke="#fff7c2" stroke-width="2"/><ellipse cx="32" cy="30" rx="16" ry="11" fill="#b45309"/><ellipse cx="32" cy="25" rx="16" ry="11" fill="url(#gg1)" stroke="#fffbe0" stroke-width="2.5"/><text x="32" y="29" text-anchor="middle" font-size="13" font-weight="900" fill="#78350f">★</text></svg>`,
+    boost: `<svg viewBox="0 0 64 64"><defs><linearGradient id="bg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fef08a"/><stop offset="100%" stop-color="#f97316"/></linearGradient></defs><polygon points="36,4 12,36 28,36 22,60 52,26 35,26" fill="url(#bg1)" stroke="#fffbeb" stroke-width="3" stroke-linejoin="round"/></svg>`
+  };
+
+  const stack = document.createElement("div");
+  stack.className = "pack-stack";
+
+  const buyPack = async (key) => {
+    console.log(`[SHOP] pack buy clicked key=${key}`);
+    const ok = await iap.buy(key);
+    if (ok) {
+      sfx.shopBuy();
+      toast("✅ " + t("owned"));
+      applyDragonColor();
+      updateHUD();
+      refreshBoosterStates();
+      renderShop();
+    } else {
+      toast(iap._lastError || "—");
+    }
+  };
+
+  const makeHeroPackCard = ({ key, theme, art, ribbon, title, sub, chips, perk, owned, btnCol }) => {
+    const ps = iap.getPriceState(key);
+    const card = document.createElement("div");
+    card.className = `pack-card theme-${theme}${owned ? " theme-owned" : ""}`;
+    const chipsHtml = chips.map(c =>
+      `<div class="pack-chip${c.hi ? " hi" : ""}"><span class="pack-chip-ic">${c.ic}</span><span>${c.txt}</span></div>`
+    ).join("");
+    card.innerHTML = `
+      ${ribbon ? `<div class="pack-ribbon">★ ${ribbon}</div>` : ""}
+      <div class="pack-head">
+        <div class="pack-art">${PACK_SVGS[art] || PACK_SVGS.royal}</div>
+        <div class="pack-meta">
+          <div class="pack-title">${title}</div>
+          <div class="pack-sub">${sub}</div>
+        </div>
+      </div>
+      <div class="pack-chips">${chipsHtml}</div>
+      <div class="pack-foot">
+        <div class="pack-perk">${perk}</div>
+      </div>`;
+    const btn = document.createElement("button");
+    btn.className = `brick-btn brick-${owned ? "slate" : btnCol} studs-2 pack-buy-btn`;
+    btn.textContent = owned ? `✔ ${t("owned")}` : ps.text;
+    btn.disabled = owned || !ps.ready;
+    safeClick(btn, () => buyPack(key));
+    card.querySelector(".pack-foot").appendChild(btn);
+    return card;
+  };
+
+  // 1) Featured One-Time Dragon Starter Hoard (shown prominently if not yet owned!)
+  if (!save.starterBought) {
+    stack.appendChild(makeHeroPackCard({
+      key: "starter", theme: "ruby", art: "starter", ribbon: t("badgeOneTime"),
+      title: t("starterName"), sub: t("starterDesc"),
+      chips: [
+        { ic: "🪙", txt: fmtNum(5000), hi: true },
+        { ic: "🔨", txt: "×4" }, { ic: "🔥", txt: "×4" }, { ic: "🐾", txt: "×4" },
+        { ic: "🔄", txt: "×4" }, { ic: "↩️", txt: "×4" }, { ic: "✨", txt: "×4" },
+        { ic: "🌿", txt: t("foreverBadge"), hi: true }
+      ],
+      perk: "🔥 24× " + t("tabBoosters") + " + 5.000 🪙",
+      owned: false, btnCol: "yellow"
+    }));
   }
-  body.appendChild(list);
+
+  // 2) Dragon King VIP Bundle (Permanent No-Ads + Exclusive Gold Dragon + 6,000 Gold + 34 Boosters!)
+  stack.appendChild(makeHeroPackCard({
+    key: "vip", theme: "gold", art: "vip", ribbon: t("badgeBestValue"),
+    title: t("vipName"), sub: t("vipDesc"),
+    chips: [
+      { ic: "🚫", txt: t("removeAdsName").split("+")[0].trim(), hi: true },
+      { ic: "🐉", txt: t("d_gold"), hi: true },
+      { ic: "🪙", txt: fmtNum(6000), hi: true },
+      { ic: "🔨", txt: "×6" }, { ic: "🔄", txt: "×6" }, { ic: "🔥", txt: "×5" }, { ic: "🐾", txt: "×5" }, { ic: "✨", txt: "×6" }
+    ],
+    perk: "👑 " + t("foreverBadge") + " VIP + 34× " + t("tabBoosters"),
+    owned: !!save.vip, btnCol: "green"
+  }));
+
+  // 3) 3-Column Power Arsenal Comparison Trio (Mini / Super / Mega — instant value contrast!)
+  const trio = document.createElement("div");
+  trio.className = "pack-trio";
+  const trioDefs = [
+    { key: "boost_small",  cls: "",     tag: "",                  name: t("boostSmallName"), gold: "750",   qty: "×3 (18)",  col: "blue" },
+    { key: "boost_medium", cls: "pop",  tag: t("badgeNew"),       name: t("boostMedName"),   gold: "2.500", qty: "×8 (48)",  col: "purple" },
+    { key: "boost_large",  cls: "mega", tag: t("badgeBestValue"), name: t("boostLargeName"), gold: "7.500", qty: "×18 (108)",col: "yellow" }
+  ];
+  for (const td of trioDefs) {
+    const ps = iap.getPriceState(td.key);
+    const mc = document.createElement("div");
+    mc.className = `pack-mini ${td.cls}`;
+    mc.innerHTML = `
+      ${td.tag ? `<div class="pack-mini-tag">★ ${td.tag}</div>` : `<div style="height:15px"></div>`}
+      <div class="pack-mini-art">${PACK_SVGS.boost}</div>
+      <div class="pack-mini-name">${td.name}</div>
+      <div class="pack-mini-gold">🪙 ${td.gold}</div>
+      <div class="pack-mini-qty">🔨↩️🔄✨🔥🐾<br>${td.qty}</div>`;
+    const b = document.createElement("button");
+    b.className = `brick-btn brick-${td.col} small studs-2 pack-mini-btn`;
+    b.textContent = ps.text;
+    b.disabled = !ps.ready;
+    safeClick(b, () => buyPack(td.key));
+    mc.appendChild(b);
+    trio.appendChild(mc);
+  }
+  stack.appendChild(trio);
+
+  // 4) Royal Vault Chest (15,000 Gold + 60 Boosters + 3 Skin Vouchers + 150 Dragon XP!)
+  stack.appendChild(makeHeroPackCard({
+    key: "chest_royal", theme: "royal", art: "royal", ribbon: t("badgeBestValue"),
+    title: t("royalChestName"), sub: t("royalChestDesc"),
+    chips: [
+      { ic: "🪙", txt: fmtNum(15000), hi: true },
+      { ic: "🎟️", txt: "×3", hi: true },
+      { ic: "⚡", txt: "60×", hi: true },
+      { ic: "🐉", txt: "+150 XP", hi: true },
+      { ic: "🔥", txt: "×10" }, { ic: "🐾", txt: "×10" }, { ic: "🔨", txt: "×10" }, { ic: "🔄", txt: "×10" }
+    ],
+    perk: "💎 15.000 🪙 + 60× " + t("tabBoosters") + " + 3× 🎟️",
+    owned: false, btnCol: "yellow"
+  }));
+
+  // 5) Permanent Remove Ads + 2,000 Gold + 9 Boosters
+  stack.appendChild(makeHeroPackCard({
+    key: "remove_ads", theme: "emerald", art: "noads", ribbon: t("foreverBadge"),
+    title: t("removeAdsName"), sub: t("removeAdsDesc"),
+    chips: [
+      { ic: "🚫", txt: t("foreverBadge"), hi: true },
+      { ic: "🪙", txt: fmtNum(2000), hi: true },
+      { ic: "🔥", txt: "×3" }, { ic: "🔨", txt: "×3" }, { ic: "🔄", txt: "×3" }
+    ],
+    perk: "✨ " + t("removeAdsDesc"),
+    owned: !!save.noAds, btnCol: "green"
+  }));
+
+  // 6) Gold Stash (3,000 Gold + Bonus Boosters)
+  stack.appendChild(makeHeroPackCard({
+    key: "chest_gold", theme: "sapphire", art: "gold", ribbon: "",
+    title: t("goldPouchName"), sub: t("goldPouchDesc"),
+    chips: [
+      { ic: "🪙", txt: fmtNum(3000), hi: true },
+      { ic: "🔨", txt: "×2" }, { ic: "🔄", txt: "×2" }
+    ],
+    perk: "🪙 " + t("goldPouchDesc"),
+    owned: false, btnCol: "yellow"
+  }));
+
+  body.appendChild(stack);
 }
 
 function fmtRentLeft(hoursLeft){

@@ -1505,6 +1505,8 @@ export const iap = {
     save.hasPurchased = true;
     if(def.gold) addGold(def.gold);
     if(def.boosters) for(const k in def.boosters) addBooster(k, def.boosters[k]);
+    if(def.vouchers) save.skinVouchers = (save.skinVouchers || 0) + def.vouchers;
+    if(def.evoXp) { const e = ensureEvo(); e.xp = (e.xp || 0) + def.evoXp; }
     if(def.vip){ save.vip = true; save.noAds = true; }
     if(p === "starter"){ save.starterBought = true; }
     if(p === "dragon_pass"){ save.dragonPass = true; }

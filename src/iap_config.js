@@ -9,8 +9,8 @@ export const IAP_PRODUCTS = {
     entitlement: "starter_pack",
     nonConsumable: true,
     oneTime: true,
-    gold: 2500,
-    boosters: { hammer: 2, undo: 2, rotate: 2, refresh: 2, dragonFire: 2, dragonClaw: 2 },
+    gold: 5000,
+    boosters: { hammer: 4, undo: 4, rotate: 4, refresh: 4, dragonFire: 4, dragonClaw: 4 },
     bgTheme: "zumrut_ova",
     badgeKey: "badgeOneTime",
     debugPrice: "₺59,99"
@@ -20,64 +20,72 @@ export const IAP_PRODUCTS = {
     entitlement: "remove_ads",
     nonConsumable: true,
     noAds: true,
-    gold: 500,
+    gold: 2000,
+    boosters: { hammer: 3, rotate: 3, dragonFire: 3 },
     debugPrice: "₺89,99"
   },
   boost_small: {
     sku: "com.rocketblock.boost_small",
     entitlement: "boost_small",
-    boosters: { hammer: 2, undo: 2, rotate: 2, refresh: 2, dragonFire: 2, dragonClaw: 2 },
+    gold: 750,
+    boosters: { hammer: 3, undo: 3, rotate: 3, refresh: 3, dragonFire: 3, dragonClaw: 3 },
     debugPrice: "₺29,99"
   },
   boost_medium: {
     sku: "com.rocketblock.boost_medium",
     entitlement: "boost_medium",
-    boosters: { hammer: 6, undo: 6, rotate: 6, refresh: 6, dragonFire: 6, dragonClaw: 6 },
+    gold: 2500,
+    boosters: { hammer: 8, undo: 8, rotate: 8, refresh: 8, dragonFire: 8, dragonClaw: 8 },
     debugPrice: "₺74,99"
   },
   boost_large: {
     sku: "com.rocketblock.boost_large",
     entitlement: "boost_large",
-    boosters: { hammer: 14, undo: 14, rotate: 14, refresh: 14, dragonFire: 14, dragonClaw: 14 },
+    gold: 7500,
+    boosters: { hammer: 18, undo: 18, rotate: 18, refresh: 18, dragonFire: 18, dragonClaw: 18 },
     badgeKey: "badgeBestValue",
     debugPrice: "₺149,99"
   },
   space_clear_pack: {
     sku: "com.rocketblock.space_clear_pack",
     entitlement: "space_clear_pack",
-    boosters: { hammer: 1, dragonClaw: 1, dragonFire: 1 },
+    boosters: { hammer: 2, dragonClaw: 2, dragonFire: 2 },
     clearRows: 4,
     debugPrice: "₺29,99"
   },
   continue_pack: {
     sku: "com.rocketblock.continue_pack",
     entitlement: "continue_pack",
-    boosters: { hammer: 1, rotate: 1, dragonClaw: 1 },
-    clearRows: 4,
+    boosters: { hammer: 2, rotate: 2, dragonClaw: 1 },
+    clearRows: 5,
     debugPrice: "₺29,99"
   },
   vip: {
     sku: "com.rocketblock.vip_dragon_kingdom",
     entitlement: "vip_dragon",
     nonConsumable: true,
-    gold: 2500,
-    boosters: { hammer: 3, undo: 3, rotate: 3, refresh: 3, dragonFire: 2, dragonClaw: 2 },
+    gold: 6000,
+    boosters: { hammer: 6, undo: 6, rotate: 6, refresh: 6, dragonFire: 5, dragonClaw: 5 },
     vip: true,
     noAds: true,
     goldDragon: true,
+    badgeKey: "badgeBestValue",
     debugPrice: "₺149,99"
   },
   chest_gold: {
     sku: "com.rocketblock.gold_pouch_1000",
     entitlement: "gold_1000",
-    gold: 1000,
+    gold: 3000,
+    boosters: { hammer: 2, rotate: 2 },
     debugPrice: "₺29,99"
   },
   chest_royal: {
     sku: "com.rocketblock.royal_chest",
     entitlement: "chest_royal",
-    gold: 5500,
-    boosters: { hammer: 5, undo: 5, rotate: 5, refresh: 5, dragonFire: 5, dragonClaw: 5 },
+    gold: 15000,
+    boosters: { hammer: 10, undo: 10, rotate: 10, refresh: 10, dragonFire: 10, dragonClaw: 10 },
+    vouchers: 3,
+    evoXp: 150,
     badgeKey: "badgeBestValue",
     debugPrice: "₺199,99"
   },
