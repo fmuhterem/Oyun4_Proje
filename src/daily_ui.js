@@ -184,7 +184,7 @@ export function createDailyController({ ScreenMgr, safeClick, toast, updateHUD, 
       render();
     });
     actions.appendChild(btnClaim);
-    mountX2Offer(actions);
+    if (!st.canDoubleToday) mountX2Offer(actions);
 
     if (st.canDoubleToday) {
       const adReady = ads.isRewardedReady();

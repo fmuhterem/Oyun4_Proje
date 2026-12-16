@@ -808,7 +808,7 @@ export class Board {
       const pickKeys=new Set(specials.map(s=>s.pick.r+","+s.pick.c));
       const jobs=[];
       const firstHex=targets.length?(COLORS[targets[0].cell.color]||0xffd24a):0xffd24a;
-      targets.forEach(({c,r,cell})=>{
+      targets.forEach(({c,r,cell},ti)=>{
         const pos=this.cellPos(c,r,new THREE.Vector3());
         pos.y+=0.3;
         if(pickKeys.has(r+","+c)){
@@ -821,7 +821,9 @@ export class Board {
           jobs.push(this.triggerSpecial(cell, c, r, null, { skipGravity: true }));
           return;
         }
-        jobs.push(this.popPiece(cell,c,r,pos));
+        // Staggered launch wave — outer blocks pop a hair later so clears read as one explosion, not N clones
+        const popDelay = Math.min(ti, 8) * 0.035 + Math.random() * 0.02;
+        jobs.push(this.popPiece(cell,c,r,pos,{ delay: popDelay }));
       });
       // create specials at pick cells (piece survives as special)
       for(const s of specials){
@@ -915,7 +917,7 @@ export class Board {
       if(n && n.crate) this.destroyCrate(n, c + dc, r + dr);
     }
   }
-  async popPiece(cell,c,r,pos,{lightFx=false}={}){
+  async popPiece(cell,c,r,pos,{lightFx=false,delay=0}={}){
     const mesh=cell.piece, colIdx=cell.color, hex=COLORS[colIdx]||0xffffff;
     this.registerGoalHit(cell);
     this.addScore(120);
@@ -926,14 +928,17 @@ export class Board {
     if(cell.jar){ this.hitOverlay(cell,"jar"); }
     // Adjacent normal match immediately breaks neighboring brown Sugar Crates!
     this.damageAdjacentCrates(c, r);
-    // Crisp 2-stage elastic pop swell + dual concentric candy shock rings + rich 1-draw-call diamond crystal burst (ZERO GSAP timeline overhead!)
+    // Crisp 2-stage elastic pop swell -> LAUNCH: piece rockets upward with varied spin/tilt & shrink (mini-explosion per block!)
     if(!lightFx){
       mesh.scale.set(1.28, 0.78, 1.28);
       await wait(32);
       mesh.scale.set(0.92, 1.24, 0.92);
       await wait(24);
     }
-    releasePieceMesh(mesh);
+    const flyY = 0.8 + Math.random() * 1.0;
+    const spinY = (Math.random() - 0.5) * Math.PI * (lightFx ? 2 : 5);
+    const tiltX = (Math.random() - 0.5) * (lightFx ? 0.8 : 1.8);
+    const flyDur = lightFx ? 0.2 : 0.4;
     if(!lightFx){
       spawnRing(this.group, pos, hex, 1.18);
       spawnRing(this.group, pos, 0xfff6b8, 1.48, 0.045);
@@ -941,6 +946,11 @@ export class Board {
     wV.copy(pos); this.group.localToWorld(wV);
     this.fx.spawnDiamondCrystals(wV, hex, lightFx ? 4 : 8);
     if(!lightFx) spawnSlicedHalves(this.group, pos, hex, colIdx, this.bowl, this.dragon, pts => this.addScore(pts), this.fx);
+    const fly = gsap.to(mesh.position, { y: pos.y + flyY, duration: flyDur, delay, ease: "power2.out" });
+    gsap.to(mesh.rotation, { y: spinY, x: tiltX, duration: flyDur, delay, ease: "power1.inOut" });
+    gsap.to(mesh.scale, { x: 0.001, y: 0.001, z: 0.001, duration: flyDur * 0.85, delay: delay + flyDur * 0.3, ease: "power2.in" });
+    await fly;
+    releasePieceMesh(mesh);
   }
   rebuildPiece(cell,c,r){
     if(cell.piece) this.group.remove(cell.piece);

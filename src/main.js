@@ -30,7 +30,7 @@ import {
   selectBgTheme, activeBgThemeId, nowSecure, isClockTampered,
   BOARD_DEFS, boardThemeOwned, boardThemeRentInfo, rentBoardTheme, ownBoardTheme,
   selectBoardTheme, activeBoardThemeId, rentInfo, rentUsedToday,
-  canClaimDailyLogin, claimDailyLoginReward, hasAnyDailyNotification,
+  canClaimDailyLogin, claimDailyLoginReward, hasAnyDailyNotification, maybeAskNotificationPermission,
   questProgress, questScoreRun, getDailyQuests, getDailyStreakState, isDragonFestivalDay,
   getBoosterAdState, addFeatureViaAd, calcRunGold, buyDragonFeedWithGold, openMysteryChestWithGold,
   getMysteryChestOdds, buyGoldCosmetic, toggleEquipGoldCosmetic, getUnlockedFxIds, toggleFavoriteFx, getActiveFxPool,
@@ -3391,6 +3391,7 @@ function gameOver(wasNoMoves = false){
   if (_runSnapTimer) { clearTimeout(_runSnapTimer); _runSnapTimer = null; }
   state = "over";
   save.run = null; // run finished — nothing left to resume
+  maybeAskNotificationPermission(); // re-ask notif permission (max once / 3 days) right at the comeback moment
   cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
   hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner(); hideAdOfferToast(); hideNoMovesBanner();
   clearRentedSkin();
@@ -4137,7 +4138,7 @@ function renderShop(){
     title: t("vipName"), sub: t("vipDesc"),
     chips: [
       { ic: "🚫", txt: t("removeAdsName").split("+")[0].trim(), hi: true },
-      { ic: "🐉", txt: t("d_gold"), hi: true },
+      { ic: "🐉", txt: t("ds_gold"), hi: true },
       { ic: "🪙", txt: fmtNum(6000), hi: true },
       { ic: "🔨", txt: "×6" }, { ic: "🔄", txt: "×6" }, { ic: "🔥", txt: "×5" }, { ic: "🐾", txt: "×5" }, { ic: "✨", txt: "×6" }
     ],
@@ -4614,7 +4615,7 @@ const HOME_MENU_ROUTES = [
   { id: "btnPlay",      target: "game",            action: () => { sfx.select(); startGame(); } },
   { id: "btnContinueRun", target: "game",          action: () => { if (hasResumableRun()) resumeRun(); else startGame(); } },
   { id: "btnShop",      target: "shopOverlay",     action: () => { sfx.select(); openShop("boosters"); } },
-  { id: "btnDailyHome", target: "dailyOverlay",    action: () => { sfx.select(); dailyUI.open("streak"); } },
+  { id: "btnDailyHome", target: "dailyOverlay",    action: () => { sfx.select(); maybeAskNotificationPermission(); dailyUI.open("streak"); } },
   { id: "btnSettings",  target: "settingsOverlay", action: () => { sfx.select(); ScreenMgr.open("settingsOverlay"); } },
   { id: "menuGoldChip", target: "shopOverlay:packs", action: () => { sfx.select(); openShop("packs"); } }
 ];

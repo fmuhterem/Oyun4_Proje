@@ -536,6 +536,20 @@ export function claimDailyLoginReward(){
   return claimDailyStreak();
 }
 
+// Re-ask POST_NOTIFICATIONS permission at most once every 3 days if the user denied it (Android 13+)
+export function maybeAskNotificationPermission(){
+  try{
+    const N = (typeof window !== "undefined") ? window.AndroidNotify : null;
+    if(!N || typeof N.hasPermission !== "function" || typeof N.requestPermission !== "function") return;
+    if(N.hasPermission()) return;
+    const KEY = "drakoblock_notif_ask_v1";
+    const last = +(localStorage.getItem(KEY) || 0);
+    if(Date.now() - last < 3 * 86400000) return;
+    localStorage.setItem(KEY, String(Date.now()));
+    N.requestPermission();
+  }catch(_){}
+}
+
 // ---------- Daily Quests (D1/D7 retention driver: 3 rotating tasks/day + all-clear bonus) ----------
 const DAILY_QUEST_DEFS = [
   { id: "clearLines",  icon: "🚀", metric: "lines",    target: 12,   gold: 60, nameKey: "questClearLines",  subKey: "questClearLinesSub" },

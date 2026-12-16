@@ -28,6 +28,24 @@ public class MainActivity extends BridgeActivity {
             final int slot = (testSlotCounter++) % 3;
             runOnUiThread(() -> DailyNotifyReceiver.showRichNotification(MainActivity.this, slot));
         }
+
+        @JavascriptInterface
+        public boolean hasPermission() {
+            if (Build.VERSION.SDK_INT < 33) return true;
+            return ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED;
+        }
+
+        @JavascriptInterface
+        public void requestPermission() {
+            if (Build.VERSION.SDK_INT >= 33
+                && ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                runOnUiThread(() -> ActivityCompat.requestPermissions(
+                    MainActivity.this,
+                    new String[]{ Manifest.permission.POST_NOTIFICATIONS }, 1002));
+            }
+        }
     }
 
     private class AudioBridge {

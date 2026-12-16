@@ -15,7 +15,7 @@ import java.util.Calendar;
 
 /**
  * Full-bleed edge-to-edge colorful custom RemoteViews notifications (ZERO black borders!).
- * Rotates between 3 custom CGI banners (Dragon Fire, Dragon Egg Evolution, Rocket Combo Blast) 3x/day.
+ * Rotates between 3 custom CGI banners (Dragon Fire, Dragon Egg Evolution, Rocket Combo Blast) 5x/day.
  */
 public class DailyNotifyReceiver extends BroadcastReceiver {
     public static final String CHANNEL_ID = "emberbrick_daily_v2";
@@ -111,7 +111,7 @@ public class DailyNotifyReceiver extends BroadcastReceiver {
         ensureChannel(ctx);
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
-        int[][] times = new int[][] { {12, 30}, {17, 30}, {20, 30} };
+        int[][] times = new int[][] { {10, 0}, {13, 30}, {17, 0}, {20, 0}, {22, 15} };
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
         long now = System.currentTimeMillis();
         for (int i = 0; i < times.length; i++) {

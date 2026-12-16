@@ -190,8 +190,8 @@ export function createDragonHouse(scene, boardY, boardZ, halfBoard){
   const signGeo = new THREE.PlaneGeometry(2.58, 0.66);
   const signMesh = new THREE.Mesh(signGeo, signMat);
   // Large plaque angled directly toward the gameplay camera so the custom name is crystal-clear & readable!
-  signMesh.position.set(0, 1.54, 0.76);
-  signMesh.rotation.x = -0.76;
+  signMesh.position.set(0, 1.86, 0.86);
+  signMesh.rotation.x = -0.68;
   root.add(signMesh);
 
   // Pre-built lightweight decoration meshes (Item 5a) — toggled via .visible (ZERO allocations!)
