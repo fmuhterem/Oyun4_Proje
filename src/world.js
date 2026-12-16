@@ -96,9 +96,9 @@ export function saveQualityProfile(p){
 }
 export function profileMaxDpr(profile){
   const devDpr = (typeof window !== "undefined" && window.devicePixelRatio) || 1;
-  // Crisp mobile DPR tuned for locked 55-60 FPS on mid-tier Mali-G51 GPUs (1.6 low / 2.0 mid / 2.25 high)
+  // Crisp mobile DPR tuned for sharpness on 3x displays (2.0 low / 2.5 mid / 3.0 high = native on P30 Lite)
   const cap = IS_MOBILE_GPU
-    ? (profile === "low" ? 1.6 : (profile === "mid" ? 2.0 : 2.25))
+    ? (profile === "low" ? 2.0 : 3.0)
     : (profile === "low" ? 1.5 : 2.0);
   return Math.min(devDpr, cap);
 }

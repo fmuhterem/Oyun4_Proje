@@ -5101,7 +5101,7 @@ function loop(){
       logPerfAfterRender = true;
       perfFpsSample = fps;
     }
-    const minPhoneDpr = Math.min(window.devicePixelRatio || 1, IS_MOBILE_GPU ? 1.5 : 1.5);
+    const minPhoneDpr = Math.min(window.devicePixelRatio || 1, IS_MOBILE_GPU ? 2.0 : 1.5);
     const maxPhoneDpr = profileMaxDpr(qualityProfile);
     if (fps < 42) {
       lowFpsStreak++;
