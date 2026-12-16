@@ -1,4 +1,4 @@
-package com.rocketblock.game;
+package com.drakoblock.game;
 
 import android.app.AlarmManager;
 import android.app.NotificationChannel;

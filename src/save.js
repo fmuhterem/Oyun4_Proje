@@ -165,10 +165,10 @@ export function claimShareReward(){
 // Envelope: { v:schema, c:FNV1a(payload), p:"<json>" } stored under KEY (+ KEY_BAK previous-good copy).
 // Native: Capacitor Preferences (survives localStorage wipes). Web/dev: localStorage fallback.
 // First launch migrates legacy localStorage data into Preferences automatically.
-const KEY = "rocketblock_save_v2";
+const KEY = "drakoblock_save_v2";
 const KEY_BAK = KEY + "_bak";
 const LEGACY_KEY = "gumballfarm_save_legacy";
-const LS_KEY = "rocketblock_save_v1";
+const LS_KEY = "drakoblock_save_v1";
 const SCHEMA_VERSION = 2;
 const _isNative = typeof window !== "undefined" && !!(Capacitor.isNativePlatform && Capacitor.isNativePlatform());
 
@@ -851,7 +851,7 @@ export function activeBgThemeId(){
 }
 let _bgMetaCache = null;
 export function bgThemeMeta(id){
-  if(!_bgMetaCache){ try{ _bgMetaCache = (JSON.parse(localStorage.getItem("rocketblock_themes_v1")||"{}")||{}).themes||[]; }catch(e){ _bgMetaCache=[]; } }
+  if(!_bgMetaCache){ try{ _bgMetaCache = (JSON.parse(localStorage.getItem("drakoblock_themes_v1")||"{}")||{}).themes||[]; }catch(e){ _bgMetaCache=[]; } }
   return _bgMetaCache.find(t => t.id === id) || null;
 }
 export function setBgThemeMeta(themes){ _bgMetaCache = themes || []; }
@@ -1508,7 +1508,7 @@ export const iap = {
       return false;
     }
   },
-  productId(p){ return IAP_PRODUCTS[p]?.sku || `com.rocketblock.${p}`; },
+  productId(p){ return IAP_PRODUCTS[p]?.sku || `com.drakoblock.${p}`; },
   // Item 3: Honest Play Billing live price state!
   // Returns { text, ready }. While Play Billing has not loaded prices yet -> { text: "...", ready: false }.
   // Never hardcodes "$" in UI!

@@ -13,7 +13,7 @@
     },
     {
       "id": "royal_velvet", "ad": "Kraliyet Mor Kadife", "adEn": "Royal Velvet",
-      "erisim": "rent", "iapProductId": "com.rocketblock.board_royal", "swatch": "#B06CF5",
+      "erisim": "rent", "iapProductId": "com.drakoblock.board_royal", "swatch": "#B06CF5",
       "frame": "#d9b8ff", "accent": "#f0d8ff", "dark": "#7a3fd1", "crystal": "#e6ccff",
       "cellBg": "#241640",
       "cellA": ["#3a2560", "#452a75", "#472c7d", "#52338c"],
@@ -23,7 +23,7 @@
     },
     {
       "id": "stone_keep", "ad": "Taş Kale", "adEn": "Stone Keep",
-      "erisim": "rent", "iapProductId": "com.rocketblock.board_stone", "swatch": "#9AA3AD",
+      "erisim": "rent", "iapProductId": "com.drakoblock.board_stone", "swatch": "#9AA3AD",
       "frame": "#c8cdd4", "accent": "#e8ecf1", "dark": "#5c636d", "crystal": "#9fd8ff",
       "cellBg": "#23262c",
       "cellA": ["#33383f", "#3d434c", "#3f464f", "#4a505a"],
@@ -33,7 +33,7 @@
     },
     {
       "id": "ice_palace", "ad": "Buz Sarayı", "adEn": "Ice Palace",
-      "erisim": "rent", "iapProductId": "com.rocketblock.board_ice", "swatch": "#9FD8FF",
+      "erisim": "rent", "iapProductId": "com.drakoblock.board_ice", "swatch": "#9FD8FF",
       "frame": "#eaf7ff", "accent": "#ffffff", "dark": "#6fb7e8", "crystal": "#bff0ff",
       "cellBg": "#16344e",
       "cellA": ["#1e4a6b", "#285480", "#2a5a86", "#32639a"],
@@ -43,7 +43,7 @@
     },
     {
       "id": "lava_core", "ad": "Lav Çekirdeği", "adEn": "Lava Core",
-      "erisim": "rent", "iapProductId": "com.rocketblock.board_lava", "swatch": "#FF6A2A",
+      "erisim": "rent", "iapProductId": "com.drakoblock.board_lava", "swatch": "#FF6A2A",
       "frame": "#3a2620", "accent": "#ffb066", "dark": "#1c1210", "crystal": "#ff8a3d",
       "cellBg": "#2a1210",
       "cellA": ["#3d1a14", "#4a2018", "#4c221a", "#5a2a20"],
@@ -53,7 +53,7 @@
     },
     {
       "id": "forest", "ad": "Ormanlık", "adEn": "Forest",
-      "erisim": "rent", "iapProductId": "com.rocketblock.board_forest", "swatch": "#6FBF5A",
+      "erisim": "rent", "iapProductId": "com.drakoblock.board_forest", "swatch": "#6FBF5A",
       "frame": "#a8d8a0", "accent": "#d8f0c8", "dark": "#5a4a2e", "crystal": "#ffe08a",
       "cellBg": "#1d2e1a",
       "cellA": ["#243a20", "#2c4528", "#2e482a", "#385234"],
@@ -63,7 +63,7 @@
     },
     {
       "id": "neon_arcade", "ad": "Neon Arcade", "adEn": "Neon Arcade",
-      "erisim": "rent", "iapProductId": "com.rocketblock.board_neon", "swatch": "#FF3DF0",
+      "erisim": "rent", "iapProductId": "com.drakoblock.board_neon", "swatch": "#FF3DF0",
       "frame": "#2a2a4a", "accent": "#00e5ff", "dark": "#12122a", "crystal": "#ff3df0",
       "cellBg": "#0e0e22",
       "cellA": ["#181838", "#1e1e42", "#202046", "#262652"],
@@ -73,7 +73,7 @@
     },
     {
       "id": "sky_glass", "ad": "Gökyüzü Camı", "adEn": "Sky Glass",
-      "erisim": "rent", "iapProductId": "com.rocketblock.board_sky", "swatch": "#7EC8FF",
+      "erisim": "rent", "iapProductId": "com.drakoblock.board_sky", "swatch": "#7EC8FF",
       "frame": "#dff2ff", "accent": "#ffffff", "dark": "#5a9fd0", "crystal": "#bfe6ff",
       "cellBg": "#1a3a5c",
       "cellA": ["#22507a", "#2a5c8c", "#2c6292", "#366aa4"],

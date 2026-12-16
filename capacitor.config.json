@@ -1,5 +1,5 @@
 {
-  "appId": "com.rocketblock.game",
+  "appId": "com.drakoblock.game",
   "appName": "Drakoblock",
   "webDir": "dist",
   "android": {

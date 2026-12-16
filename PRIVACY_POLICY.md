@@ -1,8 +1,8 @@
 # Privacy Policy — Rocket Block 3D
 
 **Effective Date:** 2026-01-01  
-**App Package:** `com.rocketblock.game`  
-**Contact:** `support@rocketblockgame.com` *(replace with your real support email before publishing)*
+**App Package:** `com.drakoblock.game`  
+**Contact:** `muhteremgames@gmail.com` *(replace with your real support email before publishing)*
 
 ## 1. Information We Collect
 Rocket Block 3D does not require account registration and does not directly collect your name, email address, or precise location. However, third-party SDKs integrated into the app may collect the following data:
@@ -17,7 +17,7 @@ You can update or withdraw your consent for personalized advertising at any time
 Rocket Block 3D is intended for a general audience and does not knowingly collect personal data from children under 13 (or the applicable age of digital consent in your region).
 
 ## 4. Data Retention & Deletion
-Local save data (high score, coins, owned skins) is stored only on your device and is deleted when you uninstall the app or clear app storage. For inquiries regarding third-party analytics/ad data, contact `support@rocketblockgame.com`.
+Local save data (high score, coins, owned skins) is stored only on your device and is deleted when you uninstall the app or clear app storage. For inquiries regarding third-party analytics/ad data, contact `muhteremgames@gmail.com`.
 
 ---
 
