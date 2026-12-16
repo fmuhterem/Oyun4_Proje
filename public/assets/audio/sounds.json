@@ -1,0 +1,50 @@
+{
+  "basePath": "assets/audio/",
+  "preferredFormats": ["ogg", "mp3"],
+  "maxTotalSizeMB": 8,
+  "recommendedBitrateKbps": 96,
+  "sounds": [
+    { "id": "pick",            "file": "pick",            "category": "sfx",   "volume": 0.75, "pitchMin": 0.96, "pitchMax": 1.05, "pool": 3 },
+    { "id": "place",           "file": "place",           "category": "sfx",   "volume": 0.90, "pitchMin": 0.95, "pitchMax": 1.05, "pool": 4 },
+    { "id": "invalid",         "file": "invalid",         "category": "sfx",   "volume": 0.70, "pitchMin": 0.96, "pitchMax": 1.04, "pool": 2 },
+
+    { "id": "clear_voxel",     "file": "clear_voxel",     "category": "sfx",   "volume": 0.92, "pitchMin": 0.95, "pitchMax": 1.05, "pool": 3 },
+    { "id": "clear_glass",     "file": "clear_glass",     "category": "sfx",   "volume": 0.88, "pitchMin": 0.96, "pitchMax": 1.06, "pool": 3 },
+    { "id": "clear_dust",      "file": "clear_dust",      "category": "sfx",   "volume": 0.82, "pitchMin": 0.95, "pitchMax": 1.05, "pool": 3 },
+    { "id": "clear_electric",  "file": "clear_electric",  "category": "sfx",   "volume": 0.90, "pitchMin": 0.95, "pitchMax": 1.06, "pool": 3 },
+    { "id": "clear_ice",       "file": "clear_ice",       "category": "sfx",   "volume": 0.88, "pitchMin": 0.96, "pitchMax": 1.05, "pool": 3 },
+    { "id": "clear_firework",  "file": "clear_firework",  "category": "sfx",   "volume": 0.92, "pitchMin": 0.95, "pitchMax": 1.05, "pool": 3 },
+    { "id": "clear_blackhole", "file": "clear_blackhole", "category": "sfx",   "volume": 0.95, "pitchMin": 0.94, "pitchMax": 1.04, "pool": 2 },
+    { "id": "clear_confetti",  "file": "clear_confetti",  "category": "sfx",   "volume": 0.88, "pitchMin": 0.96, "pitchMax": 1.06, "pool": 3 },
+    { "id": "clear_lava",      "file": "clear_lava",      "category": "sfx",   "volume": 0.92, "pitchMin": 0.95, "pitchMax": 1.05, "pool": 3 },
+    { "id": "clear_bubble",    "file": "clear_bubble",    "category": "sfx",   "volume": 0.85, "pitchMin": 0.96, "pitchMax": 1.06, "pool": 3 },
+
+    { "id": "combo",           "file": "combo",           "category": "sfx",   "volume": 0.90, "pitchMin": 1.00, "pitchMax": 1.00, "pool": 3 },
+    { "id": "perfect_clear",   "file": "perfect_clear",   "category": "sfx",   "volume": 1.00, "pitchMin": 0.98, "pitchMax": 1.02, "pool": 1 },
+    { "id": "hammer_smash",    "file": "hammer_smash",    "category": "sfx",   "volume": 0.95, "pitchMin": 0.95, "pitchMax": 1.05, "pool": 2 },
+
+    { "id": "breath_ruby",     "file": "breath_ruby",     "category": "sfx",   "volume": 0.92, "pitchMin": 0.96, "pitchMax": 1.04, "pool": 2 },
+    { "id": "breath_sapphire", "file": "breath_sapphire", "category": "sfx",   "volume": 0.90, "pitchMin": 0.96, "pitchMax": 1.04, "pool": 2 },
+    { "id": "breath_emerald",  "file": "breath_emerald",  "category": "sfx",   "volume": 0.90, "pitchMin": 0.96, "pitchMax": 1.04, "pool": 2 },
+    { "id": "breath_gold",     "file": "breath_gold",     "category": "sfx",   "volume": 0.92, "pitchMin": 0.96, "pitchMax": 1.04, "pool": 2 },
+    { "id": "breath_cosmic",   "file": "breath_cosmic",   "category": "sfx",   "volume": 0.92, "pitchMin": 0.96, "pitchMax": 1.04, "pool": 2 },
+    { "id": "block_melt",      "file": "block_melt",      "category": "sfx",   "volume": 0.84, "pitchMin": 0.95, "pitchMax": 1.05, "pool": 2 },
+
+    { "id": "claw_grab",       "file": "claw_grab",       "category": "sfx",   "volume": 0.92, "pitchMin": 0.95, "pitchMax": 1.05, "pool": 2 },
+    { "id": "claw_fling",      "file": "claw_fling",      "category": "sfx",   "volume": 0.90, "pitchMin": 0.96, "pitchMax": 1.06, "pool": 2 },
+
+    { "id": "dragon_idle",     "file": "dragon_idle",     "category": "sfx",   "volume": 0.55, "pitchMin": 0.95, "pitchMax": 1.05, "pool": 1 },
+    { "id": "dragon_happy",    "file": "dragon_happy",    "category": "sfx",   "volume": 0.80, "pitchMin": 0.96, "pitchMax": 1.06, "pool": 2 },
+    { "id": "dragon_roar",     "file": "dragon_roar",     "category": "sfx",   "volume": 0.90, "pitchMin": 0.94, "pitchMax": 1.04, "pool": 1 },
+
+    { "id": "ui_click",        "file": "ui_click",        "category": "sfx",   "volume": 0.72, "pitchMin": 0.96, "pitchMax": 1.05, "pool": 4 },
+    { "id": "ui_open",         "file": "ui_open",         "category": "sfx",   "volume": 0.70, "pitchMin": 0.97, "pitchMax": 1.03, "pool": 2 },
+    { "id": "ui_close",        "file": "ui_close",        "category": "sfx",   "volume": 0.68, "pitchMin": 0.97, "pitchMax": 1.03, "pool": 2 },
+    { "id": "shop_buy",        "file": "shop_buy",        "category": "sfx",   "volume": 0.90, "pitchMin": 0.98, "pitchMax": 1.03, "pool": 2 },
+    { "id": "coin",            "file": "coin",            "category": "sfx",   "volume": 0.82, "pitchMin": 0.96, "pitchMax": 1.06, "pool": 4 },
+    { "id": "daily_reward",    "file": "daily_reward",    "category": "sfx",   "volume": 0.92, "pitchMin": 0.98, "pitchMax": 1.02, "pool": 1 },
+    { "id": "game_over",       "file": "game_over",       "category": "sfx",   "volume": 0.88, "pitchMin": 0.98, "pitchMax": 1.02, "pool": 1 },
+
+    { "id": "bgm_main",        "file": "bgm_main",        "category": "music", "volume": 0.42, "pitchMin": 1.00, "pitchMax": 1.00, "pool": 1, "loop": true }
+  ]
+}

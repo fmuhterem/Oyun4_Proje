@@ -1988,7 +1988,7 @@ const _bCol2 = new THREE.Color();
 
 export class LineClearBurstPool {
   constructor(scene){
-    this.C_MAX = 180;
+    this.C_MAX = 260;
     this.S_MAX = 120;
     this.R_MAX = 16;
 
@@ -2149,6 +2149,24 @@ export class LineClearBurstPool {
       this.ringMesh.setColorAt(i, _bCol2);
       if (this.ringMesh.instanceColor) this.ringMesh.instanceColor.needsUpdate = true;
     }
+  }
+
+  // Custom 3D fracture shard (used ONLY by Voxel 3x3x3, Glass triangles, Ice crystals, Confetti strips -> +0 draw calls!)
+  spawnCustomShard(x, y, z, vx, vy, vz, colorHex, sx, sy, sz, dur, killY = Infinity){
+    if (this.cCount >= this.C_MAX) return;
+    const i = this.cCount++;
+    this.cpx[i] = x; this.cpy[i] = y; this.cpz[i] = z;
+    this.cvx[i] = vx; this.cvy[i] = vy; this.cvz[i] = vz;
+    this.crx[i] = Math.random() * 6.28; this.cry[i] = Math.random() * 6.28;
+    this.cavx[i] = (Math.random() - 0.5) * 14; this.cavy[i] = (Math.random() - 0.5) * 14;
+    this.clife[i] = dur; this.cmax[i] = dur;
+    this.csc[i] = 1.0;
+    this.csx[i] = sx; this.csy[i] = sy; this.csz[i] = sz;
+    this.cbounced[i] = 0;
+    this.cky[i] = killY;
+    _bCol2.setHex(colorHex);
+    this.crumbMesh.setColorAt(i, _bCol2);
+    if (this.crumbMesh.instanceColor) this.crumbMesh.instanceColor.needsUpdate = true;
   }
 
   // Hammer Smash shards: 12-16 varied brick fragments that burst outward/up, tumble,

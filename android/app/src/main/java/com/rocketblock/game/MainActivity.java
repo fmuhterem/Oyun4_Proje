@@ -1,7 +1,9 @@
 package com.rocketblock.game;
 
 import android.Manifest;
+import android.content.Context;
 import android.content.pm.PackageManager;
+import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
@@ -27,6 +29,19 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private class AudioBridge {
+        @JavascriptInterface
+        public boolean isSilentMode() {
+            try {
+                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                if (am != null) {
+                    return am.getRingerMode() != AudioManager.RINGER_MODE_NORMAL;
+                }
+            } catch (Exception ignored) {}
+            return false;
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -41,6 +56,7 @@ public class MainActivity extends BridgeActivity {
         DailyNotifyReceiver.scheduleDaily(this);
         if (getBridge() != null && getBridge().getWebView() != null) {
             getBridge().getWebView().addJavascriptInterface(new NotifyBridge(), "AndroidNotify");
+            getBridge().getWebView().addJavascriptInterface(new AudioBridge(), "AndroidAudio");
         }
 
         // Hardware Back Button -> notifies WebView JS (opens Pause menu during gameplay, closes modals if open)

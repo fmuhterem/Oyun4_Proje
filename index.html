@@ -388,6 +388,9 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   .quit-confirm { display:none; margin-top:12px; padding:12px; border-radius:14px; background:#2b1530; border:2px solid #ef4444; }
   .quit-confirm.show { display:block; }
   #langRow, #pauseLangRow { display:flex; gap:8px; justify-content:center; margin:8px 0; }
+  .vol-row { display:flex; align-items:center; gap:10px; background:#261f4d; border:2px solid #4e438a;
+    border-radius:12px; padding:8px 12px; font-weight:900; font-size:13px; color:#fff; }
+  .vol-row input[type="range"] { flex:1; accent-color:#ffd84a; height:6px; cursor:pointer; }
   .lang { padding:8px 16px; border-radius:10px; border:2px solid #4e438a; border-bottom:4px solid #130e2b;
     background:#261f4d; color:#cfc8f5; font-weight:900; font-size:13px; cursor:pointer; }
   .lang.active { background:linear-gradient(180deg,#4ba0ff,#1d64dc); color:#fff; border-color:#b8dcff; border-bottom-color:#0e3b94; }
@@ -607,7 +610,12 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     <p id="set_langLbl" style="margin-top:8px">Dil</p>
     <div id="langRow"></div>
     <div style="display:flex;flex-direction:column;gap:8px;margin-top:12px">
-      <button class="brick-btn brick-blue small studs-3" id="btnToggleHints" style="width:100%">💡 İpuçları: Açık</button>
+      <div class="vol-row"><span>🔊</span><span id="lblSetSfx" style="min-width:46px;text-align:left">Ses</span><input type="range" id="rngSfx" min="0" max="100" value="85" /><span id="valSfx" style="min-width:34px;text-align:right">85%</span></div>
+      <div class="vol-row"><span>🎵</span><span id="lblSetMusic" style="min-width:46px;text-align:left">Müzik</span><input type="range" id="rngMusic" min="0" max="100" value="55" /><span id="valMusic" style="min-width:34px;text-align:right">55%</span></div>
+      <div style="display:flex;gap:8px">
+        <button class="brick-btn brick-green small studs-2" id="btnToggleHaptics" style="flex:1">📳 Titreşim: Açık</button>
+        <button class="brick-btn brick-blue small studs-2" id="btnToggleHints" style="flex:1">💡 İpuçları: Açık</button>
+      </div>
       <div style="display:flex;gap:8px">
         <button class="brick-btn brick-slate small studs-2" id="btnPrivacyPolicy" style="flex:1">🔒 Gizlilik</button>
         <button class="brick-btn brick-slate small studs-2" id="btnAdPrefs" style="flex:1">⚙️ Reklamlar</button>

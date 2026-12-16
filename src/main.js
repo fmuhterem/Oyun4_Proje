@@ -35,7 +35,8 @@ import {
   isPreviewing, listBgThemes, getBgTheme, getBgBundle, tickBgTheme,
   bgThemeStillValid, appliedBgId
 } from "./bgthemes.js";
-import { initAudio, prebakeAudio, sfx, setMuted, haptic } from "./audio.js";
+import { initAudio, prebakeAudio, sfx, setMuted, setSfxVolume, setMusicVolume, setMusicEnabled, haptic } from "./audio.js";
+import { AtlasParticlePool, EXPLOSION_DEFS, TILE, triggerExplosionBurst } from "./vfx_explosions.js";
 import { analytics, ev } from "./analytics.js";
 import { t, setLang, getLang, LANGS } from "./i18n.js";
 import { IAP_PRODUCTS } from "./iap_config.js";
@@ -99,6 +100,7 @@ const village = buildVillage(scene);
 const boardAPI = buildBoard(scene);
 // Clean CSS gradient background themes directly managed by bgthemes.js (0 WebGL meshes, 0ms instant swap!)
 const rocketParticles = new RocketParticlePool(scene);
+const atlasParticles = new AtlasParticlePool(scene);
 const dragonMelt = new DragonFireMelt(scene, { smoke: rocketParticles, flame: rocketParticles });
 const lineBurst = new LineClearBurstPool(scene);
 // Hammer & Dragon Claw share lineBurst + rocketParticles -> minimal draw calls!
@@ -576,55 +578,38 @@ function worldYForNdcY(wx, wz, ndcY){
   return wy;
 }
 
-// ---------------- 10 Distinct Random Line-Clear Explosion Choreographies ----------------
-// Single shared system using existing pre-allocated InstancedMesh pools (+0 draw calls, 0 allocs!).
-// Supports ?debug&clearfx=1..10 to force any exact variant for testing & frame-time benchmarking.
-const CLEAR_FX_LIST = [
-  { id: 1, name: "fire",     thruster: true,  flyDur: 0.64, delayStep: 0.020, trailCols: [0xffd54f, 0xff7a1a, 0xff3d00], smokeCol: 0x3d465c, burst: { shape: "brick",    sparkCols: [0xffffff, 0xffd54f, 0xff7a1a], ringColor: 0xff9800, ringScale: 1.15 } },
-  { id: 2, name: "crystal",  thruster: false, flyDur: 0.60, delayStep: 0.020, trailCols: [0xffffff, 0xb8f4ff, 0x7ae8ff], smokeCol: null,     burst: { shape: "crystal",  shardCols: [0xffffff, 0xb8f4ff, 0x4dd8ff, 0x99f2ff], sparkCols: [0xffffff, 0xb8f4ff], ringColor: 0x80f0ff, doubleRing: true, ringScale: 1.25 } },
-  { id: 3, name: "electric", thruster: false, flyDur: 0.56, delayStep: 0.018, zigzag: 0.24, trailCols: [0xffffff, 0x52c8ff, 0x1e6fff], smokeCol: null, burst: { shape: "crystal", shardCols: [0x52c8ff, 0xffffff, 0x1e6fff], sparkCols: [0xffffff, 0x6ee7ff, 0x1e6fff], ringColor: 0x4cc9ff, flashScale: 3.4, flashDur: 0.16, doubleRing: true, ringScale: 1.35 } },
-  { id: 4, name: "confetti", thruster: false, flyDur: 0.62, delayStep: 0.022, trailCols: [0xff3b5c, 0xffd24a, 0x2ee65c, 0x38bdf8, 0xc084fc], smokeCol: null, burst: { shape: "confetti", shardCols: [0xff3b5c, 0xffd24a, 0x2ee65c, 0x38bdf8, 0xc084fc, 0xff8a00], sparkCols: [0xfff59d, 0xff99c8, 0x7ae8ff], ringColor: 0xffe066, durMult: 1.35, burstSpeed: 0.92 } },
-  { id: 5, name: "ice",      thruster: false, flyDur: 0.64, delayStep: 0.022, trailCols: [0xdff8ff, 0x8ad9ff, 0x38bdf8], smokeCol: 0xbce8ff, burst: { shape: "crystal",  shardCols: [0xffffff, 0xd4f4ff, 0x7ed4ff, 0x38bdf8], sparkCols: [0xffffff, 0xb8f4ff], ringColor: 0xb8f4ff, ringScale: 1.20 } },
-  { id: 6, name: "magic",    thruster: false, flyDur: 0.62, delayStep: 0.020, swirl: 0.22, trailCols: [0xff99e6, 0xffe066, 0xc84dff], smokeCol: 0x6e3ca8, burst: { shape: "flower",   shardCols: [0xff80df, 0xffe066, 0xc84dff, 0xffffff], sparkCols: [0xffa6f5, 0xffe97a, 0xffffff], ringColor: 0xff80df, doubleRing: true, durMult: 1.25 } },
-  { id: 7, name: "bubble",   thruster: false, flyDur: 0.64, delayStep: 0.022, wobble: 0.18, trailCols: [0x7ae8ff, 0x38bdf8, 0xd4f8ff], smokeCol: 0x7ed8ff, burst: { shape: "droplet",  shardCols: [0x7ae8ff, 0x38bdf8, 0xb8f4ff, 0xffffff], sparkCols: [0xd4f8ff, 0x38bdf8, 0xffffff], ringColor: 0x5ce1ff, doubleRing: true, ringScale: 1.30 } },
-  { id: 8, name: "vortex",   thruster: false, flyDur: 0.66, delayStep: 0.016, vortex: true, trailCols: [0xc84dff, 0x7ae8ff, 0xffe066], smokeCol: 0x4b3388, burst: { shape: "brick",    sparkCols: [0xffffff, 0xc84dff, 0x7ae8ff], ringColor: 0xc84dff, doubleRing: true, ringScale: 1.55, burstSpeed: 1.28 } },
-  { id: 9, name: "domino",   thruster: false, flyDur: 0.46, delayStep: 0.055, domino: true, trailCols: [0xffe066, 0xff9f1c, 0xffffff], smokeCol: null,     burst: { shape: "brick",    sparkCols: [0xffffff, 0xffe066, 0xff9f1c], ringColor: 0xffe066, ringScale: 1.20 } },
-  { id: 10, name: "firework",thruster: true,  flyDur: 0.68, delayStep: 0.020, firework: true, trailCols: [0xfff59d, 0xff9800, 0xff5277], smokeCol: 0x485168, burst: { shape: "flower", sparkCols: null, ringColor: 0xffe97a, durMult: 1.35, burstSpeed: 1.15 } }
-];
+// ---------------- Item 1: 10 Truly Distinct Atlas + Billboard Line-Clear Explosions ----------------
+// Mix of IN-PLACE (1 Voxel, 2 Glass, 3 Dust, 5 Ice, 7 Black Hole, 8 Confetti, 10 Bubble)
+// and FLY-UP (4 Electric, 6 Firework, 9 Lava). Uses 256x256 3x3 sprite atlas (+2 draw calls total!).
+// Supports ?debug&clearfx=1..10 to force & benchmark any single variant!
+const CLEAR_FX_LIST = EXPLOSION_DEFS;
 const FORCED_CLEAR_FX = (() => {
   const n = parseInt(_urlParams.get("clearfx") || "0", 10);
   return (n >= 1 && n <= 10) ? (n - 1) : -1;
 })();
 let lastClearStyle = -1;
 let activeClearStyleIdx = -1;
+let hitStopT = 0; // 30-50ms game-feel micro hit-stop (never blocks drag!)
 const clearFxStats = CLEAR_FX_LIST.map(f => ({ id: f.id, name: f.name, frames: 0, totalMs: 0, maxMs: 0 }));
 
 function pickClearStyle(){
   if (FORCED_CLEAR_FX >= 0) return FORCED_CLEAR_FX;
-  // Equal 10% distribution, never repeats the exact same animation twice in a row!
   let s = (Math.random() * CLEAR_FX_LIST.length) | 0;
   if (s === lastClearStyle) s = (s + 1 + ((Math.random() * (CLEAR_FX_LIST.length - 1)) | 0)) % CLEAR_FX_LIST.length;
   lastClearStyle = s;
   return s;
 }
 
-// Per-variant Audio & Haptic hook (easy to expand with distinct cues per theme!)
+// Item 2: Per-variant AudioManager hook + 6-step rising combo + synchronized haptics!
 function playClearFxHook(styleIdx, comboNow, isCombo){
   const cfg = CLEAR_FX_LIST[styleIdx] || CLEAR_FX_LIST[0];
-  switch (cfg.id) {
-    case 1: sfx.rocket(comboNow); break;
-    case 2: case 5: sfx.pop(comboNow + 2); break;
-    case 3: sfx.shockwave(comboNow + 1); break;
-    case 4: case 6: sfx.coin(); break;
-    case 7: sfx.pop(comboNow + 1); break;
-    case 8: sfx.vortex(comboNow); break;
-    case 9: sfx.shockwave(comboNow); break;
-    case 10: sfx.firework(comboNow); break;
-    default: sfx.rocket(comboNow);
-  }
-  const hap = cfg.id === 3 || cfg.id === 8
-    ? [20, 22, 26]
-    : (isCombo ? [18, 24, 24] : [14]);
+  sfx.clearVariant(cfg.sfxId);
+  if (comboNow >= 2) sfx.combo(Math.min(6, comboNow));
+  if (cfg.shake) cameraShake(cfg.shake * (isCombo ? 1.25 : 1.0));
+  // Synced haptic: 20ms base clear, escalating multi-pulse on combos
+  const hap = comboNow >= 2
+    ? [18, 22, Math.min(60, 22 + comboNow * 8)]
+    : 20;
   haptic(hap, save.haptics !== false);
 }
 
@@ -642,12 +627,13 @@ function spawnRocket(c, r, colorIdx, delay = 0, isCombo = false, popPts = 0, sty
   grp.rotation.set(0, 0, 0);
   grp.scale.setScalar(1);
   grp.visible = true;
-  if (grp.userData.flameOuter) grp.userData.flameOuter.visible = !!cfg.thruster;
-  if (grp.userData.flameInner) grp.userData.flameInner.visible = !!cfg.thruster;
+  const isLava = cfg.id === 9;
+  if (grp.userData.flameOuter) grp.userData.flameOuter.visible = isLava;
+  if (grp.userData.flameInner) grp.userData.flameInner.visible = isLava;
   markDirty();
-  const apexY = worldYForNdcY(p.x, p.z, cfg.domino ? 0.72 : 0.91);
-  const topY  = worldYForNdcY(p.x, p.z, 0.995);
-  const burstY = Math.min(apexY, topY - CELL * 1.5);
+  // Strict HUD-safe ceiling (ndcY = 0.74 -> cleanly below top HUD bar & never clipped!)
+  const safeApexY = worldYForNdcY(p.x, p.z, 0.74);
+  const hudLimitY = worldYForNdcY(p.x, p.z, 0.84);
   const dx = p.x - centerX, dz = p.z - centerZ;
   const distC = Math.max(0.25, Math.hypot(dx, dz));
   activeRockets.push({
@@ -657,24 +643,21 @@ function spawnRocket(c, r, colorIdx, delay = 0, isCombo = false, popPts = 0, sty
     baseX: p.x,
     baseY: p.y,
     baseZ: p.z,
-    centerX,
-    centerZ,
-    orbitR: distC,
-    orbitAng: Math.atan2(dz, dx),
-    fwVx: (dx / distC) * (1.25 + Math.random() * 1.0) + (Math.random() - 0.5) * 0.65,
-    fwVz: (dz / distC) * (0.90 + Math.random() * 0.85) + (Math.random() - 0.5) * 0.55,
-    flyY: burstY - (cfg.firework ? Math.random() * 0.75 : 0),
-    burstY,
-    killY: topY + CELL * 2.0,
+    fwVx: (dx / distC) * (0.65 + Math.random() * 0.55) + (Math.random() - 0.5) * 0.35,
+    fwVz: (dz / distC) * (0.45 + Math.random() * 0.45) + (Math.random() - 0.5) * 0.30,
+    flyY: Math.min(safeApexY, p.y + 4.4) - (cfg.id === 6 ? Math.random() * 0.45 : 0),
+    killY: hudLimitY,
     colorHex: BLOCK_COLORS[colorIdx % BLOCK_COLORS.length],
     age: -delay,
     emitAcc: 0,
+    hitStopFired: false,
     isCombo,
     popPts,
     seed: Math.random() * 6.28,
-    spin: (cfg.domino ? 11.0 : 3.4) * (Math.random() > 0.5 ? 1 : -1)
+    spin: 3.8 * (Math.random() > 0.5 ? 1 : -1)
   });
 }
+
 function updateActiveRockets(dt){
   if (!activeRockets.length) return;
   const isLow = qualityProfile === "low";
@@ -687,81 +670,138 @@ function updateActiveRockets(dt){
     const cfg = rk.cfg;
     const fOut = g.userData.flameOuter;
     const fIn = g.userData.flameInner;
-    const flyDur = cfg.flyDur;
-    const swellEnd = flyDur + 0.065;
+    const totalPre = cfg.mode === "flyup" ? cfg.flyDur : cfg.preDur;
 
-    if(t < flyDur){
-      const p = t / flyDur;
-      if (cfg.vortex) {
-        // 8) Vortex: spiral tightly inward at apex into ONE single point before exploding outward!
-        const ep = p * p;
-        const ang = rk.orbitAng + p * Math.PI * 4.0;
-        const rNow = rk.orbitR * Math.max(0.04, 1 - p * 0.96);
-        g.position.set(rk.centerX + Math.cos(ang) * rNow, rk.baseY + ep * (rk.flyY - rk.baseY), rk.centerZ + Math.sin(ang) * rNow);
-        g.rotation.y += 11.0 * dt;
-        g.rotation.z = Math.sin(p * Math.PI * 4) * 0.35;
-        g.scale.setScalar(1.0 - p * 0.16);
-      } else if (cfg.firework) {
-        // 10) Firework: graceful diverging parabolic firework launch!
-        const ep = 1 - (1 - p) * (1 - p);
-        g.position.set(rk.baseX + rk.fwVx * p * 0.95, rk.baseY + ep * (rk.flyY - rk.baseY), rk.baseZ + rk.fwVz * p * 0.80);
-        g.rotation.x += 5.5 * dt;
-        g.rotation.y += 4.5 * dt;
-        g.scale.setScalar(1.0 + p * 0.14);
-        const flick = 0.8 + Math.random() * 0.7;
-        if (fOut) fOut.scale.set(0.75, flick * 1.35, 0.75);
-      } else if (cfg.domino) {
-        // 9) Domino wave: crisp pop-up along the row + fast spin!
-        const ep = 1 - Math.pow(1 - p, 3);
-        g.position.set(rk.baseX, rk.baseY + ep * (rk.flyY - rk.baseY), rk.baseZ);
-        g.rotation.y += rk.spin * dt;
-        g.rotation.x = Math.sin(p * Math.PI) * 0.45;
-        g.scale.setScalar(1.0 + Math.sin(p * Math.PI) * 0.22);
+    if (t < totalPre) {
+      const p = Math.min(1, t / Math.max(0.01, totalPre));
+      if (cfg.mode === "inplace") {
+        // Unique IN-PLACE anticipation per variant!
+        switch (cfg.id) {
+          case 1: // Voxel: crisp punchy pre-pop swell
+            g.scale.setScalar(1.0 + p * 0.14);
+            break;
+          case 2: // Glass: bright crystal gleam + crack flash + micro-tremble
+            g.position.set(rk.baseX + Math.sin(p * 44) * 0.03, rk.baseY, rk.baseZ);
+            g.scale.setScalar(1.0 + p * 0.08);
+            if (rk.emitAcc === 0) {
+              rk.emitAcc = 1;
+              atlasParticles.emitAdd(rk.baseX, rk.baseY + 0.25, rk.baseZ, 0, 0.1, 0, TILE.SPARK, 0xffffff, 0xb8f4ff, 0.9, 0.2, 0.95, 0, 0.14, 0, 1, 0.8, 0, 0, rk.killY);
+            }
+            break;
+          case 3: // Dust / Thanos: block peels away right-to-left emitting wind-blown dust streams!
+            g.scale.set(Math.max(0.05, 1.0 - p * 0.95), Math.max(0.15, 1.0 - p * 0.65), Math.max(0.05, 1.0 - p * 0.85));
+            g.position.set(rk.baseX + p * 0.28, rk.baseY + p * 0.16, rk.baseZ - p * 0.12);
+            rk.emitAcc += dt;
+            if (rk.emitAcc >= (isLow ? 0.085 : 0.042)) {
+              rk.emitAcc = 0;
+              atlasParticles.emitNorm(
+                g.position.x + (Math.random() - 0.5) * 0.3, g.position.y + 0.12, g.position.z + (Math.random() - 0.5) * 0.3,
+                1.0 + Math.random() * 1.1, 0.7 + Math.random() * 0.8, -0.45,
+                TILE.SPARK, rk.colorHex, 0x857b70, 0.26, 0.06, 0.9, 0, 0.55, 0.4, 0.7, 3.0, 1.5, -0.3, rk.killY
+              );
+            }
+            break;
+          case 5: // Ice: shiver & frost aura before shattering
+            g.position.set(rk.baseX + Math.sin(p * 55) * 0.045, rk.baseY, rk.baseZ + Math.cos(p * 48) * 0.03);
+            g.scale.setScalar(1.0 + p * 0.06);
+            if (rk.emitAcc === 0) {
+              rk.emitAcc = 1;
+              atlasParticles.emitAdd(rk.baseX, rk.baseY + 0.22, rk.baseZ, 0, 0.2, 0, TILE.SNOWFLAKE, 0xffffff, 0x7ae8ff, 0.75, 0.35, 0.9, 0, 0.20, 0, 1, 3.0, 0, 0, rk.killY);
+            }
+            break;
+          case 7: // Black Hole: spins & collapses inward to a tiny singularity point!
+            g.rotation.y += 18.0 * dt;
+            g.rotation.x += 9.0 * dt;
+            g.scale.setScalar(Math.max(0.08, 1.0 - p * 0.92));
+            g.position.set(rk.baseX, rk.baseY + p * 0.18, rk.baseZ);
+            rk.emitAcc += dt;
+            if (rk.emitAcc >= (isLow ? 0.07 : 0.038)) {
+              rk.emitAcc = 0;
+              const a = Math.random() * 6.283;
+              const rad = 0.65 * (1 - p * 0.5);
+              atlasParticles.emitAdd(
+                rk.baseX + Math.cos(a) * rad, rk.baseY + 0.20, rk.baseZ + Math.sin(a) * rad,
+                -Math.cos(a) * 2.4, 0.1, -Math.sin(a) * 2.4,
+                TILE.GLOW, 0xc84dff, 0xffffff, 0.34, 0.06, 0.92, 0, 0.24, 0, 0.5, 0, 0, 0, rk.killY
+              );
+            }
+            break;
+          case 8: // Confetti Cannon: bouncy pop-ball swell
+            g.scale.set(1.0 + p * 0.30, 1.0 + p * 0.30, 1.0 + p * 0.30);
+            g.rotation.y += 8.0 * dt;
+            break;
+          case 10: // Bubble Pop: soft iridescent inflate + floating sheen
+            g.scale.setScalar(1.0 + Math.sin(p * Math.PI * 0.65) * 0.34);
+            g.position.set(rk.baseX, rk.baseY + p * 0.26, rk.baseZ);
+            if (rk.emitAcc === 0) {
+              rk.emitAcc = 1;
+              atlasParticles.emitAdd(rk.baseX, rk.baseY + 0.25, rk.baseZ, 0, 0.35, 0, TILE.BUBBLE, 0xdff8ff, 0xffffff, 0.55, 1.15, 0.85, 0.15, 0.22, 0, 0.8, 0, 0, 0, rk.killY);
+            }
+            break;
+        }
       } else {
-        // 1 Fire, 2 Crystal, 3 Electric (zig-zag), 4 Confetti, 5 Ice, 6 Magic (swirl), 7 Bubble (wobble)
-        const ep = p * p;
-        let offX = 0, offZ = 0;
-        if (cfg.zigzag) offX = Math.sin(p * 34 + rk.seed) * cfg.zigzag;
-        else if (cfg.swirl) { offX = Math.cos(p * 16 + rk.seed) * cfg.swirl; offZ = Math.sin(p * 16 + rk.seed) * cfg.swirl; }
-        else if (cfg.wobble) offX = Math.sin(p * 12 + rk.seed) * cfg.wobble;
-        g.position.set(rk.baseX + offX, rk.baseY + ep * (rk.flyY - rk.baseY), rk.baseZ + offZ);
-        g.rotation.y += rk.spin * dt;
-        g.scale.setScalar(1.0);
-        if (cfg.thruster) {
+        // Unique FLY-UP trajectories (4 Electric zig-zag, 6 Firework parabolic, 9 Lava rocket)!
+        if (cfg.id === 4) {
+          // 4) Electric: jagged sharp lightning zig-zag upward!
+          const ep = p * p;
+          const zig = (Math.floor(p * 9) % 2 === 0 ? 1 : -1) * 0.22 * (1 - p * 0.35);
+          g.position.set(rk.baseX + zig, rk.baseY + ep * (rk.flyY - rk.baseY), rk.baseZ);
+          g.rotation.y += 10 * dt;
+          rk.emitAcc += dt;
+          if (rk.emitAcc >= (isLow ? 0.06 : 0.028)) {
+            rk.emitAcc = 0;
+            atlasParticles.emitAdd(g.position.x, g.position.y, g.position.z,
+              (Math.random() - 0.5) * 1.4, -0.8, (Math.random() - 0.5) * 1.4,
+              TILE.SPARK, 0xffffff, 0x38bdf8, 0.44, 0.08, 1.0, 0, 0.24, 0, 1.8, 4.0, 0, 0, rk.killY);
+          }
+        } else if (cfg.id === 6) {
+          // 6) Firework: graceful diverging parabolic arc with gleaming star tail!
+          const ep = 1 - (1 - p) * (1 - p);
+          g.position.set(rk.baseX + rk.fwVx * p * 0.75, rk.baseY + ep * (rk.flyY - rk.baseY), rk.baseZ + rk.fwVz * p * 0.65);
+          g.rotation.x += 5.0 * dt; g.rotation.y += 4.5 * dt;
+          rk.emitAcc += dt;
+          if (rk.emitAcc >= (isLow ? 0.06 : 0.028)) {
+            rk.emitAcc = 0;
+            atlasParticles.emitAdd(g.position.x, g.position.y - 0.1, g.position.z,
+              (Math.random() - 0.5) * 0.6, -1.2, (Math.random() - 0.5) * 0.6,
+              TILE.STAR, 0xfff59d, rk.colorHex, 0.36, 0.06, 0.95, 0, 0.28, -1.5, 1.5, 4.0, 0, 0, rk.killY);
+          }
+        } else {
+          // 9) Lava / Fire: fiery thruster launch with blazing glow flame + dark rising smoke!
+          const ep = p * p;
+          g.position.set(rk.baseX, rk.baseY + ep * (rk.flyY - rk.baseY), rk.baseZ);
+          g.rotation.y += rk.spin * dt;
           const flick = 0.85 + Math.random() * 0.65;
-          if (fOut) fOut.scale.set(0.95 + Math.random() * 0.2, flick * 1.15, 0.95 + Math.random() * 0.2);
-          if (fIn) fIn.scale.set(0.9, flick, 0.9);
+          if (fOut) fOut.scale.set(0.95, flick * 1.2, 0.95);
+          if (fIn) fIn.scale.set(0.85, flick, 0.85);
+          rk.emitAcc += dt;
+          if (rk.emitAcc >= (isLow ? 0.06 : 0.026)) {
+            rk.emitAcc = 0;
+            atlasParticles.emitAdd(g.position.x, g.position.y - 0.16, g.position.z,
+              (Math.random() - 0.5) * 0.8, -1.5, (Math.random() - 0.5) * 0.8,
+              TILE.GLOW, 0xfff59d, 0xff4500, 0.52, 0.14, 0.95, 0, 0.24, 0, 1.6, 0, 0, 0, rk.killY);
+            if (!isLow) {
+              atlasParticles.emitNorm(g.position.x, g.position.y - 0.22, g.position.z,
+                (Math.random() - 0.5) * 0.6, -0.7, (Math.random() - 0.5) * 0.6,
+                TILE.SMOKE, 0x454d63, 0x1e2230, 0.40, 1.05, 0.62, 0, 0.42, 0.5, 1.2, 1.2, 0, 0, rk.killY);
+            }
+          }
         }
       }
-      rk.emitAcc += dt;
-      if (rk.emitAcc >= (isLow ? 0.055 : 0.026)) {
-        rk.emitAcc = 0;
-        const tc = cfg.trailCols[(Math.random() * cfg.trailCols.length) | 0];
-        rocketParticles.emitFlame(
-          g.position.x + (Math.random() - 0.5) * 0.14, g.position.y - 0.12, g.position.z + (Math.random() - 0.5) * 0.14,
-          (Math.random() - 0.5) * 0.9, -1.2 - Math.random() * 0.8, (Math.random() - 0.5) * 0.9,
-          cfg.id === 7 ? 0.95 : 0.72, 0.22 + Math.random() * 0.10, cfg.id === 10 ? rk.colorHex : tc
-        );
-        if (cfg.smokeCol && !isLow) {
-          rocketParticles.emitSmoke(
-            g.position.x + (Math.random() - 0.5) * 0.16, g.position.y - 0.16, g.position.z + (Math.random() - 0.5) * 0.16,
-            (Math.random() - 0.5) * 0.8, -0.9 - Math.random() * 0.6, (Math.random() - 0.5) * 0.8,
-            cfg.id === 7 ? 0.95 : 0.76, 0.38, cfg.smokeCol
-          );
-        }
-      }
-    } else if(t < swellEnd){
-      const p = (t - flyDur) / 0.065;
-      g.scale.setScalar(1.0 + p * 0.28);
+    } else {
+      // Trigger unique burst + game-feel hit-stop!
+      const bx = g.position.x, by = g.position.y, bz = g.position.z;
       if (fOut) fOut.visible = false;
       if (fIn) fIn.visible = false;
-    } else {
-      const bx = g.position.x, by = g.position.y, bz = g.position.z;
-      lineBurst.spawnBurst(bx, by, bz, rk.colorHex, rk.isCombo, isLow, rk.killY, cfg.burst);
-      if (cfg.id === 1 || cfg.id === 10) rocketParticles.emitFireball(bx, by, bz, rk.isCombo);
-      if (rk.popPts > 0) spawnScorePop(bx, by + 0.32, bz, `+${rk.popPts}`);
+      if (cfg.hitStopMs > 0 && !rk.hitStopFired && rk.popPts > 0) {
+        rk.hitStopFired = true;
+        hitStopT = Math.max(hitStopT, cfg.hitStopMs / 1000);
+      }
+      triggerExplosionBurst(cfg.id, bx, by, bz, rk.colorHex, rk.isCombo, isLow, rk.killY, atlasParticles, lineBurst, CELL);
+      if (rk.popPts > 0) spawnScorePop(bx, by + 0.30, bz, `+${rk.popPts}`);
       g.visible = false;
       g.rotation.set(0, 0, 0);
+      g.scale.setScalar(1);
       rocketPool.push(g);
       activeRockets.splice(i, 1);
     }
@@ -1393,12 +1433,10 @@ function doHammerAt(cx, cy){
   hammerSmash.trigger(
     wp.x, wp.y, wp.z, colorHex,
     () => {
-      sfx.bomb();
+      sfx.hammer();
       cameraShake(0.29); // ~100ms gentle shake
       lineBurst.spawnImpactEffects(wp.x, wp.y, wp.z, qualityProfile === "low");
-      if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) {
-        try { navigator.vibrate(30); } catch (_) {}
-      }
+      haptic(40, save.haptics !== false);
     },
     (sxz, sy) => {
       hammerSquash.sxz = sxz;
@@ -1464,13 +1502,14 @@ function doClawAt(cx, cy){
   score += cluster.length * 20;
   updateHUD();
 
-  sfx.select();
+  sfx.pick();
   dragonClaw.trigger(
     wp.x, wp.y, wp.z, pieceGeo, colorHex,
     () => {
-      sfx.bomb();
+      sfx.clawGrab();
+      setTimeout(() => sfx.clawFling(), 220);
       cameraShake(0.30);
-      haptic(28, save.haptics !== false);
+      haptic(30, save.haptics !== false);
     },
     () => {
       if (state === "playing" && !hasAnyMove(grid, tray)) triggerRescueOrGameOver();
@@ -1736,7 +1775,7 @@ function startDrag(i, cx, cy){
   processDragInFrame();
   dragGroup.position.copy(_dragTarget); // 0ms instant lock to finger!
   markDirty();
-  sfx.select();
+  sfx.pick();
 }
 
 // pointermove ONLY records coordinates — ZERO raycast, ZERO math, ZERO allocations!
@@ -2153,7 +2192,8 @@ function doFireRow(targetRow = -1){
   refreshBoosterStates();
   hist.push(snapshot());
   hammerBusy = true;
-  sfx.fire();
+  const activeSkin = getActiveSkin();
+  sfx.breath(activeSkin);
   let mx = 0, mz = 0;
   const targetCells = [];
   for(const { x, y } of cells){
@@ -2181,6 +2221,7 @@ function doFireRow(targetRow = -1){
       }
       syncBoardBridges();
       updateTrayPlaceability();
+      sfx.melt();
       dragonMelt.triggerMelt(meltItems, () => {
         score += meltItems.length * 25;
         updateHUD();
@@ -2334,16 +2375,21 @@ const ScreenMgr = {
     }
     if (!this.stack.includes(clean)) this.stack.push(clean);
     el.classList.add("show");
+    if (clean !== "menuOverlay") sfx.uiOpen();
     console.log(`[SCREEN] open=${clean} stack=[${this.stack.join(",")}]`);
     return true;
   },
   close(id, opts = {}){
     const clean = String(id).replace(/^#/, "");
     const el = $(clean);
+    const wasOpen = !!(el && el.classList.contains("show"));
     if (el) el.classList.remove("show");
     const idx = this.stack.lastIndexOf(clean);
     if (idx >= 0) this.stack.splice(idx, 1);
-    if (!opts.noLock) this.lock(350);
+    if (!opts.noLock) {
+      this.lock(350);
+      if (wasOpen) sfx.uiClose();
+    }
     console.log(`[SCREEN] close=${clean} stack=[${this.stack.join(",")}]`);
   },
   closeAll(noLock = false){
@@ -2414,6 +2460,7 @@ function showMenu(){
   if (canClaimDailyLogin()) {
     const res = claimDailyLoginReward();
     if (res.ok) {
+      sfx.dailyReward();
       refreshBoosterStates();
       updateHUD();
       toast(`🎁 ${t("dailyChestName")}: +1 ${t("tabBoosters")}!`);
@@ -2941,7 +2988,7 @@ function renderShop(){
       async () => {
         console.log(`[SHOP] pack buy clicked key=${p.key}`);
         const ok = await iap.buy(p.key);
-        if (ok) { sfx.coin(); toast("✅ " + t("owned")); updateHUD(); refreshBoosterStates(); renderShop(); }
+        if (ok) { sfx.shopBuy(); toast("✅ " + t("owned")); updateHUD(); refreshBoosterStates(); renderShop(); }
         else toast(iap._lastError || "—");
       }, p.badge));
   }
@@ -3212,7 +3259,7 @@ document.addEventListener("click", async e => {
   console.log(`[SHOP] delegated IAP click key=${key}`);
   const ok = await iap.buy(key);
   if(ok){
-    sfx.coin(); toast("✅ " + t("owned"));
+    sfx.shopBuy(); toast("✅ " + t("owned"));
     updateHUD(); refreshBoosterStates(); renderShop();
   } else {
     toast(iap._lastError || "—");
@@ -3255,15 +3302,48 @@ safeClick($("btnReset"), () => { resetSave(); location.reload(); });
 
 function syncToggles(){
   const snd = save.sound !== false;
-  $("togSound").classList.toggle("off", !snd);
-  $("togSound").querySelector(".ic").textContent = snd ? "🔊" : "🔇";
-  $("btnSound").textContent = snd ? "🔊" : "🔇";
-  $("togMusic").classList.toggle("off", save.music === false);
-  $("togHaptics").classList.toggle("off", save.haptics === false);
+  const mus = save.music !== false;
+  const hap = save.haptics !== false;
+  const sVol = Math.round((save.sfxVol ?? 0.85) * 100);
+  const mVol = Math.round((save.musicVol ?? 0.55) * 100);
+  setSfxVolume(snd ? (save.sfxVol ?? 0.85) : 0);
+  setMuted(!snd);
+  setMusicVolume(mus ? (save.musicVol ?? 0.55) : 0);
+  setMusicEnabled(mus);
+  if ($("togSound")) {
+    $("togSound").classList.toggle("off", !snd);
+    $("togSound").querySelector(".ic").textContent = snd ? "🔊" : "🔇";
+  }
+  if ($("btnSound")) $("btnSound").textContent = snd ? "🔊" : "🔇";
+  if ($("togMusic")) $("togMusic").classList.toggle("off", !mus);
+  if ($("togHaptics")) $("togHaptics").classList.toggle("off", !hap);
+  if ($("rngSfx")) $("rngSfx").value = String(snd ? sVol : 0);
+  if ($("valSfx")) $("valSfx").textContent = `${snd ? sVol : 0}%`;
+  if ($("rngMusic")) $("rngMusic").value = String(mus ? mVol : 0);
+  if ($("valMusic")) $("valMusic").textContent = `${mus ? mVol : 0}%`;
+  if ($("btnToggleHaptics")) {
+    $("btnToggleHaptics").textContent = `📳 ${t("haptics")}: ${hap ? (getLang() === "tr" ? "Açık" : "On") : (getLang() === "tr" ? "Kapalı" : "Off")}`;
+    $("btnToggleHaptics").className = `brick-btn brick-${hap ? "green" : "slate"} small studs-2`;
+  }
 }
-$("togSound").onclick = () => { const on = save.sound === false; setMuted(on); save.sound = on; persist(); syncToggles(); };
-$("togMusic").onclick = () => { save.music = !save.music; persist(); $("togMusic").classList.toggle("off", !save.music); };
-$("togHaptics").onclick = () => { save.haptics = !save.haptics; persist(); $("togHaptics").classList.toggle("off", !save.haptics); };
+if ($("rngSfx")) $("rngSfx").addEventListener("input", e => {
+  const v = Number(e.target.value) / 100;
+  save.sfxVol = v; save.sound = v > 0.01;
+  persist(); syncToggles();
+});
+if ($("rngMusic")) $("rngMusic").addEventListener("input", e => {
+  const v = Number(e.target.value) / 100;
+  save.musicVol = v; save.music = v > 0.01;
+  persist(); syncToggles();
+});
+safeClick($("btnToggleHaptics"), () => {
+  save.haptics = save.haptics === false;
+  persist(); syncToggles();
+  if (save.haptics) haptic(18, true);
+});
+$("togSound").onclick = () => { save.sound = save.sound === false; persist(); syncToggles(); };
+$("togMusic").onclick = () => { save.music = save.music === false; persist(); syncToggles(); };
+$("togHaptics").onclick = () => { save.haptics = save.haptics === false; persist(); syncToggles(); };
 
 // ---------------- Item 1: Clean Single-Language applyLang (TR default, EN via Settings) ----------------
 function buildLangRow(el){
@@ -3300,6 +3380,8 @@ function applyLang(){
   if ($("p_title")) $("p_title").textContent = t("paused");
   if ($("lblSound")) $("lblSound").textContent = t("sound");
   if ($("lblMusic")) $("lblMusic").textContent = t("music");
+  if ($("lblSetSfx")) $("lblSetSfx").textContent = t("sound");
+  if ($("lblSetMusic")) $("lblSetMusic").textContent = t("music");
   if ($("lblHaptics")) $("lblHaptics").textContent = t("haptics");
   if ($("btnResume")) $("btnResume").textContent = "▶ " + t("resume");
   if ($("btnQuitAsk")) $("btnQuitAsk").textContent = "🚪 " + t("quit");
@@ -3543,23 +3625,29 @@ function loop(){
   }
 
   // Track per-clear-FX frame-time while any line-clear animation is playing
-  if ((activeRockets.length > 0 || lineBurst.isActive()) && activeClearStyleIdx >= 0 && rawDt < 0.25) {
+  if ((activeRockets.length > 0 || lineBurst.isActive() || atlasParticles.isActive()) && activeClearStyleIdx >= 0 && rawDt < 0.25) {
     const st = clearFxStats[activeClearStyleIdx];
     const ms = rawDt * 1000;
     st.frames++; st.totalMs += ms;
     if (ms > st.maxMs) st.maxMs = ms;
   }
 
+  // Hit-stop micro-freeze (30-50ms) slows ONLY explosion FX — dragging stays 100% instant!
+  let fxDt = dt;
+  if (hitStopT > 0) {
+    hitStopT = Math.max(0, hitStopT - dt);
+    fxDt = dt * 0.12;
+  }
+
   // Update ONLY active pools (zero wasted CPU/GPU cycles when idle!)
-  // RULE: an in-progress clear/hammer/melt/new-piece animation must NEVER freeze
-  // just because a drag started — pools self-skip when they have 0 active items.
-  updateActiveRockets(dt);
+  updateActiveRockets(fxDt);
   updateScorePops(dt);
-  if (rocketParticles.isActive()) rocketParticles.update(dt);
-  if (dragonMelt.isActive()) dragonMelt.update(dt);
-  if (hammerSmash.isActive()) hammerSmash.update(dt);
-  if (dragonClaw.isActive()) dragonClaw.update(dt);
-  if (lineBurst.isActive()) lineBurst.update(dt);
+  if (rocketParticles.isActive()) rocketParticles.update(fxDt);
+  if (atlasParticles.isActive()) atlasParticles.update(fxDt, getViewportSize().h, effDpr());
+  if (dragonMelt.isActive()) dragonMelt.update(fxDt);
+  if (hammerSmash.isActive()) hammerSmash.update(fxDt);
+  if (dragonClaw.isActive()) dragonClaw.update(fxDt);
+  if (lineBurst.isActive()) lineBurst.update(fxDt);
   // Process pointermove math inside rAF + silky lerp (ZERO mesh raycast, ZERO allocations!)
   const _dragT0 = drag ? performance.now() : 0;
   processDragInFrame();
@@ -3647,9 +3735,9 @@ function loop(){
   }
 
   const hasActivity = renderDirty || !!drag || dragGroup.visible || trayVisualAnimating ||
-    activeRockets.length > 0 || lineBurst.isActive() || hammerSmash.isActive() || dragonClaw.isActive() ||
+    activeRockets.length > 0 || lineBurst.isActive() || atlasParticles.isActive() || hammerSmash.isActive() || dragonClaw.isActive() ||
     dragonMelt.isActive() || rocketParticles.isActive() || voxelDragon.isActive() ||
-    !!rotateState || rotateAnimating || trayBusy || shakeT > 0 || animCellCount > 0 || camMoving;
+    !!rotateState || rotateAnimating || trayBusy || shakeT > 0 || hitStopT > 0 || animCellCount > 0 || camMoving;
 
   // Dragon ALWAYS stays visibly ALIVE (even while dragging blocks!), zero freeze!
   voxelDragon.update(dt, t);
@@ -3797,6 +3885,7 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
       if (boardAPI.gridTex) renderer.initTexture(boardAPI.gridTex);
       if (CONTACT_SHADOW_MAT.map) renderer.initTexture(CONTACT_SHADOW_MAT.map);
       if (ghostEdgeTex) renderer.initTexture(ghostEdgeTex);
+      if (atlasParticles.atlasTex) renderer.initTexture(atlasParticles.atlasTex);
       if (scene.environment) renderer.initTexture(scene.environment);
     }
     await nextFrame();
@@ -3846,6 +3935,11 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
     warmTrayMesh.scale.setScalar(0.0001);
     scene.add(warmTrayMesh);
 
+    // Pre-warm Atlas billboard sprite shaders during splash (0ms compile on first explosion!)
+    atlasParticles.emitAdd(0, BOARD_Y, 0, 0, 0, 0, TILE.GLOW, 0xffffff, 0xffffff, 0.01, 0.01, 0.01, 0, 0.08);
+    atlasParticles.emitNorm(0, BOARD_Y, 0, 0, 0, 0, TILE.SMOKE, 0xffffff, 0xffffff, 0.01, 0.01, 0.01, 0, 0.08);
+    atlasParticles.update(0.001, 800, 1.5);
+
     const t0 = performance.now();
     for (let f = 0; f < 3; f++) {
       if (composer) composer.render(0.016);
@@ -3854,6 +3948,8 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
     }
     const warmMs = performance.now() - t0;
     scene.remove(warmTrayMesh);
+    atlasParticles.add.count = 0; atlasParticles.add.geo.setDrawRange(0, 0);
+    atlasParticles.norm.count = 0; atlasParticles.norm.geo.setDrawRange(0, 0);
 
     // Reset all warmed pools back to 0 / invisible cleanly
     for (const im of warmInsts) im.count = 0;
@@ -3898,6 +3994,27 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
         syncBoardBridges();
         updateHUD();
       }, 360);
+    }, 300);
+  }
+  if (typeof location !== "undefined" && location.search.includes("benchclearfx=1")) {
+    setTimeout(async () => {
+      bootDone();
+      await new Promise(r => setTimeout(r, 350));
+      startGame();
+      await new Promise(r => setTimeout(r, 450));
+      for (let fx = 1; fx <= 10; fx++) {
+        window.__rb.debugLaunchRow(4, fx);
+        await new Promise(r => setTimeout(r, 1150));
+      }
+      const stats = window.__rb.clearFxStats();
+      const rinfo = renderer.info.render;
+      const summary = stats.map(s => `${s.id}:${s.name}=${s.avgMs}/${s.maxMs}ms`).join(" | ");
+      console.log(`[CLEARFX-BENCH] calls=${rinfo.calls} tris=${rinfo.triangles} :: ${summary}`);
+      document.title = `BENCH_DONE calls=${rinfo.calls} tris=${rinfo.triangles} :: ${summary}`;
+      if (perfHudEl) {
+        perfHudEl.classList.add("show");
+        perfHudEl.textContent = `BENCH calls=${rinfo.calls} tris=${rinfo.triangles}\n` + stats.map(s => `#${s.id} ${s.name}: avg=${s.avgMs}ms max=${s.maxMs}ms`).join("\n");
+      }
     }, 300);
   }
   if (typeof location !== "undefined" && location.search.includes("demo=rocket")) {
