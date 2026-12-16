@@ -14,8 +14,25 @@
 
 # Uncomment this to preserve the line number information for
 # debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+-keepattributes SourceFile,LineNumberTable
 
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# ---------- Release (R8) keeps: WorkManager/Firebase/AdMob must not be stripped ----------
+-keep class androidx.work.** { *; }
+-keep class androidx.room.** { *; }
+-keep class com.google.firebase.** { *; }
+-keep class com.google.android.gms.ads.** { *; }
+-keep class com.google.android.gms.common.** { *; }
+-keep class com.android.vending.billing.** { *; }
+-keep class com.android.vending.licensing.** { *; }
+-keep class com.getcapacitor.** { *; }
+-keep class org.apache.cordova.** { *; }
+-keep class com.ionicframework.cordova.** { *; }
+-keep class com.rocketblock.game.** { *; }
+-dontwarn com.google.firebase.**
+-dontwarn com.google.android.gms.**
+-dontwarn androidx.work.**
+-dontwarn org.apache.cordova.**

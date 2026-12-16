@@ -20,6 +20,12 @@ export const ADMOB_CONFIG = {
     interstitialAndroid: PROD_IDS.interstitialAndroid,
     rewardedAndroid:     PROD_IDS.rewardedAndroid
   },
+  consent: {
+    // UMP debug geography: EEA simulation ON while test IDs are in use (auto-disabled for production IDs)
+    debugGeography: USE_TEST_IDS ? 1 : 0, // AdmobConsentDebugGeography.EEA
+    // Hashed test-device IDs (from logcat "Use RequestConfiguration.Builder.setTestDeviceIds..."):
+    testDeviceIds: ["B3B6D538E94DDC659EDF0AE4F6369769"] // Huawei P30 Lite (MAR-LX1A)
+  },
   minLevelForInterstitial: 7,
   firstSessionGraceMs: 90_000,
   interstitialLevelGap: 3,

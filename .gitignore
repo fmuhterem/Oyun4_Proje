@@ -15,3 +15,4 @@ rocket*.png
 *.jks
 keystore.properties
 android/keystore.properties
+*.keystore

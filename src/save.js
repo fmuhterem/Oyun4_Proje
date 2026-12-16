@@ -1133,21 +1133,45 @@ export const ads = {
   _ready: false,
   _canPersonalize: false,
   _cap(){ return typeof window!=="undefined" && window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.AdMob; },
+  _canRequestAds: true, // UMP canRequestAds gate — NO ad request until consent resolves true
+  _adsBlocked(){ return !!(this._cap() && this._canRequestAds === false); },
+  _consentOpts(){
+    const o = { tagForUnderAgeOfConsent: ADMOB_CONFIG.tagForUnderAgeOfConsent };
+    const cc = ADMOB_CONFIG.consent || {};
+    if (cc.testDeviceIds && cc.testDeviceIds.length) o.testDeviceIdentifiers = cc.testDeviceIds;
+    // EEA debug geography: on in dev/test-ID builds; in production builds enable per-device via ?eea=1 or localStorage admob_eea=1
+    const eeaOverride = (() => { try {
+      if (typeof location !== "undefined" && /[?&]eea=1\b/.test(location.search)) return true;
+      if (typeof localStorage !== "undefined" && localStorage.getItem("admob_eea") === "1") return true;
+    } catch(_){} return false; })();
+    const geo = cc.debugGeography || (eeaOverride ? 1 : 0);
+    if (geo) o.debugGeography = geo;
+    return o;
+  },
+  async _refreshConsent(){
+    const c = this._cap(); if(!c || typeof c.requestConsentInfo !== "function") return null;
+    try{
+      const opts = this._consentOpts();
+      let info = await c.requestConsentInfo(opts);
+      this._consent = info || null;
+      if(info && info.status === "REQUIRED" && info.isConsentFormAvailable && typeof c.showConsentForm === "function"){
+        try{ const fi = await c.showConsentForm(); if(fi){ this._consent = fi; info = fi; } }catch(_){}
+        try{ info = await c.requestConsentInfo(opts); this._consent = info; }catch(_){}
+      }
+      this._canRequestAds = !!(info && info.canRequestAds !== false);
+      this._canPersonalize = !!(info && (info.status === "OBTAINED" || info.status === "NOT_REQUIRED"));
+      console.log(`[UMP] status=${info && info.status} canRequestAds=${this._canRequestAds} personalize=${this._canPersonalize} privacyOpts=${info && info.privacyOptionsRequirementStatus}`);
+      return info;
+    }catch(e){ console.log("[UMP] consent error (fail-open):", e && e.message); return null; }
+  },
   async init(){
     const c = this._cap();
     if(c){
-      // GDPR/UK/TR UMP consent MUST run before MobileAds init; NO personalized ads without consent!
-      try{
-        let info = await c.requestConsentInfo({ tagForUnderAgeOfConsent: ADMOB_CONFIG.tagForUnderAgeOfConsent });
-        this._consent = info || null;
-        if(info && info.status === "REQUIRED" && info.isConsentFormAvailable){
-          try{ await c.showConsentForm(); }catch(_){}
-          try{ info = await c.requestConsentInfo({ tagForUnderAgeOfConsent: ADMOB_CONFIG.tagForUnderAgeOfConsent }); this._consent = info; }catch(_){}
-        }
-        this._canPersonalize = !!(info && (info.status === "OBTAINED" || info.status === "NOT_REQUIRED"));
-      }catch(e){ this._consent = null; this._canPersonalize = false; }
+      // GDPR/UK/TR UMP consent MUST run before ANY ad request; refreshed on every app start!
+      await this._refreshConsent();
       const initOpts = {
         initializeForTesting: ADMOB_CONFIG.useTestIds,
+        testingDevices: (ADMOB_CONFIG.consent && ADMOB_CONFIG.consent.testDeviceIds) || undefined,
         tagForChildDirectedTreatment: ADMOB_CONFIG.tagForChildDirectedTreatment,
         tagForUnderAgeOfConsent: ADMOB_CONFIG.tagForUnderAgeOfConsent,
         maxAdContentRating: ADMOB_CONFIG.maxAdContentRating
@@ -1156,6 +1180,7 @@ export const ads = {
       catch(e){ try{ await c.initialize({ initializeForTesting: ADMOB_CONFIG.useTestIds }); }catch(_){} }
     }
     this._ready = true;
+    if (this._adsBlocked()) { console.log("[AD] all ad requests blocked: UMP canRequestAds=false"); return; }
     // Proactively preload both Rewarded & Interstitial ads in the background so tapping any AD button opens INSTANTLY!
     this.preloadRewarded();
     this.preloadInterstitial();
@@ -1166,13 +1191,17 @@ export const ads = {
       try {
         // Refresh consent info first so UMP knows whether privacy options form is required/available
         let info = this._consent;
-        try { info = await c.requestConsentInfo({}); this._consent = info; } catch (_) {}
+        try { info = await c.requestConsentInfo(this._consentOpts()); this._consent = info; } catch (_) {}
         if (typeof c.showPrivacyOptionsForm === "function") {
           await c.showPrivacyOptionsForm();
+          await this._refreshConsent(); // re-gate ads after user changes preferences
+          if (!this._adsBlocked()) { this.preloadRewarded(); this.preloadInterstitial(); }
           return { ok: true, mode: "ump", reason: "shown" };
         }
         if (typeof c.showConsentForm === "function" && info && info.isConsentFormAvailable) {
           await c.showConsentForm();
+          await this._refreshConsent();
+          if (!this._adsBlocked()) { this.preloadRewarded(); this.preloadInterstitial(); }
           return { ok: true, mode: "ump", reason: "consent_form_shown" };
         }
         return { ok: false, mode: "fallback", reason: "ump_form_not_required_or_unavailable" };
@@ -1196,12 +1225,13 @@ export const ads = {
   },
   _interstitialReady: false,
   async preloadInterstitial(){
-    const c = this._cap(); if(!c || this._interstitialReady) return;
+    const c = this._cap(); if(!c || this._interstitialReady || this._adsBlocked()) return;
     try{ await c.prepareInterstitial({ adId: getAdUnitId("interstitial"), npa: !this._canPersonalize }); this._interstitialReady = true; }catch(e){}
   },
   markLevelPlayed(){ save.levelsSinceAd++; persist(); },
   markEndlessDeath(){ save.endlessDeathsSinceAd = (save.endlessDeathsSinceAd || 0) + 1; persist(); },
   async showLevelInterstitial(completedCount){
+    if (this._adsBlocked()) return false;
     const every = ECONOMY.levelMode?.interstitialEvery || 4;
     if (completedCount <= 0 || completedCount % every !== 0) return false;
     if (save.vip || save.noAds || isAdFreeActive()) return false;
@@ -1210,7 +1240,7 @@ export const ads = {
     if (c) {
       window.__adOpen = true;
       try {
-        if (!this._interstitialReady) await c.prepareInterstitial({ adId });
+        if (!this._interstitialReady) await c.prepareInterstitial({ adId, npa: !this._canPersonalize });
         this._interstitialReady = false;
         await c.showInterstitial();
       } catch (e) { this._interstitialReady = false; return false; }
@@ -1224,13 +1254,14 @@ export const ads = {
     return true;
   },
   async showInterstitial(level = save.unlockedLevel){
+    if (this._adsBlocked()) return false;
     if(!this.shouldShowInterstitial(level)) return false;
     const c = this._cap();
     const adId = getAdUnitId("interstitial");
     if(c){
       window.__adOpen = true;
       try{
-        if(!this._interstitialReady) await c.prepareInterstitial({ adId });
+        if(!this._interstitialReady) await c.prepareInterstitial({ adId, npa: !this._canPersonalize });
         this._interstitialReady = false;
         await c.showInterstitial();
       }catch(e){ this._interstitialReady = false; return false; }
@@ -1255,7 +1286,7 @@ export const ads = {
   _rewardedLoadingPromise: null,
   _rewardedListenersBound: false,
   _emitAdState(){ try{ window.dispatchEvent(new CustomEvent("rb:adstate")); }catch(_){} },
-  rewardedStatus(){ return this._cap() ? this._rewardedState : "ready"; }, // web fallback: always ready
+  rewardedStatus(){ if (this._adsBlocked()) return "none"; return this._cap() ? this._rewardedState : "ready"; }, // web fallback: always ready
   rewardedFailCount(){ return this._rewardedFailCount || 0; },
   isRewardedReady(){ return this.rewardedStatus() === "ready"; },
   _nextRewardedBackoff(){ const b=[2000,4000,8000,16000,32000,60000]; return b[Math.min(Math.max(0,this._rewardedFailCount-1),b.length-1)]; },
@@ -1290,7 +1321,7 @@ export const ads = {
   },
   async preloadRewarded(){
     const c = this._cap();
-    if(!c) return;
+    if(!c || this._adsBlocked()) return;
     // Item 8: no pointless ad requests while offline — retry quietly in 30s
     if(typeof navigator !== "undefined" && navigator.onLine === false){
       this._scheduleRewardedReload(30000);
@@ -1315,6 +1346,7 @@ export const ads = {
     return this._rewardedLoadingPromise;
   },
   async showRewarded(placement = "unknown"){
+    if (this._adsBlocked()) return false;
     const c = this._cap();
     const adId = getAdUnitId("rewarded");
     let ok = false;
@@ -1327,7 +1359,7 @@ export const ads = {
         if(this._rewardedLoadingPromise) await this._rewardedLoadingPromise.catch(()=>{});
         if(this._rewardedState !== "ready"){
           this._rewardedState = "loading";
-          try{ await c.prepareRewardVideoAd({ adId }); this._rewardedState = "ready"; this._rewardedFailCount = 0; }
+          try{ await c.prepareRewardVideoAd({ adId, npa: !this._canPersonalize }); this._rewardedState = "ready"; this._rewardedFailCount = 0; }
           catch(e){ this._onRewardedLoadFail(); throw e; }
         }
         this._rewardedState = "showing";

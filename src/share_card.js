@@ -209,7 +209,7 @@ export async function shareScoreCard(opts = {}){
   if (Capacitor.isNativePlatform()) {
     try {
       const base64 = dataUrl.split(",")[1];
-      const fileName = `emberbrick_share_${Date.now()}.png`;
+      const fileName = `dragonblocks_share_${Date.now()}.png`;
       const written = await Filesystem.writeFile({
         path: fileName,
         data: base64,
@@ -235,7 +235,7 @@ export async function shareScoreCard(opts = {}){
   try {
     const res = await fetch(dataUrl);
     const blob = await res.blob();
-    const file = new File([blob], "emberbrick-score.png", { type: "image/png" });
+    const file = new File([blob], "dragonblocks-score.png", { type: "image/png" });
     if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
       await navigator.share({ title: GAME_CONFIG.name, text, files: [file] });
       return { ok: true, mode: "webshare" };
@@ -243,7 +243,7 @@ export async function shareScoreCard(opts = {}){
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "emberbrick-score.png";
+    a.download = "dragonblocks-score.png";
     document.body.appendChild(a);
     a.click();
     a.remove();

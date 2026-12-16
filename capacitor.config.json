@@ -1,6 +1,6 @@
 {
   "appId": "com.rocketblock.game",
-  "appName": "Drako Block",
+  "appName": "Dragon Blocks",
   "webDir": "dist",
   "android": {
     "allowMixedContent": false,
@@ -8,7 +8,7 @@
   },
   "plugins": {
     "AdMob": {
-      "androidAppId": "ca-app-pub-3940256099942544~3347511713",
+      "androidAppId": "ca-app-pub-1981864744211677~8530915374",
       "iosAppId": "ca-app-pub-3940256099942544~1458002511"
     }
   }
