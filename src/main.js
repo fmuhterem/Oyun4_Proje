@@ -31,6 +31,7 @@ import {
   BOARD_DEFS, boardThemeOwned, boardThemeRentInfo, rentBoardTheme, ownBoardTheme,
   selectBoardTheme, activeBoardThemeId, rentInfo, rentUsedToday,
   canClaimDailyLogin, claimDailyLoginReward, hasAnyDailyNotification,
+  questProgress, questScoreRun,
   getBoosterAdState, addFeatureViaAd, calcRunGold, buyDragonFeedWithGold, openMysteryChestWithGold,
   getMysteryChestOdds, buyGoldCosmetic, toggleEquipGoldCosmetic, getUnlockedFxIds, toggleFavoriteFx, getActiveFxPool,
   getLevelTargetLines, completeLevelModeStage, resetRunEvo, claimShareReward,
@@ -1284,6 +1285,7 @@ function afterPlacement(placedCount){
     combo++;
     if (combo > maxComboRun) maxComboRun = combo;
     runLinesCleared += linesCleared;
+    questProgress("lines", linesCleared); // daily quest: lines cleared today
     const pts = (scoreFor(placedCount, clearN) + (combo - 1) * 65) * feverMult;
     const isCombo = (combo >= 2 || linesCleared >= 2) || feverTimer > 0;
     score += pts;
@@ -2823,6 +2825,7 @@ function updateHUD(){
   $("menuGoldVal").textContent = fmtNum(save.gold);
   if ($("menuBest")) $("menuBest").textContent = `🏆 ${t("best")}: ${fmtNum(best)}`;
   if ($("dailyDot")) $("dailyDot").classList.toggle("show", hasAnyDailyNotification());
+  questScoreRun(score); // daily quest: best single-run score today (cheap early-out)
   if (typeof dailyUI !== "undefined" && dailyUI) dailyUI.refreshAdFreeBadges();
   updateBgRentBadge();
 }
@@ -3001,7 +3004,21 @@ function showMenu(){
 
 let rescueUsed = 0;
 
+// Heavy native init (UMP consent + MobileAds + Play Billing) is deferred until the player's
+// first game actually starts — firing it at boot caused a visible mid-gameplay hitch on first
+// entry. A 5s fallback covers menu-only sessions (daily wheel etc.).
+let _heavyInitFired = false;
+function scheduleHeavyNativeInit(){
+  if (_heavyInitFired) return;
+  _heavyInitFired = true;
+  setTimeout(() => {
+    try{ ads.init().catch(()=>{}); }catch(_){}
+    try{ iap.init().then(() => { shopDirty = true; if ($("shopOverlay")?.classList.contains("show")) renderShop(); iap.restore().catch(()=>{}); }).catch(()=>{}); }catch(_){}
+  }, 0);
+}
+
 function startGame(){
+  scheduleHeavyNativeInit(); // first real gameplay frame settles, THEN native SDKs spin up
   cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
   hideBoosterRibbon(); hideSpaceOffer(); hidePerfectBanner(); hideAdOfferToast(); hideNoMovesBanner();
   flushReturningPad(); drag = null; dragGroup.visible = false; hideGhost();
@@ -3443,6 +3460,7 @@ function gameOver(wasNoMoves = false){
   $("go_title").textContent = t("gameOver");
   const isRecord = isBest && score > 0;
   ev.gameOver && setTimeout(() => ev.gameOver(modeNow, score, best, runLinesCleared, (Date.now() - (runStartTs || Date.now())) / 1000, runMoves, isRecord), 0);
+  questProgress("games", 1); // daily quest: games finished today
   if (modeNow === "levels") ev.levelFail && ev.levelFail(save.levelModeLevel || 1, runMoves, wasNoMoves ? "no_moves" : "game_over");
   $("go_best").textContent = runCoinsEarned > 0
     ? `${t("best")}: ${fmtNum(best)} · 🪙 +${fmtNum(runCoinsEarned)}`
@@ -3583,6 +3601,7 @@ function checkLevelModeWin(){
   cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
   hideBoosterRibbon(); hideSpaceOffer();
   const res = completeLevelModeStage();
+  questProgress("levels", 1); // daily quest: levels cleared today
   ev.levelComplete && ev.levelComplete(res.clearedLevel, null, runMoves);
   sfx.perfect();
   haptic([25, 30, 35, 30, 50], save.haptics !== false);
@@ -5450,11 +5469,11 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
   }
   if (save.batterySaverManual) powerSaver = true;
   // Defer native SDK init slightly so splash & WebGL boot NEVER stall on startup!
-  setTimeout(() => {
-    try{ ads.init().catch(()=>{}); }catch(_){}
-    try{ iap.init().then(() => { shopDirty = true; if ($("shopOverlay")?.classList.contains("show")) renderShop(); iap.restore().catch(()=>{}); }).catch(()=>{}); }catch(_){}
-    try{ Promise.resolve(analytics.init && analytics.init()).catch(()=>{}); }catch(_){}
-  }, 450);
+  // Heavy native init (UMP consent + MobileAds + Play Billing) is deferred AGAIN until the
+  // player's first game actually starts — firing it at boot caused a visible mid-gameplay hitch
+  // on first entry. A 5s fallback covers menu-only sessions (daily wheel etc.).
+  setTimeout(() => { try{ Promise.resolve(analytics.init && analytics.init()).catch(()=>{}); }catch(_){} }, 450);
+  setTimeout(scheduleHeavyNativeInit, 5000);
   // quit_point funnel event: app backgrounded mid-run (score, board fill %, session length) — once per hide
   let _quitLogged = false;
   document.addEventListener("visibilitychange", () => {

@@ -3,7 +3,8 @@ import {
   save, ads,
   getDailyStreakState, claimDailyStreak, doubleDailyStreakWithAd,
   getWheelState, getEffectiveWheelSlices, spinWheel,
-  getAdFreeRemaining, hasAnyDailyNotification, addGold, grantOnce
+  getAdFreeRemaining, hasAnyDailyNotification, addGold, grantOnce,
+  getDailyQuests, claimDailyQuest
 } from "./save.js";
 import { t, fmtNum } from "./i18n.js";
 import { sfx, haptic } from "./audio.js";
@@ -12,7 +13,7 @@ import { BrickTab } from "./brick_ui.js";
 const $ = id => document.getElementById(id);
 
 export function createDailyController({ ScreenMgr, safeClick, toast, updateHUD, refreshBoosterStates, onRewardFX }){
-  let activeTab = "streak"; // "streak" | "wheel"
+  let activeTab = "streak"; // "streak" | "wheel" | "quests"
   let wheelAngle = 0;       // radians
   let spinning = false;
   let oddsOpen = false;
@@ -112,9 +113,12 @@ export function createDailyController({ ScreenMgr, safeClick, toast, updateHUD, 
     el.innerHTML = "";
     const stReady = getDailyStreakState().ready;
     const whReady = getWheelState().freeAvailable;
+    const qs = getDailyQuests();
+    const qReady = !qs.clockError && qs.quests.some(x => x.done && !x.claimed);
     const defs = [
       { id: "streak", lbl: (stReady ? "● " : "") + t("tabStreak") },
-      { id: "wheel",  lbl: (whReady ? "● " : "") + t("tabWheel") }
+      { id: "wheel",  lbl: (whReady ? "● " : "") + t("tabWheel") },
+      { id: "quests", lbl: (qReady ? "● " : "") + t("tabQuests") }
     ];
     for (const d of defs) {
       el.appendChild(BrickTab({
@@ -463,14 +467,85 @@ export function createDailyController({ ScreenMgr, safeClick, toast, updateHUD, 
     });
   }
 
+  function renderQuests(){
+    const wrap = $("dailyQuestsView");
+    if (!wrap) return;
+    wrap.innerHTML = "";
+    const qs = getDailyQuests();
+    if (qs.clockError) {
+      wrap.innerHTML = `<div style="text-align:center;font-weight:900;color:#FFC800;padding:14px">${t("clockError")}</div>`;
+      return;
+    }
+    const head = document.createElement("div");
+    head.style.cssText = "display:flex;justify-content:space-between;align-items:center;margin:6px 2px 10px";
+    head.innerHTML = `<span style="font-weight:900;font-size:13px;color:#8ea2c2">${t("questsToday")} · ${qs.doneCount}/${qs.quests.length}</span>` +
+      `<span style="font-weight:900;font-size:12px;color:#FFC800">${t("questAllBonus")}: +${fmtNum(qs.bonusGold)} 🪙</span>`;
+    wrap.appendChild(head);
+
+    for (const q of qs.quests) {
+      const card = document.createElement("div");
+      card.className = "quest-card" + (q.claimed ? " claimed" : q.done ? " done" : "");
+      card.style.cssText = "display:flex;align-items:center;gap:10px;background:rgba(255,255,255,.07);border:2px solid " +
+        (q.claimed ? "#17B26A" : q.done ? "#FFC800" : "rgba(255,255,255,.14)") +
+        ";border-radius:14px;padding:10px 12px;margin-bottom:8px";
+      const frac = Math.min(1, q.prog / q.target);
+      card.innerHTML = `
+        <div style="font-size:26px;flex:0 0 auto">${q.claimed ? "✔" : q.icon}</div>
+        <div style="flex:1;min-width:0">
+          <div style="font-weight:900;font-size:13px;color:#fff">${t(q.nameKey, { n: q.target })}</div>
+          <div style="font-size:11px;color:#b9c6e8;margin-top:1px">${t(q.subKey, { n: q.target })}</div>
+          <div style="height:7px;border-radius:4px;background:rgba(0,0,0,.4);margin-top:6px;overflow:hidden">
+            <div style="height:100%;width:${(frac * 100).toFixed(0)}%;background:${q.done ? "#17B26A" : "linear-gradient(90deg,#FFC800,#FF8A00)"};border-radius:4px;transition:width .3s"></div>
+          </div>
+        </div>
+        <div style="flex:0 0 auto;text-align:center">
+          <div style="font-weight:900;font-size:12px;color:#FFC800">+${fmtNum(q.gold)}</div>
+          <div style="font-size:10px;color:#8ea2c2;font-weight:800">${q.prog}/${q.target}</div>
+        </div>`;
+      if (q.done && !q.claimed) {
+        const btn = document.createElement("button");
+        btn.className = "brick-btn brick-green small studs-2";
+        btn.style.cssText = "flex:0 0 auto;margin-left:6px";
+        btn.textContent = t("claimReward");
+        safeClick(btn, () => {
+          const res = claimDailyQuest(q.id);
+          if (!res.ok) { toast(res.reason === "incomplete" ? t("questIncomplete") : t("dailyClaimed")); return; }
+          sfx.dailyReward();
+          haptic([20, 28, 35], save.haptics !== false);
+          spawnFlyBurst(btn, "🪙");
+          toast(`🎁 +${fmtNum(res.gold)} 🪙` + (res.bonus ? ` · 👑 +${fmtNum(res.bonus)} 🪙` : ""));
+          updateHUD();
+          refreshAdFreeBadges();
+          if (onRewardFX) onRewardFX();
+          setX2Offer(res.gold + res.bonus, "quest_" + q.id);
+          render();
+        });
+        card.appendChild(btn);
+      }
+      wrap.appendChild(card);
+    }
+
+    if (qs.allClaimed && !qs.bonusClaimed) {
+      // unreachable normally (bonus auto-grants on last claim) — kept as safety
+    } else if (qs.allClaimed) {
+      const done = document.createElement("div");
+      done.style.cssText = "text-align:center;font-weight:900;color:#17B26A;font-size:13px;padding:8px 0 4px";
+      done.textContent = `🏆 ${t("questsAllDone")}`;
+      wrap.appendChild(done);
+    }
+    mountX2Offer(wrap);
+  }
+
   function render(){
     if ($("dailyTitle")) $("dailyTitle").textContent = t("dailyTitle");
     if ($("dailyVoucherChip")) $("dailyVoucherChip").textContent = `🎟️ ${fmtNum(save.skinVouchers || 0)}/3`;
     renderTabs();
-    const sv = $("dailyStreakView"), wv = $("dailyWheelView");
+    const sv = $("dailyStreakView"), wv = $("dailyWheelView"), qv = $("dailyQuestsView");
     if (sv) sv.style.display = activeTab === "streak" ? "block" : "none";
     if (wv) wv.style.display = activeTab === "wheel" ? "block" : "none";
+    if (qv) qv.style.display = activeTab === "quests" ? "block" : "none";
     if (activeTab === "streak") renderStreak();
+    else if (activeTab === "quests") renderQuests();
     else renderWheel();
   }
 

@@ -530,10 +530,102 @@ export function canClaimDailyLogin(){
   return getDailyStreakState().ready;
 }
 export function hasAnyDailyNotification(){
-  return getDailyStreakState().ready || getWheelState().freeAvailable;
+  return getDailyStreakState().ready || getWheelState().freeAvailable || hasAnyQuestNotification();
 }
 export function claimDailyLoginReward(){
   return claimDailyStreak();
+}
+
+// ---------- Daily Quests (D1/D7 retention driver: 3 rotating tasks/day + all-clear bonus) ----------
+const DAILY_QUEST_DEFS = [
+  { id: "clearLines",  icon: "🚀", metric: "lines",    target: 12,   gold: 60, nameKey: "questClearLines",  subKey: "questClearLinesSub" },
+  { id: "playGames",   icon: "🎮", metric: "games",    target: 3,    gold: 45, nameKey: "questPlayGames",   subKey: "questPlayGamesSub" },
+  { id: "useBoosters", icon: "⚡", metric: "boosters", target: 3,    gold: 55, nameKey: "questUseBoosters", subKey: "questUseBoostersSub" },
+  { id: "reachScore",  icon: "🏆", metric: "score",    target: 3000, gold: 80, nameKey: "questReachScore",  subKey: "questReachScoreSub" },
+  { id: "levelClears", icon: "🎯", metric: "levels",   target: 2,    gold: 75, nameKey: "questLevelClears", subKey: "questLevelClearsSub" }
+];
+const QUESTS_PER_DAY = 3;
+const QUEST_ALL_BONUS_GOLD = 120;
+
+function _questState(){
+  syncEconomyDay();
+  const today = secureLocalDay();
+  if (!save.dailyQuests || save.dailyQuests.day !== today) {
+    save.dailyQuests = { day: today, prog: {}, done: {}, claimed: {}, bonusClaimed: false };
+  }
+  const st = save.dailyQuests;
+  if (!st.prog) st.prog = {};
+  if (!st.done) st.done = {};
+  if (!st.claimed) st.claimed = {};
+  return st;
+}
+function _todaysQuests(){
+  const st = _questState();
+  const dayNum = parseInt(String(st.day).replace(/-/g, ""), 10) || 0;
+  const start = dayNum % DAILY_QUEST_DEFS.length;
+  const out = [];
+  for (let i = 0; i < QUESTS_PER_DAY; i++) out.push(DAILY_QUEST_DEFS[(start + i) % DAILY_QUEST_DEFS.length]);
+  return out;
+}
+export function getDailyQuests(){
+  if (isClockTampered()) return { clockError: true, quests: [], doneCount: 0, allClaimed: false, bonusClaimed: false, bonusGold: QUEST_ALL_BONUS_GOLD };
+  const st = _questState();
+  const quests = _todaysQuests().map(d => {
+    const prog = Math.min(d.target, st.prog[d.id] || 0);
+    return { ...d, prog, done: !!st.done[d.id] || prog >= d.target, claimed: !!st.claimed[d.id] };
+  });
+  const doneCount = quests.filter(q => q.done).length;
+  const allClaimed = quests.every(q => q.claimed);
+  return { clockError: false, quests, doneCount, allClaimed, bonusClaimed: !!st.bonusClaimed, bonusGold: QUEST_ALL_BONUS_GOLD };
+}
+// Cumulative metrics (lines cleared, games finished, boosters used, levels cleared)
+export function questProgress(metric, amount = 1){
+  if (isClockTampered() || amount <= 0) return;
+  const st = _questState();
+  let changed = false;
+  for (const d of _todaysQuests()) {
+    if (d.metric !== metric || st.done[d.id] || st.claimed[d.id]) continue;
+    st.prog[d.id] = Math.min(d.target, (st.prog[d.id] || 0) + amount);
+    if (st.prog[d.id] >= d.target) st.done[d.id] = true;
+    changed = true;
+  }
+  if (changed) persist();
+}
+// "Reach N score in a single run" — tracks the MAX, not cumulative
+export function questScoreRun(score){
+  if (isClockTampered() || !(score > 0)) return;
+  const st = _questState();
+  let changed = false;
+  for (const d of _todaysQuests()) {
+    if (d.metric !== "score" || st.done[d.id] || st.claimed[d.id]) continue;
+    const cur = Math.min(d.target, Math.floor(score));
+    if (cur > (st.prog[d.id] || 0)) { st.prog[d.id] = cur; changed = true; }
+    if (cur >= d.target) st.done[d.id] = true;
+  }
+  if (changed) persist();
+}
+export function claimDailyQuest(questId){
+  const st = _questState();
+  const d = _todaysQuests().find(q => q.id === questId);
+  if (!d) return { ok: false, reason: "unknown" };
+  const prog = Math.min(d.target, st.prog[d.id] || 0);
+  if (prog < d.target && !st.done[d.id]) return { ok: false, reason: "incomplete" };
+  if (st.claimed[d.id]) return { ok: false, reason: "claimed" };
+  st.done[d.id] = true;
+  st.claimed[d.id] = true;
+  addGold(d.gold);
+  let bonus = 0;
+  if (!st.bonusClaimed && _todaysQuests().every(q => st.claimed[q.id])) {
+    st.bonusClaimed = true;
+    bonus = QUEST_ALL_BONUS_GOLD;
+    addGold(bonus);
+  }
+  persist();
+  return { ok: true, gold: d.gold, bonus, quest: d };
+}
+export function hasAnyQuestNotification(){
+  const q = getDailyQuests();
+  return !q.clockError && q.quests.some(x => x.done && !x.claimed);
 }
 
 // ---------- Item 2b & 2c: 10-Slice Brick Prize Wheel + 24h Ad-Free Grand Prize (1/week cap + anti-tamper!) ----------
@@ -1043,7 +1135,7 @@ export function addStars(lv, n){
 }
 export function totalStars(){ return Object.values(save.stars).reduce((a,b)=>a+b,0); }
 export function addBooster(b,n=1){ save.boosters[b]=(save.boosters[b]||0)+n; persist(); }
-export function useBooster(b){ if((save.boosters[b]||0)>0){ save.boosters[b]--; persist(); return true; } ev.powerupEmptyOpen && ev.powerupEmptyOpen(b); return false; }
+export function useBooster(b){ if((save.boosters[b]||0)>0){ save.boosters[b]--; questProgress("boosters", 1); persist(); return true; } ev.powerupEmptyOpen && ev.powerupEmptyOpen(b); return false; }
 export function fillPiggy(n){
   if(save.piggyFilled) return;
   save.piggyGold = Math.min(3000, save.piggyGold + n);
