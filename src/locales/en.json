@@ -107,7 +107,7 @@
   "bs_sugar": "Sugar",
   "privacyTitle": "Privacy Policy",
   "privacyDataTitle": "Data Collected",
-  "privacyDataBody": "Advertising ID (for ads), purchase receipts (Google Play Billing), device & crash diagnostics, and anonymized gameplay analytics.",
+  "privacyDataBody": "Advertising ID, device & app info, gameplay events (scores, levels, purchases), ad interactions, and crash/diagnostic data — collected via Google AdMob, Firebase Analytics and Crashlytics. No names, emails or user-generated text is collected.",
   "privacyThirdTitle": "Third-Party Services",
   "privacyThirdBody": "Google AdMob, Google Play Billing, and Firebase (Analytics / Crashlytics / Remote Config).",
   "privacyDeleteTitle": "Data Deletion & Contact",

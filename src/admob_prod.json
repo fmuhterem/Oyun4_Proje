@@ -1,6 +1,6 @@
 {
-  "useProductionIds": true,
-  "androidAppId": "ca-app-pub-1981864744211677~8530915374",
-  "interstitialAndroid": "ca-app-pub-1981864744211677/8858218435",
-  "rewardedAndroid": "ca-app-pub-1981864744211677/5142334703"
+  "useProductionIds": false,
+  "androidAppId": "ca-app-pub-1981864744211677~8649640342",
+  "interstitialAndroid": "ca-app-pub-1981864744211677/6031361655",
+  "rewardedAndroid": "ca-app-pub-1981864744211677/9771150329"
 }

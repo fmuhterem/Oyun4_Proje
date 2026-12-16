@@ -107,7 +107,7 @@
   "bs_sugar": "Şeker",
   "privacyTitle": "Gizlilik Politikası",
   "privacyDataTitle": "Toplanan Veriler",
-  "privacyDataBody": "Reklam kimliği (reklamlar için), satın alma makbuzları (Google Play Billing), cihaz ve hata kayıtları ile anonim oyun analitiği.",
+  "privacyDataBody": "Reklam kimliği, cihaz ve uygulama bilgisi, oyun olayları (skor, bölümler, satın alımlar), reklam etkileşimleri ve çökme/teşhis verileri — Google AdMob, Firebase Analytics ve Crashlytics ile toplanır. İsim, e-posta veya kullanıcı metni toplanmaz.",
   "privacyThirdTitle": "Üçüncü Taraf Hizmetler",
   "privacyThirdBody": "Google AdMob, Google Play Billing ve Firebase (Analytics / Crashlytics / Remote Config).",
   "privacyDeleteTitle": "Veri Silme ve İletişim",

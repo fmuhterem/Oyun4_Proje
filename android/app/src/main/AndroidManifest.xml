@@ -48,10 +48,10 @@
             </intent-filter>
         </receiver>
 
-        <!-- Production AdMob App ID (ca-app-pub-1981864744211677~8530915374) -->
+        <!-- Production AdMob App ID (ca-app-pub-1981864744211677~8649640342) -->
         <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="ca-app-pub-1981864744211677~8530915374" />
+            android:value="ca-app-pub-1981864744211677~8649640342" />
     </application>
 
     <!-- Minimal required permissions ONLY -->

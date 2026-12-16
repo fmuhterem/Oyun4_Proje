@@ -276,6 +276,8 @@ let rotateTouch = null;       // Item 2: tap-vs-drag tracker while rotate active
 let shakeT = 0;
 let runLinesCleared = 0;
 let runCoinsEarned = 0;
+let runMoves = 0;
+let runStartTs = 0;
 let maxComboRun = 0;
 let continueAdUsed = false;
 let doubleCoinUsed = false;
@@ -1356,6 +1358,7 @@ function snapshot(){
     score,
     combo,
     runLinesCleared,
+    runMoves,
     feverVal,
     feverTimer
   };
@@ -1366,6 +1369,8 @@ function restore(snap){
   score = snap.score;
   combo = snap.combo || 0;
   runLinesCleared = snap.runLinesCleared || 0;
+  runMoves = snap.runMoves || 0;
+  runStartTs = Date.now(); // resumed run: duration counts from resume (approx)
   feverVal = snap.feverVal || 0;
   feverTimer = snap.feverTimer || 0;
   voxelDragon.setFever(feverTimer > 0);
@@ -1410,6 +1415,7 @@ function tryPlace(piece, ox, oy){
     if (typeof playFn === "function") playFn(); else sfx.snap();
   }
   scheduleRunSnapshot(); // Deferred 450ms off the drop/explosion frame -> 0ms micro-stutter!
+  runMoves++;
   return true;
 }
 
@@ -3002,6 +3008,8 @@ function startGame(){
   boardAPI.setMenuMode(false);
   rescueUsed = 0;
   runLinesCleared = 0;
+  runMoves = 0;
+  runStartTs = Date.now();
   runCoinsEarned = 0;
   maxComboRun = 0;
   continueAdUsed = false;
@@ -3050,7 +3058,9 @@ function startGame(){
   if ((save.gameMode || "endless") !== "evo" || (ensureEvo().stage > 0)) {
     voxelDragon.startFromHouse();
   }
-  ev.gameStart && setTimeout(() => ev.gameStart(), 0);
+  ev.gameStart && setTimeout(() => ev.gameStart(save.gameMode || "endless"), 0);
+  if ((save.gameMode || "endless") === "levels") ev.levelStart && ev.levelStart(save.levelModeLevel || 1);
+  analytics.breadcrumb && analytics.breadcrumb("game_start mode=" + (save.gameMode || "endless"));
   if (typeof location !== "undefined" && location.search.includes("playable=1")) {
     const pb = $("playableBanner");
     if (pb) {
@@ -3430,9 +3440,10 @@ function gameOver(wasNoMoves = false){
       : adBtnLabel("doubleCoinsAd", ` (+${fmtNum(runCoinsEarned)} 🪙)`);
   }
   persist(true); // Item 1: game-over is a critical event — flush immediately
-  ev.gameOver && setTimeout(() => ev.gameOver(score, best), 0);
   $("go_title").textContent = t("gameOver");
   const isRecord = isBest && score > 0;
+  ev.gameOver && setTimeout(() => ev.gameOver(modeNow, score, best, runLinesCleared, (Date.now() - (runStartTs || Date.now())) / 1000, runMoves, isRecord), 0);
+  if (modeNow === "levels") ev.levelFail && ev.levelFail(save.levelModeLevel || 1, runMoves, wasNoMoves ? "no_moves" : "game_over");
   $("go_best").textContent = runCoinsEarned > 0
     ? `${t("best")}: ${fmtNum(best)} · 🪙 +${fmtNum(runCoinsEarned)}`
     : `${t("best")}: ${fmtNum(best)}`;
@@ -3572,6 +3583,7 @@ function checkLevelModeWin(){
   cancelRotate(true); hammerAim = false; fireAim = false; clawAim = false;
   hideBoosterRibbon(); hideSpaceOffer();
   const res = completeLevelModeStage();
+  ev.levelComplete && ev.levelComplete(res.clearedLevel, null, runMoves);
   sfx.perfect();
   haptic([25, 30, 35, 30, 50], save.haptics !== false);
   voxelDragon.celebratePerfect(rocketParticles);
@@ -4494,6 +4506,7 @@ function applyDragonColor(){
 }
 function openShop(tab = null){
   const t0 = performance.now();
+  ev.iapOpen && ev.iapOpen();
   save.shopHintSeen = (save.shopHintSeen || 0) + 1; // Item 2: hint strip highlight counter (first 3 opens)
   const fromMenu = state === "menu";
   const needRebuild = shopDirty || (tab && tab !== shopTab);
@@ -4628,6 +4641,7 @@ safeClick($("btnToastAdWatch"), async () => {
 // Share Score Card button (Game Over & Level Clear — awards small daily gold bonus!)
 async function handleShareClick(){
   sfx.select();
+  ev.shareTap && ev.shareTap();
   const res = await shareScoreCard({
     score: state === "playing" || state === "over" ? score : best,
     best,
@@ -4802,6 +4816,7 @@ function buildLangRow(el){
     b.onclick = () => {
       setLang(l);
       save.lang = l;
+      ev.languageChange && ev.languageChange(l);
       persist();
       shopDirty = true;
       applyLang();
@@ -5425,6 +5440,19 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(r));
     try{ iap.init().then(() => { shopDirty = true; if ($("shopOverlay")?.classList.contains("show")) renderShop(); iap.restore().catch(()=>{}); }).catch(()=>{}); }catch(_){}
     try{ Promise.resolve(analytics.init && analytics.init()).catch(()=>{}); }catch(_){}
   }, 450);
+  // quit_point funnel event: app backgrounded mid-run (score, board fill %, session length) — once per hide
+  let _quitLogged = false;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (state === "playing" && !_quitLogged) {
+        _quitLogged = true;
+        let filled = 0;
+        for (let r = 0; r < SIZE; r++) for (let c = 0; c < SIZE; c++) if (grid[r][c] !== -1) filled++;
+        ev.quitPoint && ev.quitPoint(score, filled / (SIZE * SIZE), (Date.now() - (runStartTs || Date.now())) / 1000);
+        analytics.breadcrumb && analytics.breadcrumb("quit_point mode=" + (save.gameMode || "endless"));
+      }
+    } else _quitLogged = false;
+  });
   // Item 4: Auto-detect device language if not saved
   setLang(save.lang && LANGS.includes(save.lang) ? save.lang : "");
   applyLang();

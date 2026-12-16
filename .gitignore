@@ -16,3 +16,4 @@ rocket*.png
 keystore.properties
 android/keystore.properties
 *.keystore
+google-services.json

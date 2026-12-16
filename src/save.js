@@ -344,6 +344,7 @@ export function selectSkin(id){
   save.activeSkin = id;
   save.rentedSkin = null;
   persist();
+  ev.skinSelected && ev.skinSelected(id, "dragon");
   return true;
 }
 export function rentSkin(id){
@@ -752,6 +753,7 @@ export function openMysteryChestWithGold(){
     reward = { kind: "timed", cat: "dragon", id, hours: picked.hours || 72, totalHours: Math.round(gr.hoursLeft), rarity: picked.rarity, hitPity };
   }
   persist(true);
+  ev.chestOpen && ev.chestOpen(picked.id);
   return { ok: true, cost, reward, pity: save.chestPity, pityThreshold: cfg.pityThreshold || 5 };
 }
 
@@ -834,7 +836,9 @@ export function bgThemeOwned(id, access){
 }
 export function selectBgTheme(id){
   if(!save.bgTheme) return false;
-  save.bgTheme.selected = id; persist(); return true;
+  save.bgTheme.selected = id; persist();
+  ev.skinSelected && ev.skinSelected(id, "bg");
+  return true;
 }
 // Which theme may actually be shown right now (falls back to free Royal Violet default; existing saved choice preserved!)
 export function activeBgThemeId(){
@@ -939,7 +943,9 @@ export function ownBoardTheme(id){
 }
 export function selectBoardTheme(id){
   if(!save.boardTheme) return false;
-  save.boardTheme.selected = id; persist(); return true;
+  save.boardTheme.selected = id; persist();
+  ev.skinSelected && ev.skinSelected(id, "board");
+  return true;
 }
 export function activeBoardThemeId(){
   const sel = save.boardTheme && save.boardTheme.selected ? save.boardTheme.selected : "gold_classic";
@@ -977,6 +983,7 @@ export function selectBlockSkin(id){
   save.blockSkin = id;
   save.rentedBlockSkin = null;
   persist();
+  ev.skinSelected && ev.skinSelected(id, "block");
   return true;
 }
 export function rentBlockSkin(id){
@@ -1034,7 +1041,7 @@ export function addStars(lv, n){
 }
 export function totalStars(){ return Object.values(save.stars).reduce((a,b)=>a+b,0); }
 export function addBooster(b,n=1){ save.boosters[b]=(save.boosters[b]||0)+n; persist(); }
-export function useBooster(b){ if((save.boosters[b]||0)>0){ save.boosters[b]--; persist(); return true; } return false; }
+export function useBooster(b){ if((save.boosters[b]||0)>0){ save.boosters[b]--; persist(); return true; } ev.powerupEmptyOpen && ev.powerupEmptyOpen(b); return false; }
 export function fillPiggy(n){
   if(save.piggyFilled) return;
   save.piggyGold = Math.min(3000, save.piggyGold + n);
@@ -1160,6 +1167,7 @@ export const ads = {
       }
       this._canRequestAds = !!(info && info.canRequestAds !== false);
       this._canPersonalize = !!(info && (info.status === "OBTAINED" || info.status === "NOT_REQUIRED"));
+      analytics.applyUmpConsent && analytics.applyUmpConsent(info); // Google Consent Mode sync
       console.log(`[UMP] status=${info && info.status} canRequestAds=${this._canRequestAds} personalize=${this._canPersonalize} privacyOpts=${info && info.privacyOptionsRequirementStatus}`);
       return info;
     }catch(e){ console.log("[UMP] consent error (fail-open):", e && e.message); return null; }
@@ -1364,6 +1372,7 @@ export const ads = {
         }
         this._rewardedState = "showing";
         this._emitAdState();
+        ev.rewardedAdStarted && ev.rewardedAdStarted(placement);
         // Wait until the rewarded ad is BOTH rewarded AND completely DISMISSED (player back in game!)
         // CRITICAL: showRewardVideoAd() resolves when reward is granted (while the end-card is STILL on screen!),
         // so we MUST NOT resolve early there — wait for onRewardedVideoAdDismissed (or WebView visibility return)!
@@ -1429,7 +1438,10 @@ export const ads = {
       ok = true;
     }
     if(ok){
-      ev.rewardedAd(placement);
+      ev.rewardedAdCompleted && ev.rewardedAdCompleted(placement);
+      // rent_started: placements like bg_theme_rent_<id> / dragon_skin_rent / board_theme_rent_<id> / block_skin_rent_<id>
+      const rm = /^(bg_theme|board_theme|block_skin|dragon_skin)_rent_?(.*)$/.exec(placement || "");
+      if (rm) ev.rentStarted && ev.rentStarted(rm[1].replace(/_theme|_skin/, ""), rm[2] || placement);
       // Grant 2.5 minutes of forced-interstitial immunity as a thank-you!
       save.adImmunityUntil = Date.now() + ADMOB_CONFIG.rewardedImmunityMs;
       persist();
