@@ -83,7 +83,7 @@ export const STUDIO_MATCAP = (() => {
 })();
 
 // ---------- Device Quality Profile (persisted in localStorage, never re-benchmarked unnecessarily) ----------
-const PROFILE_KEY = "rb3d_quality_profile_v3";
+const PROFILE_KEY = "rb3d_quality_profile_v4";
 export function getSavedQualityProfile(){
   try {
     const v = localStorage.getItem(PROFILE_KEY);

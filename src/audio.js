@@ -346,35 +346,38 @@ function synthesizeSound(ctx, id){
         }
       });
 
-    case "bgm_main": // Warm, cozy, seamless 12.8s looping kalimba/marimba puzzle melody!
-      return renderBuffer(ctx, 12.8, (d, sr, n) => {
-        const beat = 0.40; // 150 BPM gentle eighth-feel (32 beats = 12.8s)
-        // Pleasant pentatonic C-major / A-minor cozy melody
-        const mel = [
-          523.25, 0, 659.25, 783.99, 659.25, 0, 587.33, 523.25,
-          440.00, 0, 523.25, 659.25, 587.33, 0, 523.25, 0,
-          587.33, 0, 659.25, 783.99, 880.00, 0, 783.99, 659.25,
-          587.33, 523.25, 440.00, 523.25, 587.33, 0, 523.25, 0
-        ];
-        const bass = [130.81, 110.00, 146.83, 196.00]; // C3, A2, D3, G3
-        for (let i = 0; i < n; i++) {
-          const t = i / sr;
-          const bIdx = Math.floor(t / beat) % mel.length;
-          const lt = t - Math.floor(t / beat) * beat;
-          const mf = mel[bIdx];
-          let s = 0;
-          if (mf > 0) {
-            const env = Math.min(1, lt / 0.012) * Math.exp(-lt * 6.8);
-            s += (Math.sin(6.283 * mf * lt) * 0.34 + Math.sin(6.283 * mf * 2 * lt) * 0.08) * env;
-          }
-          // Soft warm bass pad changing every 8 beats (3.2s)
-          const chIdx = Math.floor(t / 3.2) % bass.length;
-          const clt = t - Math.floor(t / 3.2) * 3.2;
-          const padEnv = Math.min(1, clt / 0.25) * Math.min(1, (3.2 - clt) / 0.35);
-          s += (Math.sin(6.283 * bass[chIdx] * t) * 0.16 + Math.sin(6.283 * bass[chIdx] * 1.5 * t) * 0.08) * padEnv;
-          d[i] = s * 0.55;
+    case "bgm_main": {
+      // Warm, cozy, seamless 12.8s looping kalimba/marimba puzzle melody (22.05kHz = fast bake, crisp warm tone!)
+      const sr = 22050;
+      const n = Math.floor(sr * 12.8);
+      const buf = ctx.createBuffer(1, n, sr);
+      const d = buf.getChannelData(0);
+      const beat = 0.40; // 150 BPM gentle eighth-feel (32 beats = 12.8s)
+      const mel = [
+        523.25, 0, 659.25, 783.99, 659.25, 0, 587.33, 523.25,
+        440.00, 0, 523.25, 659.25, 587.33, 0, 523.25, 0,
+        587.33, 0, 659.25, 783.99, 880.00, 0, 783.99, 659.25,
+        587.33, 523.25, 440.00, 523.25, 587.33, 0, 523.25, 0
+      ];
+      const bass = [130.81, 110.00, 146.83, 196.00]; // C3, A2, D3, G3
+      for (let i = 0; i < n; i++) {
+        const t = i / sr;
+        const bIdx = Math.floor(t / beat) % mel.length;
+        const lt = t - Math.floor(t / beat) * beat;
+        const mf = mel[bIdx];
+        let s = 0;
+        if (mf > 0) {
+          const env = Math.min(1, lt / 0.012) * Math.exp(-lt * 6.8);
+          s += (Math.sin(6.283 * mf * lt) * 0.34 + Math.sin(6.283 * mf * 2 * lt) * 0.08) * env;
         }
-      });
+        const chIdx = Math.floor(t / 3.2) % bass.length;
+        const clt = t - Math.floor(t / 3.2) * 3.2;
+        const padEnv = Math.min(1, clt / 0.25) * Math.min(1, (3.2 - clt) / 0.35);
+        s += (Math.sin(6.283 * bass[chIdx] * t) * 0.16 + Math.sin(6.283 * bass[chIdx] * 1.5 * t) * 0.08) * padEnv;
+        d[i] = Math.max(-0.98, Math.min(0.98, s * 0.55));
+      }
+      return buf;
+    }
 
     default: // clear_voxel & crisp default brick pop
       return renderBuffer(ctx, 0.36, (d, sr, n) => {
@@ -547,7 +550,10 @@ class AudioManager {
     if (this.ctx && this.ctx.state === "suspended") {
       try { await this.ctx.resume(); } catch (_) {}
     }
-    if (this.musicEnabled && !this.musicStarted) this.startMusic();
+    if (this.musicEnabled && !this.musicStarted) {
+      if (this.buffers.has("bgm_main")) this.startMusic();
+      else setTimeout(() => { if (this.musicEnabled && !this.musicStarted) this.startMusic(); }, 280);
+    }
   }
 
   _duckMusic(durationMs = 240){
