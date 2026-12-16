@@ -1061,12 +1061,6 @@ function rocketCells(cells, isCombo = false, totalPts = 0, forcedIdx = -1){
     }
   });
   syncBoardBridges();
-  // GRAND FINALE: rare big clears trigger the "Drakoblock" skywriting ~0.8s later (as rockets apex)! Max once per 45s.
-  if (forcedIdx < 0 && cells.length >= 5 && Date.now() - _drakoTextCooldown > 45000 && Math.random() < 0.14) {
-    _drakoTextCooldown = Date.now();
-    const tx = cx, ty = BOARD_Y + 3.35, tz = BOARD_Z - 0.7;
-    setTimeout(() => drakoTextShow(tx, ty, tz), 800);
-  }
   return styleIdx;
 }
 function cameraShake(power = 1){
@@ -1453,6 +1447,15 @@ function afterPlacement(placedCount){
     addFeverCharge(linesCleared >= 2 || combo >= 2 ? 58 : 38);
     const styleIdx = rocketCells(clr.cells, isCombo, pts);
     playClearFxHook(styleIdx, combo, isCombo);
+
+    // GRAND FINALE: every 3rd consecutive clear triggers the "Drakoblock" skywriting (~0.8s later, as rockets apex)!
+    if (combo === 3 && clearN >= 4 && Date.now() - _drakoTextCooldown > 20000) {
+      _drakoTextCooldown = Date.now();
+      let sx = 0, sz = 0;
+      for (const cc of clr.cells) { const wp = cellWorld(cc.x, cc.y, BOARD_Y); sx += wp.x; sz += wp.z; }
+      const tx = sx / clr.cells.length, tz = BOARD_Z - 0.7;
+      setTimeout(() => drakoTextShow(tx, BOARD_Y + 3.35, tz), 800);
+    }
 
     // Dragon show: every few clears the dragon hops out for a little victory dance — keeps the "one more turn" itch alive!
     if ((combo >= 3 && Math.random() < 0.45) || Math.random() < 0.10) {
