@@ -447,14 +447,14 @@ function bakeBlockVertexColors(geo, isStud = false){
     const py = pos.getY(i);
     let shade = 1.0;
     if (isStud) {
-      // Soft glossy collar (0.70), smooth candy dome gradient (0.90 -> 1.22 gleaming crown)!
+      // Crisp dark collar outline (0.54), rich shaded sides (0.80), gleaming bright stud crown (1.18)!
       const localY = py - CELL * 0.71;
-      shade = localY < CELL * 0.018 ? 0.70 : (ny > 0.72 ? 1.22 : (ny > 0.35 ? 1.04 : 0.86));
+      shade = localY < CELL * 0.022 ? 0.54 : (ny > 0.65 ? 1.18 : 0.80);
     } else {
-      // Gleaming glossy top (1.12), crisp luminous bevel (0.94), rich candy-deep sides (0.74)!
-      shade = ny > 0.78 ? 1.12 : (ny > 0.25 ? 0.94 : 0.74);
+      // Bright glossy top (1.08), crisp bevel highlight/edge (0.86), cleanly shaded vertical sides (0.70)!
+      shade = ny > 0.78 ? 1.08 : (ny > 0.25 ? 0.86 : 0.70);
       const ao = Math.min(1, Math.max(0, py / (CELL * 0.5)));
-      shade *= 0.86 + 0.14 * ao * ao;
+      shade *= 0.84 + 0.16 * ao * ao;
     }
     cols[i * 3] = shade;
     cols[i * 3 + 1] = shade;
@@ -467,7 +467,7 @@ function bakeBlockVertexColors(geo, isStud = false){
 // Low-Poly High-Quality Color Block Jam Geometries (total scene triangles < 35,000 -> locked 60 FPS!):
 // 1) Crisp RoundedBoxGeometry (segments: 2, radius: 0.085) with vertex-colored darker sides & subtle bevel edge
 export const BLOCK_GEO = (() => {
-  const g = new RoundedBoxGeometry(CELL * 0.995, CELL * 0.72, CELL * 0.995, 2, 0.095);
+  const g = new RoundedBoxGeometry(CELL * 0.995, CELL * 0.72, CELL * 0.995, 1, 0.082);
   g.translate(0, CELL * 0.36, 0);
   const ni = g.index ? g.toNonIndexed() : g;
   if (ni !== g) g.dispose();
@@ -561,17 +561,15 @@ function buildSingleStudGeo(shape){
       break;
     }
     default: {
-      // DracoSnap Signature Soft Glossy Jewel-Dome Pip (smooth rounded candy dome — 100% distinct from sharp cylindrical LEGO studs!)
-      const dr = r * 1.05;
-      const dh = h * 0.92;
+      // Restored crisp iconic 4-pip top with a subtle tapered 8-facet beveled jewel crown (clean, punchy & subtly distinct!)
       const pts = [
-        new THREE.Vector2(dr * 1.02, 0),
-        new THREE.Vector2(dr * 0.94, dh * 0.42),
-        new THREE.Vector2(dr * 0.68, dh * 0.84),
-        new THREE.Vector2(dr * 0.30, dh * 0.98),
-        new THREE.Vector2(0, dh * 1.02)
+        new THREE.Vector2(r * 1.03, 0),
+        new THREE.Vector2(r * 0.96, h - bev * 1.15),
+        new THREE.Vector2(r * 0.80, h),
+        new THREE.Vector2(0, h + CELL * 0.010)
       ];
-      base = new THREE.LatheGeometry(pts, STUD_SEGS);
+      base = new THREE.LatheGeometry(pts, 8);
+      base.rotateY(Math.PI / 8);
       break;
     }
   }

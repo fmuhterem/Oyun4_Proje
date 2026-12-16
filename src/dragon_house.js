@@ -174,23 +174,24 @@ export function createDragonHouse(scene, boardY, boardZ, halfBoard){
   lairMesh.receiveShadow = false;
   root.add(lairMesh);
 
-  // Item 3: Crisp High-Res Canvas Sign mounted above the arch!
+  // Item 3: Extra-Large, Razor-Sharp High-Res Canvas Sign mounted clearly above the arch!
   const signCanvas = document.createElement("canvas");
-  signCanvas.width = 512;
-  signCanvas.height = 128;
+  signCanvas.width = 1024;
+  signCanvas.height = 256;
   const signCtx = signCanvas.getContext("2d");
   const signTex = new THREE.CanvasTexture(signCanvas);
   signTex.colorSpace = THREE.SRGBColorSpace;
-  signTex.anisotropy = 4;
+  signTex.anisotropy = 8;
+  signTex.generateMipmaps = true;
   signTex.minFilter = THREE.LinearMipmapLinearFilter;
   signTex.magFilter = THREE.LinearFilter;
 
   const signMat = new THREE.MeshBasicMaterial({ map: signTex, toneMapped: false });
-  const signGeo = new THREE.PlaneGeometry(1.56, 0.39);
+  const signGeo = new THREE.PlaneGeometry(2.58, 0.66);
   const signMesh = new THREE.Mesh(signGeo, signMat);
-  // Tilted slightly upward toward the 65° camera so text is super sharp & readable!
-  signMesh.position.set(0, 1.38, 0.68);
-  signMesh.rotation.x = -0.32;
+  // Large plaque angled directly toward the gameplay camera so the custom name is crystal-clear & readable!
+  signMesh.position.set(0, 1.54, 0.76);
+  signMesh.rotation.x = -0.76;
   root.add(signMesh);
 
   // Pre-built lightweight decoration meshes (Item 5a) — toggled via .visible (ZERO allocations!)
@@ -227,53 +228,54 @@ export function createDragonHouse(scene, boardY, boardZ, halfBoard){
       bgTop = "#0C4B7A"; bgBot = "#072545"; border = "#6EE7FF"; inner = "#D8FAFF";
     }
 
-    // Rounded brick board
-    const r = 22;
+    // Crisp rounded wooden/gold plaque board (1024x256 ultra-sharp)
+    const r = 42;
+    const pad = 12;
     ctx.beginPath();
-    ctx.moveTo(r + 6, 8);
-    ctx.lineTo(w - r - 6, 8);
-    ctx.quadraticCurveTo(w - 6, 8, w - 6, r + 8);
-    ctx.lineTo(w - 6, h - r - 8);
-    ctx.quadraticCurveTo(w - 6, h - 8, w - r - 6, h - 8);
-    ctx.lineTo(r + 6, h - 8);
-    ctx.quadraticCurveTo(6, h - 8, 6, h - r - 8);
-    ctx.lineTo(6, r + 8);
-    ctx.quadraticCurveTo(6, 8, r + 6, 8);
+    ctx.moveTo(r + pad, pad);
+    ctx.lineTo(w - r - pad, pad);
+    ctx.quadraticCurveTo(w - pad, pad, w - pad, r + pad);
+    ctx.lineTo(w - pad, h - r - pad);
+    ctx.quadraticCurveTo(w - pad, h - pad, w - r - pad, h - pad);
+    ctx.lineTo(r + pad, h - pad);
+    ctx.quadraticCurveTo(pad, h - pad, pad, h - r - pad);
+    ctx.lineTo(pad, r + pad);
+    ctx.quadraticCurveTo(pad, pad, r + pad, pad);
     ctx.closePath();
-    const grad = ctx.createLinearGradient(0, 8, 0, h - 8);
+    const grad = ctx.createLinearGradient(0, pad, 0, h - pad);
     grad.addColorStop(0, bgTop);
     grad.addColorStop(1, bgBot);
     ctx.fillStyle = grad;
     ctx.fill();
-    ctx.lineWidth = 10;
+    ctx.lineWidth = 18;
     ctx.strokeStyle = border;
     ctx.stroke();
 
-    // Corner LEGO stud dots
+    // Clean corner rivet highlights
     ctx.fillStyle = inner;
-    for (const [sx, sy] of [[28, 30], [w - 28, 30], [28, h - 30], [w - 28, h - 30]]) {
-      ctx.beginPath(); ctx.arc(sx, sy, 7, 0, Math.PI * 2); ctx.fill();
+    for (const [sx, sy] of [[48, 52], [w - 48, 52], [48, h - 52], [w - 48, h - 52]]) {
+      ctx.beginPath(); ctx.arc(sx, sy, 12, 0, Math.PI * 2); ctx.fill();
     }
 
-    // Auto-shrink font so max 14 chars (any script: Latin, Cyrillic, Arabic RTL, CJK, Devanagari) always fits crisply!
+    // Extra-large, razor-sharp bold font so max 14 chars is effortlessly readable on any phone!
     const text = String(curName || "Ejderha Evi");
     ctx.direction = curRtl ? "rtl" : "ltr";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    let fs = 54;
-    const maxW = w - 84;
+    let fs = 128;
+    const maxW = w - 130;
     const family = "'Fredoka','Nunito','Noto Sans Arabic','Noto Sans Devanagari','Noto Sans JP','Noto Sans KR','Noto Sans SC',system-ui,sans-serif";
-    while (fs > 22) {
+    while (fs > 44) {
       ctx.font = `900 ${fs}px ${family}`;
       if (ctx.measureText(text).width <= maxW) break;
-      fs -= 2;
+      fs -= 4;
     }
-    ctx.lineWidth = 8;
+    ctx.lineWidth = 18;
     ctx.lineJoin = "round";
-    ctx.strokeStyle = "rgba(10,6,28,0.92)";
-    ctx.strokeText(text, w * 0.5, h * 0.53);
+    ctx.strokeStyle = "rgba(8,4,24,0.96)";
+    ctx.strokeText(text, w * 0.5, h * 0.54);
     ctx.fillStyle = "#FFFFFF";
-    ctx.fillText(text, w * 0.5, h * 0.53);
+    ctx.fillText(text, w * 0.5, h * 0.54);
     signTex.needsUpdate = true;
   }
 

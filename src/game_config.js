@@ -1,9 +1,9 @@
 // Single source of truth for game title, branding, privacy contact/URL, store link, and default settings.
 export const GAME_CONFIG = {
-  name: "DRACOSNAP",
+  name: "DRAKO BLOCK",
   defaultLang: "tr",
   splashBg: "#2e1f68",
   STORE_URL: "",
-  privacyContactEmail: "privacy@dracosnap.com",
-  privacyPolicyUrl: "https://dracosnap.com/privacy"
+  privacyContactEmail: "privacy@drakoblock.com",
+  privacyPolicyUrl: "https://drakoblock.com/privacy"
 };
