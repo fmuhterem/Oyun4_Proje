@@ -475,7 +475,7 @@ const _EXTRA_FX   = ["Ateş ve Duman","Ejderha Erimesi","Kum Hortumu","Elmas Ya�
 const _EXTRA_SFX  = ["clear_firework","clear_lava","clear_electric","clear_confetti","clear_blackhole","clear_glass","clear_bubble","clear_dust","clear_voxel","clear_11","clear_12","clear_13","clear_14","clear_15","clear_16","clear_17","clear_18","clear_19","clear_20"];
 for(let i = 0; i < 32; i++){
   const id = 24 + i;
-  const inplace = (i % 2 === 1); // HALF the procedural defs transform IN PLACE (melt/dust/shatter) — no flight at all!
+  const inplace = (i % 4 !== 0); // 75% transform IN PLACE — only a few actually fly away
   const anim = (i * 3 + 1) % 8;
   EXPLOSION_DEFS.push({
     id,
@@ -823,7 +823,10 @@ export function triggerExplosionBurst(id, x, y, z, colorHex, isCombo, isLow, max
       const acc = ACC[(x * 7 + z * 13) % ACC.length | 0];
       const cnt = N(16 + (r % 5) * 4);
       atlas.emitAdd(x, y, z, 0, 0.1, 0, TILE.GLOW, 0xffffff, colorHex, 1.3, 0.2, 0.95, 0, 0.3, 0, 1, 0, 0, 0, maxY);
-      if (r !== 1) atlas.emitAdd(x, y, z, 0, 0, 0, TILE.RING, 0xffffff, colorHex, 0.4, 2.6, 0.95, 0, 0.34, 0, 0.5, 0, 0, 0, maxY);
+      if (r % 4 === 0) atlas.emitAdd(x, y, z, 0, 0, 0, TILE.RING, 0xffffff, colorHex, 0.4, 2.6, 0.95, 0, 0.34, 0, 0.5, 0, 0, 0, maxY);
+      else if (r % 4 === 2) { // vertical plasma beam column — no ring, totally different silhouette
+        for (let b = 0; b < 4; b++) atlas.emitAdd(x, y + b * 0.45, z, 0, 3.5 + b * 0.4, 0, TILE.GLOW, 0xffffff, acc, 0.55 - b * 0.08, 0.1, 0.9, 0, 0.22, 0, 0.8, 0, 0, 0, maxY);
+      }
       for (let i = 0; i < cnt; i++) {
         const a = (i / cnt) * 6.283 + (Math.random() - 0.5) * 0.5;
         const spd = 1.5 + Math.random() * 2.8;
