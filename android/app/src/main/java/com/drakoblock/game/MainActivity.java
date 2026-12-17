@@ -62,6 +62,33 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private class AdMobBuildBridge {
+        @JavascriptInterface
+        public boolean isTestMode() {
+            return BuildConfig.ADMOB_TEST_MODE;
+        }
+
+        @JavascriptInterface
+        public String getAppId() {
+            return BuildConfig.ADMOB_APP_ID;
+        }
+
+        @JavascriptInterface
+        public String getInterstitialId() {
+            return BuildConfig.ADMOB_INTERSTITIAL_ID;
+        }
+
+        @JavascriptInterface
+        public String getRewardedId() {
+            return BuildConfig.ADMOB_REWARDED_ID;
+        }
+
+        @JavascriptInterface
+        public String getTestDeviceId() {
+            return BuildConfig.ADMOB_TEST_DEVICE_ID;
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -80,6 +107,7 @@ public class MainActivity extends BridgeActivity {
         if (getBridge() != null && getBridge().getWebView() != null) {
             getBridge().getWebView().addJavascriptInterface(new NotifyBridge(), "AndroidNotify");
             getBridge().getWebView().addJavascriptInterface(new AudioBridge(), "AndroidAudio");
+            getBridge().getWebView().addJavascriptInterface(new AdMobBuildBridge(), "AndroidAdMobConfig");
         }
 
         // Hardware Back Button -> notifies WebView JS (opens Pause menu during gameplay, closes modals if open)

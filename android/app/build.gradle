@@ -6,10 +6,26 @@ def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
 def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
+def admobProdConfig = new groovy.json.JsonSlurper().parse(rootProject.file("../src/admob_prod.json"))
+def testAdMobAppId = "ca-app-pub-3940256099942544~3347511713"
+def testInterstitialId = "ca-app-pub-3940256099942544/1033173712"
+def testRewardedId = "ca-app-pub-3940256099942544/5224354917"
+def testDeviceId = "B3B6D538E94DDC659EDF0AE4F6369769"
+def unsignedRelease = project.hasProperty("unsignedRelease") && project.property("unsignedRelease").toString().toBoolean()
+
+if (admobProdConfig.useProductionIds != true
+        || !admobProdConfig.androidAppId
+        || !admobProdConfig.interstitialAndroid
+        || !admobProdConfig.rewardedAndroid) {
+    throw new GradleException("Production AdMob IDs must be enabled and configured before a release build.")
+}
 
 android {
     namespace = "com.drakoblock.game"
     compileSdk = rootProject.ext.compileSdkVersion
+    buildFeatures {
+        buildConfig = true
+    }
     defaultConfig {
         applicationId "com.drakoblock.game"
         minSdkVersion rootProject.ext.minSdkVersion
@@ -40,7 +56,7 @@ android {
     signingConfigs {
         release {
             def ksPropsFile = rootProject.file("keystore.properties")
-            if (ksPropsFile.exists()) {
+            if (ksPropsFile.exists() && !unsignedRelease) {
                 def props = new Properties()
                 props.load(new FileInputStream(ksPropsFile))
                 storeFile file(props['storeFile'])
@@ -51,11 +67,25 @@ android {
         }
     }
     buildTypes {
+        debug {
+            manifestPlaceholders = [admobAppId: testAdMobAppId]
+            buildConfigField "boolean", "ADMOB_TEST_MODE", "true"
+            buildConfigField "String", "ADMOB_APP_ID", "\"${testAdMobAppId}\""
+            buildConfigField "String", "ADMOB_INTERSTITIAL_ID", "\"${testInterstitialId}\""
+            buildConfigField "String", "ADMOB_REWARDED_ID", "\"${testRewardedId}\""
+            buildConfigField "String", "ADMOB_TEST_DEVICE_ID", "\"${testDeviceId}\""
+        }
         release {
+            manifestPlaceholders = [admobAppId: admobProdConfig.androidAppId]
+            buildConfigField "boolean", "ADMOB_TEST_MODE", "false"
+            buildConfigField "String", "ADMOB_APP_ID", "\"${admobProdConfig.androidAppId}\""
+            buildConfigField "String", "ADMOB_INTERSTITIAL_ID", "\"${admobProdConfig.interstitialAndroid}\""
+            buildConfigField "String", "ADMOB_REWARDED_ID", "\"${admobProdConfig.rewardedAndroid}\""
+            buildConfigField "String", "ADMOB_TEST_DEVICE_ID", "\"\""
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            if (rootProject.file("keystore.properties").exists()) {
+            if (rootProject.file("keystore.properties").exists() && !unsignedRelease) {
                 signingConfig signingConfigs.release
             }
         }
@@ -75,12 +105,8 @@ dependencies {
 
 apply from: 'capacitor.build.gradle'
 
-try {
-    def servicesJSON = file('google-services.json')
-    if (servicesJSON.exists() && servicesJSON.text) {
-        apply plugin: 'com.google.gms.google-services'
-        apply plugin: 'com.google.firebase.crashlytics'
-    }
-} catch(Exception e) {
-    logger.info("google-services.json not found, Firebase plugins not applied.")
+def servicesJSON = file('google-services.json')
+if (servicesJSON.exists() && servicesJSON.text) {
+    apply plugin: 'com.google.gms.google-services'
+    apply plugin: 'com.google.firebase.crashlytics'
 }

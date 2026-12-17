@@ -1,30 +1,64 @@
-// Centralized AdMob configuration with strict Debug/Release separation, UMP/NPA & 13+ content policy flags.
-import PROD_IDS from "./admob_prod.json";
+// Ad IDs are selected by the native Android build type; web development uses Google's test units.
+const IS_DEV = import.meta.env.DEV;
+const DEV_TEST_IDS = IS_DEV
+  ? {
+      interstitial: "ca-app-pub-3940256099942544/1033173712",
+      rewarded: "ca-app-pub-3940256099942544/5224354917"
+    }
+  : {};
 
-const IS_DEV = typeof import.meta !== "undefined" && import.meta.env && import.meta.env.DEV;
-// Test IDs are ALWAYS enforced in DEV builds, or until `useProductionIds: true` is flipped in src/admob_prod.json for Play Store release!
-const USE_TEST_IDS = IS_DEV || !PROD_IDS.useProductionIds;
+function getNativeAdConfig(){
+  if (typeof window === "undefined") return null;
+  const bridge = window.AndroidAdMobConfig;
+  if (!bridge) return null;
+  try {
+    return {
+      testMode: bridge.isTestMode(),
+      appIdAndroid: bridge.getAppId(),
+      interstitialAndroid: bridge.getInterstitialId(),
+      rewardedAndroid: bridge.getRewardedId(),
+      testDeviceId: bridge.getTestDeviceId()
+    };
+  } catch (error) {
+    console.warn("[AdMob] Native build configuration is unavailable:", error);
+    return null;
+  }
+}
+
+function isTestBuild(){
+  const native = getNativeAdConfig();
+  return IS_DEV || !!(native && native.testMode);
+}
 
 export const ADMOB_CONFIG = {
-  useTestIds: USE_TEST_IDS,
-  // Google Play / AdMob 13+ target audience (NOT child-directed)
+  get useTestIds(){ return isTestBuild(); },
   tagForChildDirectedTreatment: false,
   tagForUnderAgeOfConsent: false,
   maxAdContentRating: "T",
-  test: {
-    interstitial: "ca-app-pub-3940256099942544/1033173712",
-    rewarded:     "ca-app-pub-3940256099942544/5224354917"
+  get test(){
+    const native = getNativeAdConfig();
+    return native && native.testMode
+      ? { interstitial: native.interstitialAndroid, rewarded: native.rewardedAndroid }
+      : DEV_TEST_IDS;
   },
-  live: {
-    appIdAndroid:        PROD_IDS.androidAppId,
-    interstitialAndroid: PROD_IDS.interstitialAndroid,
-    rewardedAndroid:     PROD_IDS.rewardedAndroid
+  get live(){
+    const native = getNativeAdConfig();
+    return native && !native.testMode
+      ? {
+          appIdAndroid: native.appIdAndroid,
+          interstitialAndroid: native.interstitialAndroid,
+          rewardedAndroid: native.rewardedAndroid
+        }
+      : { appIdAndroid: "", interstitialAndroid: "", rewardedAndroid: "" };
   },
-  consent: {
-    // UMP debug geography: EEA simulation ON while test IDs are in use (auto-disabled for production IDs)
-    debugGeography: USE_TEST_IDS ? 1 : 0, // AdmobConsentDebugGeography.EEA
-    // Hashed test-device IDs (from logcat "Use RequestConfiguration.Builder.setTestDeviceIds..."):
-    testDeviceIds: ["B3B6D538E94DDC659EDF0AE4F6369769"] // Huawei P30 Lite (MAR-LX1A)
+  get consent(){
+    const native = getNativeAdConfig();
+    const testMode = IS_DEV || !!(native && native.testMode);
+    const testDeviceId = native && native.testMode ? native.testDeviceId : "";
+    return {
+      debugGeography: testMode ? 1 : 0,
+      testDeviceIds: testDeviceId ? [testDeviceId] : []
+    };
   },
   minLevelForInterstitial: 7,
   firstSessionGraceMs: 90_000,
@@ -34,6 +68,7 @@ export const ADMOB_CONFIG = {
 };
 
 export function getAdUnitId(kind){
-  if (ADMOB_CONFIG.useTestIds) return ADMOB_CONFIG.test[kind];
-  return kind === "rewarded" ? ADMOB_CONFIG.live.rewardedAndroid : ADMOB_CONFIG.live.interstitialAndroid;
+  const native = getNativeAdConfig();
+  if (native) return kind === "rewarded" ? native.rewardedAndroid : native.interstitialAndroid;
+  return IS_DEV ? DEV_TEST_IDS[kind] || "" : "";
 }

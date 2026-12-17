@@ -468,6 +468,26 @@ export const EXPLOSION_DEFS = [
   { id: 23, name: "Parça Sağanağı",   mode: "flyup",   preDur: 0.06, flyDur: 0.55, delayStep: 0.026, hitStopMs: 42, shake: 0.44, sfxId: "clear_23" }
 ];
 
+// ---------------- 3b. +32 PROCEDURAL Spectacle Variants (ids 24-55) ----------------
+// Each block is dealt traj (0-7 flight path) x fxId (100-115 burst recipe) -> 55 visually distinct pops!
+const _EXTRA_TRAJ = ["Karmakarışık Süzülüş","Kozmik Sarmal","Sarkaç Yay","Takla Şovu","Yıldırım Zigzag","Uykulu Süzülme","Batış-Patlama","Meteor Dalış"];
+const _EXTRA_FX   = ["Ateş ve Duman","Ejderha Erimesi","Kum Hortumu","Elmas Yağmuru","Konfeti Fırtınası","Yıldırım Ağı","Baloncuk Yükselişi","Kar Fırtınası","Kalp Çiçeği","Mücevher Sağanağı","Lav Sıçraması","Gökkuşağı Patlaması","Piksel Dağılması","Portal Girdabı","Nota Seli","Kum Fırtınası"];
+const _EXTRA_SFX  = ["clear_firework","clear_lava","clear_electric","clear_confetti","clear_blackhole","clear_glass","clear_bubble","clear_dust","clear_voxel","clear_11","clear_12","clear_13","clear_14","clear_15","clear_16","clear_17","clear_18","clear_19","clear_20"];
+for(let i = 0; i < 32; i++){
+  const id = 24 + i;
+  const inplace = (i % 2 === 1); // HALF the procedural defs transform IN PLACE (melt/dust/shatter) — no flight at all!
+  const anim = (i * 3 + 1) % 8;
+  EXPLOSION_DEFS.push({
+    id,
+    name: `${inplace ? "Yerinde" : _EXTRA_TRAJ[i % 8]} × ${_EXTRA_FX[(i * 5 + 7) % 16]}`,
+    mode: inplace ? "inplace" : "flyup",
+    preDur: inplace ? 0.36 + ((i * 17) % 22) / 100 : 0.05,
+    flyDur: 0.44 + ((i * 37) % 30) / 100, delayStep: 0.020 + ((i * 13) % 10) / 1000,
+    hitStopMs: 28 + ((i * 11) % 22), shake: 0.30 + ((i * 7) % 20) / 100, sfxId: _EXTRA_SFX[i % _EXTRA_SFX.length],
+    traj: i % 8, fxId: 100 + ((i * 5 + 7) % 16), anim
+  });
+}
+
 // ---------------- 4. Unique Burst Choreography Dispatcher (All 20 Variants!) ----------------
 const CONFETTI_COLS = [0xE5252A, 0xFFC800, 0x17B26A, 0x1E6FFF, 0xB02BE0, 0xFF8A00, 0x00B8D9];
 const LOVE_COLS     = [0xFF3377, 0xFF66AA, 0xFF99CC, 0xFFC800, 0xFFFFFF];
@@ -793,6 +813,59 @@ export function triggerExplosionBurst(id, x, y, z, colorHex, isCombo, isLow, max
         const a = (k / 4) * 6.283 + 0.4;
         atlas.emitAdd(x + Math.cos(a) * 0.4, y + 0.15, z + Math.sin(a) * 0.4, Math.cos(a) * 1.4, 1.2, Math.sin(a) * 1.4,
           TILE.SPARK, 0xffffff, colorHex, 0.4, 0.05, 0.95, 0, 0.4, -3.0, 1.4, 6.0, 0, 0, maxY);
+      }
+      break;
+    }
+    default: {
+      // ids 24-55 arrive here as fxId 100-115 -> procedural recipe engine (16 burst themes x block color!)
+      const r = Math.max(0, Math.min(15, id - 100));
+      const ACC = [0xffd54f, 0x38bdf8, 0xff3d81, 0x4ade80, 0xb02be0, 0xff6a00];
+      const acc = ACC[(x * 7 + z * 13) % ACC.length | 0];
+      const cnt = N(16 + (r % 5) * 4);
+      atlas.emitAdd(x, y, z, 0, 0.1, 0, TILE.GLOW, 0xffffff, colorHex, 1.3, 0.2, 0.95, 0, 0.3, 0, 1, 0, 0, 0, maxY);
+      if (r !== 1) atlas.emitAdd(x, y, z, 0, 0, 0, TILE.RING, 0xffffff, colorHex, 0.4, 2.6, 0.95, 0, 0.34, 0, 0.5, 0, 0, 0, maxY);
+      for (let i = 0; i < cnt; i++) {
+        const a = (i / cnt) * 6.283 + (Math.random() - 0.5) * 0.5;
+        const spd = 1.5 + Math.random() * 2.8;
+        let tile = TILE.PIXEL, c0 = CONFETTI_COLS[i % CONFETTI_COLS.length], c1 = colorHex;
+        let vx = Math.cos(a) * spd, vy = 1.4 + Math.random() * 2.4, vz = Math.sin(a) * spd;
+        let grav = -3.5, life = 0.6 + Math.random() * 0.3, s0 = 0.36;
+        switch (r) {
+          case 0: tile = TILE.GLOW; c0 = 0xfff3b0; c1 = 0xff6a00; vy = 2.2 + Math.random() * 2.0; grav = -1.2; life = 0.7; // ATEŞ: blocks rocket up wreathed in flame + smoke
+            atlas.emitNorm(x, y, z, vx * 0.4, vy * 0.6, vz * 0.4, TILE.SMOKE, 0x6b5a48, 0x2a2018, 0.5, 1.7, 0.55, 0, 0.6, 0.3, 1.3, 1.6, 0, 0, maxY); break;
+          case 1: tile = TILE.DROPLET; c0 = 0xd9f99d; c1 = 0x22c55e; vy = -0.4 - Math.random() * 0.6; grav = -2.2; life = 0.9; s0 = 0.3; break; // ERİME: green melt drips downward
+          case 2: tile = TILE.SMOKE; c0 = 0xd6b25e; c1 = 0x8a6420; vx = -Math.sin(a) * spd; vz = Math.cos(a) * spd; vy = 1.2 + Math.random(); grav = -0.4; life = 0.8; break; // KUM HORTUMU
+          case 3: tile = TILE.DIAMOND; c0 = acc; c1 = 0xffffff; grav = -7.5; vy = 2.6 + Math.random() * 2.0; s0 = 0.3; life = 0.85; break; // ELMAS YAĞMURU
+          case 4: tile = i % 3 === 0 ? TILE.HEART : TILE.STAR; c0 = CONFETTI_COLS[i % 7]; c1 = 0xffffff; vy = 2.4 + Math.random() * 1.8; grav = -1.6; life = 0.9; s0 = 0.44; break; // KONFETİ
+          case 5: tile = TILE.BOLT; c0 = 0xffffff; c1 = 0x60a5fa; vy = 3.2; grav = -8; life = 0.4; s0 = 0.5; break; // YILDIRIM AĞI
+          case 6: tile = TILE.BUBBLE; c0 = 0xdff8ff; c1 = acc; vy = 1.6 + Math.random() * 1.6; grav = 1.8; life = 1.0; s0 = 0.4; break; // BALONCUK yükselir
+          case 7: tile = TILE.SNOWFLAKE; c0 = 0xffffff; c1 = 0x7ae8ff; vy = 0.8 + Math.random(); grav = -1.0; life = 1.0; s0 = 0.36; break; // KAR
+          case 8: tile = TILE.HEART; c0 = 0xff66aa; c1 = 0xff3377; vy = 1.8 + Math.random() * 1.6; grav = -0.8; life = 1.0; s0 = 0.46; break; // KALP
+          case 9: tile = TILE.DIAMOND; c0 = acc; c1 = colorHex; vy = 3.0 + Math.random() * 2.2; grav = -6.0; life = 0.8; s0 = 0.34; break; // MÜCEVHER
+          case 10: tile = TILE.SPLASH; c0 = 0xffe04a; c1 = 0xff4500; vy = 2.0 + Math.random() * 2.0; grav = -8.5; life = 0.7; s0 = 0.55; break; // LAV
+          case 11: c0 = CONFETTI_COLS[i % 7]; c1 = CONFETTI_COLS[(i + 3) % 7]; vy = 1.6 + Math.random() * 2.0; grav = -2.4; life = 0.8; break; // GÖKKUŞAĞI
+          case 12: tile = TILE.PIXEL; c0 = colorHex; c1 = acc; vy = 2.6 + Math.random() * 2.2; grav = -4.5; life = 0.7; s0 = 0.4; break; // PİKSEL
+          case 13: tile = TILE.PORTAL; c0 = 0xb02be0; c1 = 0x00e5ff; vx = -Math.cos(a) * spd * 0.7; vz = -Math.sin(a) * spd * 0.7; vy = 1.4; grav = -0.5; life = 0.9; s0 = 0.42; break; // PORTAL girdabı
+          case 14: tile = TILE.NOTE; c0 = NOTE_COLS[i % NOTE_COLS.length]; c1 = 0xffffff; vy = 2.0 + Math.random() * 1.6; grav = -0.7; life = 1.0; s0 = 0.46; break; // NOTA
+          default: tile = TILE.PIXEL; c0 = SAND_COLS[i % SAND_COLS.length]; c1 = 0xffe8a8; vx = -Math.sin(a) * spd; vz = Math.cos(a) * spd; vy = 1.2 + Math.random() * 1.6; grav = -0.5; life = 0.8; s0 = 0.26; // KUM
+        }
+        atlas.emitAdd(x, y, z, vx, vy, vz, tile, c0, c1, s0, 0.06, 0.95, 0, life, grav, 1.1, (Math.random() - 0.5) * 6, 0, 0, maxY);
+      }
+      // second signature wave: every recipe gets its own follow-up flourish so bursts never read alike
+      if (r % 3 === 0) {
+        for (let i = 0; i < N(6); i++) {
+          const a = (i / 6) * 6.283 + r;
+          atlas.emitAdd(x, y + 0.1, z, Math.cos(a) * 3.2, 0.6 + Math.random() * 1.2, Math.sin(a) * 3.2,
+            TILE.SPARK, 0xffffff, acc, 0.4, 0.05, 0.9, 0, 0.2, -4.5, 2.0, 8.0, 0, 0, maxY);
+        }
+      } else if (r % 3 === 1) {
+        atlas.emitAdd(x, y + 0.15, z, 0, 1.4, 0, TILE.RING, 0xffffff, acc, 0.5, 1.9, 0.9, 0, 0.3, 0, 0.4, 0, 0, maxY);
+      } else {
+        for (let i = 0; i < N(5); i++) {
+          atlas.emitAdd(x + (Math.random() - 0.5) * 0.5, y + Math.random() * 0.4, z + (Math.random() - 0.5) * 0.5,
+            (Math.random() - 0.5) * 1.4, 2.2 + Math.random() * 1.6, (Math.random() - 0.5) * 1.4,
+            TILE.DIAMOND, 0xffffff, colorHex, 0.3, 0.05, 0.85, 0, 0.5, -6.5, 1.0, 5.0, 0, 0, maxY);
+        }
       }
       break;
     }

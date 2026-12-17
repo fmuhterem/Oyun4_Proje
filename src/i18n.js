@@ -74,7 +74,13 @@ export function fmtNum(n){
   try { return _numFmt ? _numFmt.format(v) : String(v); } catch (_) { return String(v); }
 }
 export function t(key, vars){
-  let s = (DICTS[cur] && DICTS[cur][key]) || (DICTS.en && DICTS.en[key]) || key;
+  const localized = DICTS[cur] && DICTS[cur][key];
+  const english = DICTS.en && DICTS.en[key];
+  let s = typeof localized === "string" && localized.trim()
+    ? localized
+    : typeof english === "string" && english.trim() && english !== key
+      ? english
+      : String(key || "").replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()) || "Unavailable";
   if (vars) for (const k in vars) s = s.replace(`{${k}}`, vars[k]);
   return s;
 }

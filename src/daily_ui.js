@@ -1,6 +1,6 @@
 // Item 2: Daily Reward Screen — 7-Day Soft Streak + 10-Slice Glossy Toy-Brick Prize Wheel + 24h Ad-Free Grand Prize
 import {
-  save, ads,
+  save, ads, ECONOMY,
   getDailyStreakState, claimDailyStreak, doubleDailyStreakWithAd,
   getWheelState, getEffectiveWheelSlices, spinWheel,
   getAdFreeRemaining, hasAnyDailyNotification, addGold, grantOnce,
@@ -375,6 +375,14 @@ export function createDailyController({ ScreenMgr, safeClick, toast, updateHUD, 
     if (!wrap) return;
     const st = getWheelState();
     const { slices, grandLocked } = getEffectiveWheelSlices();
+    const spinCount = $("wheelSpinCount");
+    if (spinCount) {
+      spinCount.textContent = st.clockError ? "" : t("adSpinsRemaining", {
+        left: fmtNum(st.adSpinsLeft),
+        max: fmtNum(st.adMax)
+      });
+      spinCount.style.display = st.clockError ? "none" : "block";
+    }
 
     if ($("wheelGrandBanner")) {
       $("wheelGrandBanner").textContent = `👑 ${t("grandPrize")}: ${t("wAdFree24")}` + (grandLocked ? ` (✔)` : "");
@@ -399,7 +407,7 @@ export function createDailyController({ ScreenMgr, safeClick, toast, updateHUD, 
         btnSpin.disabled = spinning || !adOk;
         btnSpin.className = "brick-btn brick-blue studs-3";
         const _spst = ads.rewardedStatus();
-        btnSpin.textContent = adOk ? `▶ ${t("spinAd")} (${st.adSpinsLeft}/${st.adMax})` : (_spst === "loading" || _spst === "showing" ? `⏳ ${t("loading")}` : `▶ ${t("notReady")}`);
+        btnSpin.textContent = adOk ? `▶ ${t("spinAd")}` : (_spst === "loading" || _spst === "showing" ? `⏳ ${t("loading")}` : `▶ ${t("notReady")}`);
       } else {
         btnSpin.disabled = true;
         btnSpin.className = "brick-btn brick-slate studs-3";
@@ -457,7 +465,11 @@ export function createDailyController({ ScreenMgr, safeClick, toast, updateHUD, 
       } else if (r.booster) {
         toast(`${sl.icon} +${r.granted} ${t(r.booster)}`);
       } else if (r.vouchers) {
-        toast(`🎟️ +${r.vouchers} ${t("wVoucher")} (${save.skinVouchers || 0}/3)`);
+        const needed = ECONOMY.goldSinks?.voucherUnlockCost || 3;
+        toast(`🎟️ +${r.vouchers} · ${t("skinVoucherProgress", {
+          current: fmtNum(save.skinVouchers || 0),
+          needed: fmtNum(needed)
+        })}`);
       }
       refreshBoosterStates();
       updateHUD();
@@ -478,8 +490,11 @@ export function createDailyController({ ScreenMgr, safeClick, toast, updateHUD, 
       return;
     }
     const head = document.createElement("div");
-    head.style.cssText = "display:flex;justify-content:space-between;align-items:center;margin:6px 2px 10px";
-    head.innerHTML = `<span style="font-weight:900;font-size:13px;color:#8ea2c2">${t("questsToday")} · ${qs.doneCount}/${qs.quests.length}</span>` +
+    head.style.cssText = "display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px 8px;margin:6px 2px 10px";
+    head.innerHTML = `<span style="font-weight:900;font-size:13px;color:#8ea2c2">${t("questsCompletedCount", {
+      done: fmtNum(qs.doneCount),
+      total: fmtNum(qs.quests.length)
+    })}</span>` +
       `<span style="font-weight:900;font-size:12px;color:#FFC800">${t("questAllBonus")}: +${fmtNum(qs.bonusGold)} 🪙</span>`;
     wrap.appendChild(head);
 
@@ -501,7 +516,10 @@ export function createDailyController({ ScreenMgr, safeClick, toast, updateHUD, 
         </div>
         <div style="flex:0 0 auto;text-align:center">
           <div style="font-weight:900;font-size:12px;color:#FFC800">+${fmtNum(q.gold)}</div>
-          <div style="font-size:10px;color:#8ea2c2;font-weight:800">${q.prog}/${q.target}</div>
+          <div style="font-size:9px;color:#8ea2c2;font-weight:800;max-width:100px">${t("questProgressLabel", {
+            current: fmtNum(q.prog),
+            target: fmtNum(q.target)
+          })}</div>
         </div>`;
       if (q.done && !q.claimed) {
         const btn = document.createElement("button");
@@ -540,7 +558,10 @@ export function createDailyController({ ScreenMgr, safeClick, toast, updateHUD, 
 
   function render(){
     if ($("dailyTitle")) $("dailyTitle").textContent = t("dailyTitle");
-    if ($("dailyVoucherChip")) $("dailyVoucherChip").textContent = `🎟️ ${fmtNum(save.skinVouchers || 0)}/3`;
+    if ($("dailyVoucherChip")) $("dailyVoucherChip").textContent = `🎟️ ${t("skinVoucherProgress", {
+      current: fmtNum(save.skinVouchers || 0),
+      needed: fmtNum(ECONOMY.goldSinks?.voucherUnlockCost || 3)
+    })}`;
     renderTabs();
     const sv = $("dailyStreakView"), wv = $("dailyWheelView"), qv = $("dailyQuestsView");
     if (sv) sv.style.display = activeTab === "streak" ? "block" : "none";

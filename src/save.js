@@ -42,8 +42,8 @@ export const save = {
   receipts: [],
   sound: true,
   music: true,
-  sfxVol: 0.85,
-  musicVol: 0.55,
+  sfxVol: 0.7,
+  musicVol: 0.7,
   haptics: true,
   lives: 5,
   nextLifeAt: 0,
@@ -270,6 +270,12 @@ export async function load(){
     }catch(_){}
   }
   if (data) Object.assign(save, data);
+  for (const [volumeKey, enabledKey] of [["sfxVol", "sound"], ["musicVol", "music"]]) {
+    const volume = save[volumeKey];
+    if (!Number.isFinite(volume) || volume < 0 || volume > 1 || (volume === 0 && save[enabledKey] !== false)) {
+      save[volumeKey] = 0.7;
+    }
+  }
   // Defensive: a torn/corrupt mid-run snapshot must never brick the boot
   if (save.run && (!save.run.snap || !Array.isArray(save.run.snap.grid) || !Array.isArray(save.run.snap.tray))) save.run = null;
   if (!save.run) delete save.run;
@@ -280,17 +286,13 @@ export async function load(){
   save.sessionsCount = (save.sessionsCount || 0) + 1;
   if (!save.boosters) save.boosters = { ...ECONOMY.boosterStartCharges };
   for (const id of BOOSTER_IDS) {
-    if (save.boosters[id] === undefined) save.boosters[id] = ECONOMY.boosterStartCharges[id] ?? 2;
+    if (save.boosters[id] === undefined) save.boosters[id] = ECONOMY.boosterStartCharges[id] ?? 1;
   }
   if (!save.adBoosterCountsToday || typeof save.adBoosterCountsToday !== "object") save.adBoosterCountsToday = {};
   if (!save.freeBoostersToday || typeof save.freeBoostersToday !== "object") save.freeBoostersToday = {};
   if (typeof save.skinVouchers !== "number") save.skinVouchers = 0;
   if (typeof save.streakDay !== "number") save.streakDay = 0;
   if (typeof save.wheelAdSpinsToday !== "number") save.wheelAdSpinsToday = 0;
-  if (!save._dfireStartV2) {
-    save._dfireStartV2 = true;
-    save.boosters.dragonFire = Math.max(save.boosters.dragonFire || 0, 2);
-  }
   syncEconomyDay();
   persist(true);
 }
@@ -302,7 +304,7 @@ export function resetSave(){
     boosters:{ ...ECONOMY.boosterStartCharges }, village:[], piggyFilled:false,
     piggyGold:0, vip:false, starterBought:false, unlimitedUntil:0, lastVipGiftDay:"",
     bestScore:0, blockSkin:"classic", rentedBlockSkin:null, ownedBlockSkins:["classic"], skinVouchers:0,
-    receipts:[], sound:true, music:true, sfxVol:0.85, musicVol:0.55, haptics:true, lives:5, nextLifeAt:0, lang:GAME_CONFIG.defaultLang || "tr",
+    receipts:[], sound:true, music:true, sfxVol:0.7, musicVol:0.7, haptics:true, lives:5, nextLifeAt:0, lang:GAME_CONFIG.defaultLang || "tr",
     lastInterstitialAt:0, levelsSinceAd:0, endlessDeathsSinceAd:0, adImmunityUntil:0, rewardedShield:false, winStreak:0,
     ownedSkins:["ruby"], activeSkin:"ruby", rentedSkin:null,
     bgTheme:{selected:"ejderha_dagi_magarasi",owned:["ejderha_dagi_magarasi","varsayilan_acik_mavi"],bgAll:false,rent:{},_clockFloor:0},
@@ -408,23 +410,25 @@ export function grantOnce(key){
   save._grantLog.push({ k: key, t: now });
   return true;
 }
-// Shared per-feature daily counter across ALL sources (streak, wheel, ads)
-function featureCapLeft(id){
+// Shared daily counter across all free booster sources.
+function dailyFeatureCapLeft(){
   const cap = (ECONOMY.rewardedAds && ECONOMY.rewardedAds.dailyFeatureCapAllSources) || 12;
   if (!save.featureEarnedToday) save.featureEarnedToday = {};
-  return Math.max(0, cap - (save.featureEarnedToday[id] || 0));
+  const earned = Object.values(save.featureEarnedToday).reduce((sum, n) =>
+    sum + (Number.isFinite(n) ? Math.max(0, n) : 0), 0);
+  return Math.max(0, cap - earned);
 }
 function noteFeatureEarned(id, n){
   if (!save.featureEarnedToday) save.featureEarnedToday = {};
   save.featureEarnedToday[id] = (save.featureEarnedToday[id] || 0) + n;
 }
-// Per-booster daily free cap (daily streak + wheel + combo drops <= 2/day per booster; overflow -> gold!)
+// Per-booster and global daily free caps; overflow converts to the configured fallback gold.
 export function addFreeBoosterCapped(boosterId, count = 1){
   syncEconomyDay();
   const cap = ECONOMY.freeDailyBoosterCapPerType || 2;
   if (!save.freeBoostersToday) save.freeBoostersToday = {};
   const used = save.freeBoostersToday[boosterId] || 0;
-  const grant = Math.max(0, Math.min(count, cap - used, featureCapLeft(boosterId)));
+  const grant = Math.max(0, Math.min(count, cap - used, dailyFeatureCapLeft()));
   const overflow = count - grant;
   if (grant > 0) {
     save.freeBoostersToday[boosterId] = used + grant;
@@ -741,11 +745,15 @@ export function spinWheel(isAdSpin = false){
 }
 // Rewarded Ad Cap per Booster Type: max 5/day per booster (Item 1: ZERO gold booster purchases!)
 export function getBoosterAdState(name){
-  if (isClockTampered()) return { allowed: false, reason: "clock", used: 0, limit: ECONOMY.boosterAdDailyLimitPerType || 5 };
+  if (isClockTampered()) return {
+    allowed: false, reason: "clock", used: 0, limit: ECONOMY.boosterAdDailyLimitPerType || 5, globalLeft: 0
+  };
   syncEconomyDay();
   const used = (save.adBoosterCountsToday && save.adBoosterCountsToday[name]) || 0;
   const limit = ECONOMY.boosterAdDailyLimitPerType || 5;
-  return { allowed: used < limit, reason: used < limit ? "" : "limit", used, limit };
+  const globalLeft = dailyFeatureCapLeft();
+  const reason = used >= limit ? "limit" : globalLeft <= 0 ? "global_cap" : "";
+  return { allowed: !reason, reason, used, limit, globalLeft };
 }
 export function recordBoosterAdUse(name){
   if (isClockTampered()) return false;
@@ -758,9 +766,12 @@ export function recordBoosterAdUse(name){
 // Item 4: single rewarded ad = exactly +1 of that feature; shared daily cap across all sources
 export function addFeatureViaAd(name){
   const st = getBoosterAdState(name);
-  if (!st.allowed) return { ok: false, reason: st.reason === "clock" ? "clock" : "limit" };
+  if (!st.allowed) {
+    const reason = st.reason === "clock" ? "clock" : st.reason === "global_cap" ? "feature_cap" : "limit";
+    return { ok: false, reason };
+  }
   const n = (ECONOMY.rewardedAds && ECONOMY.rewardedAds.featureGrantCount) || 1;
-  if (featureCapLeft(name) < n) return { ok: false, reason: "feature_cap" };
+  if (dailyFeatureCapLeft() < n) return { ok: false, reason: "feature_cap" };
   if (!recordBoosterAdUse(name)) return { ok: false, reason: "clock" };
   noteFeatureEarned(name, n);
   addBooster(name, n);
@@ -1246,7 +1257,7 @@ export function markWheelFreeUsed(){
 export function applyWheelPrize(p){
   if(!p) return;
   if(p.gold) addGold(p.gold);
-  if(p.booster) addBooster(p.booster, p.n || 1);
+  if(p.booster) addFreeBoosterCapped(p.booster, p.n || 1);
   if(p.unlimitedMin){ const base = Math.max(Date.now(), save.unlimitedUntil || 0); save.unlimitedUntil = base + p.unlimitedMin * 60_000; }
   persist();
 }
@@ -1262,8 +1273,8 @@ export const ads = {
     const o = { tagForUnderAgeOfConsent: ADMOB_CONFIG.tagForUnderAgeOfConsent };
     const cc = ADMOB_CONFIG.consent || {};
     if (cc.testDeviceIds && cc.testDeviceIds.length) o.testDeviceIdentifiers = cc.testDeviceIds;
-    // EEA debug geography: on in dev/test-ID builds; in production builds enable per-device via ?eea=1 or localStorage admob_eea=1
-    const eeaOverride = (() => { try {
+    // EEA debug geography overrides are development-only.
+    const eeaOverride = import.meta.env.DEV && (() => { try {
       if (typeof location !== "undefined" && /[?&]eea=1\b/.test(location.search)) return true;
       if (typeof localStorage !== "undefined" && localStorage.getItem("admob_eea") === "1") return true;
     } catch(_){} return false; })();
@@ -1299,7 +1310,9 @@ export const ads = {
       await this._refreshConsent();
       const initOpts = {
         initializeForTesting: ADMOB_CONFIG.useTestIds,
-        testingDevices: (ADMOB_CONFIG.consent && ADMOB_CONFIG.consent.testDeviceIds) || undefined,
+        testingDevices: ADMOB_CONFIG.consent.testDeviceIds.length
+          ? ADMOB_CONFIG.consent.testDeviceIds
+          : undefined,
         tagForChildDirectedTreatment: ADMOB_CONFIG.tagForChildDirectedTreatment,
         tagForUnderAgeOfConsent: ADMOB_CONFIG.tagForUnderAgeOfConsent,
         maxAdContentRating: ADMOB_CONFIG.maxAdContentRating
@@ -1571,11 +1584,9 @@ export const ads = {
 };
 
 // ---------- Google Play Billing 7+ IAP Bridge (cordova-plugin-purchase, direct Play Billing) ----------
-// NOTE FOR STORE RELEASE:
-// - Play Billing SKUs live in src/iap_config.js (matched to Play Console products).
-// - In Debug / sideloaded builds where Play Console has not published SKUs yet (offer === null),
-//   DEBUG_SANDBOX_FALLBACK enables local test purchases with full ownership persistence & UI refresh.
-//   Set DEBUG_SANDBOX_FALLBACK = false for final signed Play Store production release!
+// Play Billing prices and purchases are never replaced with local sandbox values.
+// TESTING ONLY: sandbox grants local purchases when Play Billing has no offer (unpublished app).
+// MUST be false before Play Store release — real users must never get free IAP.
 const DEBUG_SANDBOX_FALLBACK = true;
 
 export const iap = {
@@ -1606,10 +1617,10 @@ export const iap = {
       console.log(`[IAP] Registering ${items.length} Google Play Billing SKUs...`);
       C.store.register(items);
       C.store.when().approved(tx => {
-        console.log("[IAP] tx approved:", tx.transactionId, tx.products?.map(x => x.id));
+        console.log("[IAP] tx approved:", tx.products?.map(x => x.id));
         if(tx.verify) tx.verify();
       }).verified(tx => {
-        console.log("[IAP] tx verified -> finishing/acknowledging:", tx.transactionId);
+        console.log("[IAP] tx approved -> finishing/acknowledging:", tx.products?.map(x => x.id));
         if(tx.finish) tx.finish();
       });
       const errs = await C.store.initialize([C.Platform.GOOGLE_PLAY]);
@@ -1641,12 +1652,9 @@ export const iap = {
         const offer = prod && prod.getOffer && prod.getOffer();
         const phase = offer && offer.pricingPhase;
         if(phase && phase.price) return { text: phase.price, ready: true, live: true };
-        if(!this._initDone) return { text: "...", ready: false, live: false };
       }
     }catch(_){}
-    if (DEBUG_SANDBOX_FALLBACK && this._initDone) {
-      return { text: IAP_PRODUCTS[p]?.debugPrice || "...", ready: !!IAP_PRODUCTS[p]?.debugPrice, live: false };
-    }
+    if (DEBUG_SANDBOX_FALLBACK) return { text: "TEST", ready: true, sandbox: true };
     return { text: "...", ready: false, live: false };
   },
   getLocalPrice(p){ return this.getPriceState(p).text; },
@@ -1665,7 +1673,7 @@ export const iap = {
       console.log("[IAP] starter already owned");
       return false;
     }
-    console.log(`[IAP] granting product=${p} sku=${def.sku} token=${token}`);
+    console.log(`[IAP] granting product=${p} sku=${def.sku}`);
     save.hasPurchased = true;
     if(def.gold) addGold(def.gold);
     if(def.boosters) for(const k in def.boosters) addBooster(k, def.boosters[k]);
@@ -1787,7 +1795,7 @@ export const iap = {
         return true;
       }catch(e){ console.warn("[IAP] restore error:", e); }
     }
-    // Local signed receipt restore fallback
+    // Local purchase-marker restore fallback
     for(const r of save.receipts || []){
       const d = IAP_PRODUCTS[r.p];
       if(!d) continue;

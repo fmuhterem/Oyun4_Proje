@@ -31,7 +31,9 @@
 -keep class com.getcapacitor.** { *; }
 -keep class org.apache.cordova.** { *; }
 -keep class com.ionicframework.cordova.** { *; }
--keep class com.drakoblock.game.** { *; }
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
 -dontwarn com.google.firebase.**
 -dontwarn com.google.android.gms.**
 -dontwarn androidx.work.**

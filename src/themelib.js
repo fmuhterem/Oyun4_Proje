@@ -199,7 +199,7 @@ const FOG = {
 // Board stays clear: |x|<4.4 && -4.5<z<7.5 is kept free of tall props.
 // =====================================================================
 function buildVarsayilan(){
-  // Default theme = PURE Color Block Jam studio ice-blue gradient (0 3D meshes, 0 draw calls, max 60 FPS!)
+  // Default theme = saturated studio ice-blue gradient (0 3D meshes, 0 draw calls).
   const g = new THREE.Group();
   return { group: g, update(){}, fog: null };
 }

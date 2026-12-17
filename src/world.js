@@ -25,7 +25,7 @@ export const COLS = 8, ROWS = 8;
 export const IS_MOBILE_GPU = (typeof window !== "undefined") &&
   (window.matchMedia && window.matchMedia("(pointer:coarse)").matches || (window.devicePixelRatio || 1) > 2);
 
-// Color Block Jam High-Contrast Studio Shader on Mobile: 100% deeply saturated candy hues (zero washout), crisp glossy highlights, satin village roofs, locked 12ms (60 FPS) on Mali-G51!
+// High-contrast mobile studio shader: saturated hues, crisp glossy highlights, and satin village roofs.
 class MobileCandyMaterial extends THREE.MeshPhongMaterial {
   constructor(opts = {}) {
     const { roughness = 0.25, metalness = 0, clearcoat, clearcoatRoughness, envMapIntensity, specularIntensity, ...rest } = opts;
@@ -466,7 +466,7 @@ function bakeBlockVertexColors(geo, isStud = false){
   return geo;
 }
 
-// Low-Poly High-Quality Color Block Jam Geometries (total scene triangles < 35,000 -> locked 60 FPS!):
+// Low-poly scene geometry (total scene triangles < 35,000):
 // 1) Crisp RoundedBoxGeometry (segments: 2, radius: 0.085) with vertex-colored darker sides & subtle bevel edge
 export const BLOCK_GEO = (() => {
   const g = new RoundedBoxGeometry(CELL * 0.995, CELL * 0.72, CELL * 0.995, 1, 0.082);
@@ -1170,7 +1170,7 @@ export function buildBoard(scene, boardTheme){
   const RB = (w, h, d, r) => new RoundedBoxGeometry(w, h, d, 2, r);
   const BG = (w, h, d) => new THREE.BoxGeometry(w, h, d);
   // --- base slab + sleek Royal Sapphire-Navy outer frame + gleaming pearl-gold inner trim ---
-  // Modern Color Block Jam / Toy-Studio casing: smooth rounded royal-sapphire rails + crisp luminous trim lip!
+  // Toy-studio casing: smooth rounded sapphire rails and a crisp luminous trim.
   const accentParts = []; // slim glossy metallic gold/pearl trim (1 draw call)
   addPart(darkParts, RB(outerW + 0.08, 0.56, outerW + 0.08, 0.14), 0, -0.44, 0, { tint: 0x16244d, ao: 0.30 });
   const railParts = [
@@ -1274,7 +1274,7 @@ export function buildBoard(scene, boardTheme){
     crystals.push(gem);
   });
 
-  // Single razor-sharp 1024px CanvasTexture 8x8 grid plane: modern crisp slate-indigo recessed cushions (high contrast for vivid LEGO blocks!)
+  // Single 1024px CanvasTexture 8x8 grid plane with recessed slate-indigo cushions.
   const gridTex = makeBoardGridTexture(theme);
   const gridMat = new THREE.MeshPhongMaterial({
     map: gridTex, shininess: 28, specular: new THREE.Color(theme.spec || "#3a528f"),
@@ -1407,14 +1407,14 @@ export function buildBoard(scene, boardTheme){
   };
 }
 
-// ---------- Voxel Block Materials (Color Block Jam High-Contrast Plastic + 6 Skins) ----------
+// ---------- Voxel block materials (high-contrast plastic + 6 skins) ----------
 const VB = BLOCK_COLORS;
 function vmat(color, opts={}){
   return new THREE.MeshStandardMaterial({ color, roughness: opts.rough ?? 0.30, metalness: opts.metal ?? 0.05,
     envMapIntensity: opts.env ?? 1.0,
     emissive: opts.emissive ?? 0x000000, emissiveIntensity: opts.ei ?? 0 });
 }
-// Ultra-fast glossy Color Block Jam Toy Plastic shader (MeshPhongMaterial + vertexColors -> 3x faster on Mali-G51, ultra-vivid & razor-sharp!)
+// Glossy toy-plastic shader (MeshPhongMaterial + vertexColors; tuned for mobile performance).
 function pmat(color, opts={}){
   const shiny = opts.shininess ?? (opts.rough !== undefined ? Math.round(170 - opts.rough * 260) : 135);
   const specHex = opts.specular ?? 0x9aa4b8;
@@ -2221,7 +2221,7 @@ export class DragonFireMelt {
   }
 }
 
-// ---------- Pooled LEGO Hammer Smash Animation (1 pre-allocated Hammer mesh + 1 InstancedMesh of 40 crumbs/dust -> <= +2 draw calls, ZERO allocations!) ----------
+// ---------- Pooled hammer smash animation (1 pre-allocated mesh + 1 InstancedMesh of 40 crumbs/dust) ----------
 const _hCol = new THREE.Color();
 
 function paintGeoColor(geo, hex){
@@ -2242,9 +2242,9 @@ function paintGeoColor(geo, hex){
   return ni;
 }
 
-function buildLegoHammerGeo(){
+function buildToyBrickHammerGeo(){
   const parts = [];
-  // Thick LEGO wooden handle (pivot at y = 0, extends up to ~2.1*CELL)
+  // Thick wooden handle (pivot at y = 0, extends up to ~2.1*CELL).
   const hLen = CELL * 2.15;
   const handle = new THREE.CylinderGeometry(CELL * 0.14, CELL * 0.16, hLen, 10);
   handle.translate(0, hLen * 0.5, 0);
@@ -2255,7 +2255,7 @@ function buildLegoHammerGeo(){
   grip.translate(0, CELL * 0.30, 0);
   parts.push(paintGeoColor(grip, 0x2a334a));
 
-  // Chunky rectangular LEGO hammer head (width ~1.55*CELL, height ~0.82*CELL, depth ~0.82*CELL)
+  // Chunky rectangular hammer head (width ~1.55*CELL, height ~0.82*CELL, depth ~0.82*CELL).
   const headY = hLen + CELL * 0.20;
   const head = new RoundedBoxGeometry(CELL * 1.58, CELL * 0.82, CELL * 0.82, 2, 0.06);
   head.translate(0, headY, 0);
@@ -2273,7 +2273,7 @@ function buildLegoHammerGeo(){
   collar.translate(0, hLen - CELL * 0.16, 0);
   parts.push(paintGeoColor(collar, 0xf5c542));
 
-  // 2x2 LEGO studs on top of the hammer head
+  // 2x2 studs on top of the hammer head.
   const sOff = CELL * 0.22;
   for (const dx of [-sOff, sOff]) {
     for (const dz of [-sOff, sOff]) {
@@ -2295,8 +2295,8 @@ export class HammerSmash {
     this.scene = scene;
     this.burst = fx.burst || null;
     this.smoke = fx.smoke || null;
-    // 1) Pre-allocated single LEGO Hammer mesh (pivot at handle bottom)
-    const hGeo = buildLegoHammerGeo();
+    // 1) Pre-allocated single hammer mesh (pivot at handle bottom).
+    const hGeo = buildToyBrickHammerGeo();
     const hMat = new THREE.MeshStandardMaterial({
       color: 0xffffff, vertexColors: true, roughness: 0.28, metalness: 0.25, envMapIntensity: 0.85
     });
@@ -2474,20 +2474,20 @@ export class LineClearBurstPool {
     scene.add(this.crumbMesh, this.sparkMesh, this.ringMesh);
   }
 
-  spawnImpactEffects(x, y, z, isLow = false){
-    // Shared sparks (6-8) + ground shockwave ring for Hammer Smash (0 extra draw calls!)
+  spawnImpactEffects(x, y, z, isLow = false, scale = 1){
+    // Shared spark and ring pool for placements and Hammer Smash (0 extra draw calls).
     const sparkN = isLow ? 4 : 7;
     for (let k = 0; k < sparkN && this.sCount < this.S_MAX; k++) {
       const i = this.sCount++;
       const a = Math.random() * 6.283;
-      const spd = 2.0 + Math.random() * 2.4;
+      const spd = (2.0 + Math.random() * 2.4) * scale;
       this.spx[i] = x; this.spy[i] = y + 0.08; this.spz[i] = z;
       this.svx[i] = Math.cos(a) * spd;
-      this.svy[i] = 1.6 + Math.random() * 2.0;
+      this.svy[i] = (1.6 + Math.random() * 2.0) * scale;
       this.svz[i] = Math.sin(a) * spd;
       const dur = 0.34 + Math.random() * 0.16;
       this.slife[i] = dur; this.smax[i] = dur;
-      this.ssc[i] = 0.85 + Math.random() * 0.5;
+      this.ssc[i] = (0.85 + Math.random() * 0.5) * scale;
       _bCol2.setHex(k % 2 === 0 ? 0xffffff : 0xffe066);
       this.sparkMesh.setColorAt(i, _bCol2);
     }
@@ -2496,7 +2496,7 @@ export class LineClearBurstPool {
       const i = this.rCount++;
       this.rpx[i] = x; this.rpy[i] = y + 0.04; this.rpz[i] = z;
       this.rlife[i] = 0.25; this.rmax[i] = 0.25;
-      this.rsc[i] = 1.85;
+      this.rsc[i] = 1.85 * scale;
       _bCol2.setHex(0xffe97a);
       this.ringMesh.setColorAt(i, _bCol2);
       if (this.ringMesh.instanceColor) this.ringMesh.instanceColor.needsUpdate = true;

@@ -5,14 +5,19 @@ import JavaScriptObfuscator from "javascript-obfuscator";
 // & hex identifier mangling while leaving open-source node_modules (Three.js/GSAP/Capacitor) at native
 // V8 JIT speed -> unreadable game code in APK + fast startup + 60 FPS on mid-tier phones!
 function prodObfuscatorPlugin(){
+  let isProduction = false;
   return {
     name: "prod-js-obfuscator",
     apply: "build",
     enforce: "post",
+    configResolved(config){
+      isProduction = config.isProduction;
+    },
     transform(code, id){
       const norm = id.replace(/\\/g, "/");
       if (!norm.includes("/src/") || norm.includes("node_modules") || !norm.endsWith(".js")) return null;
-      const res = JavaScriptObfuscator.obfuscate(code, {
+      const source = isProduction ? code.replace(/import\.meta\.env\.DEV\b/g, "false") : code;
+      const res = JavaScriptObfuscator.obfuscate(source, {
         compact: true,
         controlFlowFlattening: false,
         deadCodeInjection: false,
@@ -36,25 +41,15 @@ function prodObfuscatorPlugin(){
   };
 }
 
-// base "./" + classic IIFE bundle => dist/index.html also works when double-clicked (file://)
+// Keep Vite's native ES module output so Capacitor dependencies can use import.meta safely.
 export default defineConfig({
   base: "./",
   build: {
+    emptyOutDir: true,
     sourcemap: false,
     minify: true,
-    rollupOptions: { output: { format: "iife", inlineDynamicImports: true } },
     modulePreload: false,
     chunkSizeWarningLimit: 2500
   },
-  plugins: [
-    prodObfuscatorPlugin(),
-    {
-      name: "file-protocol-friendly",
-      enforce: "post",
-      transformIndexHtml(html){
-        return html.replace(/<script type="module" crossorigin src="([^"]+)"><\/script>/, '<script defer src="$1"></script>')
-                   .replace(/ crossorigin/g, "");
-      }
-    }
-  ]
+  plugins: [prodObfuscatorPlugin()]
 });

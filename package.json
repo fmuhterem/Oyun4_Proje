@@ -4,8 +4,9 @@
   "description": "EmberBrick 3D — 3D brick puzzle game",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "node scripts/clean-dist.js && vite build",
     "preview": "vite preview",
+    "simulate:endless": "node scripts/simulate-endless.js",
     "cap": "npm run build && cap sync",
     "android": "npm run build && cap sync android"
   },

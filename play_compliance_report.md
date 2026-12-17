@@ -1,73 +1,69 @@
-# Google Play & AdMob Compliance Audit Report — EmberBrick 3D
+# Drakoblock — Google Play Release Audit
 
-> **Disclaimer:** This document is a technical risk-reduction checklist, **not legal advice**. Before publishing to Google Play, review your final Play Console declarations, Privacy Policy, and AdMob settings with legal counsel if uncertain. Items requiring your manual verification or legal confirmation are marked **[MANUAL / VERIFY]**.
+**Audit date:** 2026-12-17
+**Scope:** local source, merged Android manifests, and Android build outputs. This is a technical checklist, not legal advice or a completed Play Console submission.
 
----
+## Build result
 
-## 1. Audit Summary & Fixes Applied
+- `npm run build`: passed. Vite produces an ES module entry (`type="module"`), not an IIFE.
+- `npx cap sync android`: passed.
+- Android `assembleDebug`, `assembleRelease`, and `bundleRelease`: passed with Android Studio JDK 21. Release was built with the local signing configuration, without `-PunsignedRelease=true`.
+- Final outputs:
+  - Debug APK: `android/app/build/outputs/apk/debug/app-debug.apk` — 41,772,530 bytes.
+  - Signed release APK: `android/app/build/outputs/apk/release/app-release.apk` — 9,994,523 bytes.
+  - Signed release AAB: `android/app/build/outputs/bundle/release/app-release.aab` — 12,540,946 bytes.
+- `apksigner verify` passed for the APK; `jarsigner -verify` passed for the AAB. The signing certificate SHA-256 fingerprint is `cec8b718df95c8b1e5bdbee6eb5c6b671242a242644c6e1f1d95949cc749105d`. Confirm this matches the upload certificate configured in Play Console before uploading, especially if this application ID has already been registered.
+- Release minification and resource shrinking are enabled (`minifyEnabled true`, `shrinkResources true`); `minifyReleaseWithR8` ran successfully. The AAB contains the R8 mapping metadata.
+- Non-blocking Gradle warnings remain for the experimental `android.overridePathCheck` option and `flatDir` repositories.
 
-| Area | Status | Findings & Actions Taken |
-| --- | --- | --- |
-| **Ads & AdMob Policy** | Fixed & Verified | Rewarded ads are strictly opt-in (user clicks clear `▶ Reklam` CTA). Right-edge Toast offer sits at thumb height away from HUD/tray/booster buttons, never wobbles, has a clear `✕` button, and never fires mid-drag. Interstitials NEVER show mid-game (only after Game Over / every 4th completed level). `src/admob_config.js` now separates test IDs from `src/admob_prod.json` (`useProductionIds: false` until release) and sets `tagForChildDirectedTreatment: false`, `tagForUnderAgeOfConsent: false`, `maxAdContentRating: "T"` (13+). UMP consent runs before AdMob init and sends `npa: true` (non-personalized ads) whenever consent is not explicitly obtained. |
-| **In-App Purchases (Play Billing)** | Verified | All digital real-money items use `cordova-plugin-purchase` (`CdvPurchase.store` / Google Play Billing) with live localized prices (`iap.getPriceState`), zero fake discounts, zero countdown timers, honest badges (`En İyi Değer`, `Tek Seferlik`, `Sınırsız`), and working **Restore Purchases** (`iap.restore()`). Boosters are NEVER purchasable with gold. |
-| **Random Rewards (Wheel & Chest)** | Verified | Both the **Mystery Chest** (`ECONOMY.mysteryChest.tiers` via `getMysteryChestOdds()`) and the **Daily Prize Wheel** (`ECONOMY.wheel.slices` via `getEffectiveWheelSlices()`) compute drop probabilities and UI percentage tables from the **exact same single source of truth** (`src/economy.json`). Mystery Chest is **gold-only** (zero real money), clearly displays timed durations (24–72h) and Pity counter (`N/5`). |
-| **Trademarks & Copyright** | Audited & Cleaned | Scanned `src/`, `index.html`, `src/locales/*.json`, `package.json`, `strings.xml`. **0 trademarked terms** in user-facing UI, locales, app icons, or `strings.xml`. Cleaned `"Block Blast"` from `package.json` description. Remaining internal-only code comments referencing external games (e.g. `src/world.js`, `src/blocks.js`, legacy unused `src/board.js`) are **completely stripped from production APK** by Vite/esbuild + `javascript-obfuscator`. Created `THIRD_PARTY_LICENSES.md`. |
-| **Privacy & Permissions** | Verified | `GAME_CONFIG.privacyPolicyUrl` (`https://emberbrick3d.com/privacy`) and `privacyContactEmail` configured; scrollable in-app Privacy Policy + browser open button + UMP Ad Preferences button implemented in Settings. `AndroidManifest.xml` has minimal permissions only (`INTERNET`, `ACCESS_NETWORK_STATE`, `AD_ID`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `VIBRATE` — zero storage/location/camera/contacts permissions). |
-| **User-Generated Content (UGC)** | Verified | The only user text input is **Dragon House Name** (`max 14 chars`, local-only `save.dragonHouseName`). Verified zero network transmission (never sent to Firebase, analytics, or share card). Protected by `src/profanity.js` (TR/EN/universal filter + HTML tag stripping + canvas `fillText` rendering). |
-| **Android Release & Security** | Hardened | `targetSdkVersion = 37` (exceeds Play's current API 35 minimum — **[VERIFY]** before Play upload that your chosen Android SDK 35/36/37 is accepted by Play Console), 64-bit (`arm64-v8a`, `armeabi-v7a`), R8 `minifyEnabled true` + `shrinkResources true`, AAB split config ready, release `signingConfigs` template added (`keystore.properties`). `WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)` disables WebView debugging in release. `window.__rb` and all `?debug`/`?demo`/`?benchclearfx` hooks are strictly guarded by `import.meta.env.DEV` (stripped from release). |
-| **JS Code Protection** | Hardened *(Honest Scope)* | Added build-time `javascript-obfuscator` (RC4 string-array encoding, rotation/shuffle, hex identifier mangling, `sourcemap: false`, zero comments) in `vite.config.js` + Android R8 shrinking. **Honest technical note:** Because Android WebView executes JavaScript in V8 at runtime, no client-side JS obfuscation is 100% mathematically unbreakable against a determined reverse engineer with a rooted device; however, plaintext source code, variable names, strings, and comments are unreadable inside the APK. |
+## Android and Play checks
 
----
+- **SDK:** merged release manifest has `minSdk 26`, `targetSdk 37` (Android 17 / platform API 37). Google Play’s published mobile minimum is API 36 from 2026-08-31; target 37 meets it. See [Google Play target API requirements](https://developer.android.com/google/play/requirements/target-sdk).
+- **Orientation:** release APK is portrait-locked. No code accessing `Settings.System`, `Settings.Global`, or `WRITE_SETTINGS` was found; fullscreen handling only changes the app window’s system-bar visibility.
+- **WebView debugging:** release APK is not marked debuggable. `MainActivity` enables WebView debugging only when the installed application has `FLAG_DEBUGGABLE`.
+- **AdMob variants:** debug BuildConfig uses Google’s test app/unit IDs and a test-device ID; release BuildConfig uses the production values in `src/admob_prod.json`, with test mode false and no test-device ID. Production JavaScript contains no test ad IDs or debug/benchmark hooks. The standard Google test interstitial/rewarded unit-ID strings are still present inside the Google Mobile Ads SDK DEX in both variants; they are SDK constants, not the IDs selected by the release bridge. Release DEX does not contain the test app ID or test-device ID.
+- **`import.meta`:** production contains no `import.meta.env`. Vite emits a native ES module; its module-preload runtime may use `import.meta.resolve`/`import.meta.url`, which remain valid in that format. There is no IIFE substitution problem.
+- **Merged release permissions:** the app declares `INTERNET`, `ACCESS_NETWORK_STATE`, and `AD_ID`; notifications/haptics and purchases also require `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `VIBRATE`, and Play Billing’s `com.android.vending.BILLING`. SDK manifests add `WAKE_LOCK` (Firebase Analytics), `READ_BASIC_PHONE_STATE` and the three `ACCESS_ADSERVICES_*` permissions (Google Mobile Ads), `BIND_GET_INSTALL_REFERRER_SERVICE` (Google measurement), and `FOREGROUND_SERVICE` (AndroidX WorkManager). Android also merges an app-scoped signature permission for non-exported dynamic receivers. These SDK-added permissions should be included in the final Play/Data Safety review. No storage, location, camera, or contacts permissions are present.
+- **Backups:** Android cloud backup and device-transfer backup are disabled so the Dragon House name remains on this device. This also means other local progress is not restored from Android backup.
 
-## 2. Manual Steps Remaining Before Play Store Release **[MANUAL / VERIFY]**
+## AAB size inventory
 
-1. **Host Live Privacy Policy URL**: Publish your privacy policy at `https://emberbrick3d.com/privacy` (or update `GAME_CONFIG.privacyPolicyUrl` & `privacyContactEmail` in `src/game_config.js` to your live URL/email).
-2. **Real AdMob App ID & Ad Units**:
-   - Replace the test `APPLICATION_ID` (`ca-app-pub-3940256099942544~3347511713`) in `android/app/src/main/AndroidManifest.xml` AND `capacitor.config.json` with your live AdMob App ID (`ca-app-pub-1981864744211677~8530915374`).
-   - Set `"useProductionIds": true` in `src/admob_prod.json` ONLY right before building the release AAB (never click live ads on test devices!).
-   - In AdMob Console -> Privacy & Messaging -> create & publish your **GDPR (EEA/UK)** and **US States** UMP consent messages so `showConsentForm()` / `showPrivacyOptionsForm()` serve your real consent form.
-3. **Google Play Console Store Link**: Once your store listing URL exists, fill `GAME_CONFIG.STORE_URL` in `src/game_config.js`.
-4. **Google Play Billing SKUs**: Create all product IDs defined in `src/iap_config.js` in Play Console -> Monetize -> In-app products (matching exact consumable vs non-consumable types).
-5. **Release Keystore & Signed AAB**:
-   - Create `android/keystore.properties` (keep out of git!) with `storeFile`, `storePassword`, `keyAlias`, `keyPassword`.
-   - Build release AAB: `npm run build && npx cap sync android && cd android && .\gradlew.bat bundleRelease --no-daemon`.
-6. **Verify `targetSdkVersion` (`android/variables.gradle`)**: Currently `compileSdkVersion = 37` / `targetSdkVersion = 37`. **[VERIFY]** If Play Console rejects preview SDK 37 at upload time, pin both to `35` or `36` (the latest stable Play-accepted API level).
-7. **Remove Legacy Unused `src/board.js`**: `src/board.js` is not imported by the bundle (already tree-shaken out of APK), but delete it from git if you want a 100% clean repo.
-8. **Optional Firebase `google-services.json`**: If enabling Firebase Analytics/Crashlytics in production, place your real `android/app/google-services.json` before building release (keep private/verified in Data Safety).
+Largest entries by **uncompressed** size (the AAB itself is 12,540,946 bytes):
 
----
+| Bytes | AAB entry |
+| ---: | --- |
+| 44,576,692 | `BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map` |
+| 8,133,328 | `base/dex/classes.dex` |
+| 1,970,110 | `base/assets/public/assets/index-DmrbsD3f.js` |
+| 1,499,465 | `base/root/META-INF/webview-native-ui-engine/native-ui-png/Rust-standard-library.html` |
+| 1,451,424 | `base/lib/arm64-v8a/libnative_ui_png.so` |
+| 1,353,910 | `base/assets/public/app-icon.png` |
+| 1,073,880 | `base/lib/armeabi-v7a/libnative_ui_png.so` |
+| 799,639 | `base/root/META-INF/webview-native-ui-engine/native-ui-png/Android-NDK-NOTICE.toolchain` |
+| 516,438 | `base/root/META-INF/webview-native-ui-engine/native-ui-png/Android-NDK-NOTICE` |
+| 515,434 | `base/assets/public/plugins/cordova-plugin-purchase/www/store.js` |
 
-## 3. Google Play Console — Data Safety Form Draft **[VERIFY]**
+The large `proguard.map` is bundle metadata for deobfuscation, not a normal app asset delivered in an installed APK. The production web build now cleans `dist` before each build; consecutive builds were verified to retain only the current assets rather than stale hashed bundles.
 
-- **Does your app collect or share any of the required user data types?** -> **Yes**
-- **Is all of the user data collected by your app encrypted in transit?** -> **Yes** (HTTPS/TLS via Google AdMob, Google Play Billing, Firebase SDKs)
-- **Do you provide a way for users to request that their data is deleted?** -> **Yes** (Privacy Policy URL + contact email; local game save can also be wiped via Settings -> Reset)
-- **Data Types Collected / Shared**:
-  1. **Device or other IDs (Advertising ID / AD_ID)**
-     - Collected & Shared (Google AdMob SDK)
-     - Purposes: Advertising or marketing, Analytics, Fraud prevention & security
-     - Optional / Consent-gated in EEA/UK via UMP
-  2. **Financial info -> Purchase history**
-     - Collected (Google Play Billing / `cordova-plugin-purchase` receipts)
-     - Purposes: App functionality (unlocking/restoring owned items), Fraud prevention
-  3. **App info and performance -> Crash logs & Diagnostics** *(if Firebase Crashlytics enabled)*
-     - Collected (Firebase Crashlytics / Analytics)
-     - Purposes: Analytics, App functionality / stability
-  4. **App activity -> App interactions** *(if Firebase Analytics enabled)*
-     - Collected (gameplay events: session start, line clear, offer shown/accepted)
-     - Purposes: Analytics
-- **NOT Collected**: Name, Email, Phone, Precise Location, Photos/Videos, Contacts, Health, Messages, User-entered Dragon House Name (stays 100% on-device).
+## Privacy and Data Safety
 
----
+- Bilingual mobile-friendly policy: [`docs/privacy.html`](docs/privacy.html).
+- Play Console working draft: [`data_safety.md`](data_safety.md).
+- The policy covers AdMob advertising ID/ad interactions and device/app information; Play Billing transactions; Firebase Analytics events and app/device data; Crashlytics reports and diagnostics; local-only Dragon House name; deletion/contact; and age 13+.
+- Purchase tokens are not sent to a developer-operated server. The app now also avoids writing transaction IDs or purchase tokens to its own console logs.
+- The game already exposes a localized privacy summary from Settings. The full bilingual policy is in [`docs/privacy.html`](docs/privacy.html), but its configured URL (`https://fmuhterem.github.io/Oyun4_Proje/privacy.html`) currently returns HTTP 404. There is no Git remote configured, so Pages could not be published from this workspace. The public policy URL is a release blocker; publish the `docs/` page over HTTPS and verify it before submitting to Play.
 
-## 4. Google Play Console — Content Rating (IARC) & Target Audience Draft **[VERIFY]**
+## Libraries, assets, unused candidates, and marks
 
-- **Target Age Group**: **13–15, 16–17, 18+** (Do **NOT** select under-13 / Families unless you switch AdMob to child-directed mode and remove personalized ads & UMP adult flows).
-- **Appeal to Children**: Verify store listing graphics/copy accurately target general puzzle players (13+) so Play does not flag unintentional child appeal.
-- **IARC Questionnaire**:
-  - Category: **Game**
-  - Violence / Gore / Fear / Sexual Content / Profanity / Drugs / Gambling: **No** (Cartoon brick popping & stylized fantasy dragon flame; Mystery Chest uses free earned gold only, no real-money gambling or cash-out).
-  - User-to-user interaction / chat / sharing personal info: **No** (House name is local-only; Share button shares a static local score image via Android OS share sheet with no in-app social network).
-  - Digital Purchases: **Yes** (In-app purchases via Google Play Billing).
-  - Ads: **Yes** (AdMob rewarded & interstitial ads).
-  - Expected Rating: **PEGI 3 / Everyone (E)** with *In-Game Purchases* & *Contains Ads* disclosures.
+- Library and asset inventory: [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md). No font files are bundled; audio is synthesized in code; board/dragon/house graphics are procedural.
+- `src/board.js` has no imports; `public/assets/audio/sounds.json` has no code references. Direct npm dependencies `firebase` and `@opentelemetry/api` are not imported from `src/`; the separately listed Capacitor Firebase plugins are used.
+- The code, UI/locales, and Android resource text were scanned for the requested competitor/brick-brand names; no matching user-facing text or logo text remains. The publisher reports AI generation for the notification JPGs, but there are no generator, prompt, or license records to independently confirm commercial rights. The code-generated icon and notification images have a prominent studded toy-block look; no wordmarks were visible, but AI generation does not clear possible trade-dress risk. See [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md); confirm provider terms and obtain legal review or replace/rework these assets before release.
+
+## Remaining release tasks
+
+- Publish and verify the HTTPS privacy policy URL; it currently returns 404.
+- Complete the Play Console Data Safety form from the draft, the content-rating questionnaire, target-audience declaration (13+), and ads declaration. These are account-side submissions and cannot be completed from the repository.
+- Add and review the store listing (screenshots, feature graphic, title and descriptions, support contact, and other required Console fields). Listing assets and Console metadata are not available in this repository, so their presence and correctness are unverified.
+- Confirm each IAP product and production AdMob unit ID is configured and active in the matching Play/AdMob accounts.
+- Run Play internal/closed testing and test on supported physical devices. For personal developer accounts created after 13 November 2023, Google currently requires at least 12 testers to remain opted in to a closed test continuously for 14 days before applying for production access: [testing requirements](https://support.google.com/googleplay/android-developer/answer/14151465).
+- Confirm the signing certificate fingerprint above matches the Play Console upload key, and complete any account, identity, tax, pricing, and country-availability requirements in Play Console.

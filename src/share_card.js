@@ -151,7 +151,7 @@ export async function generateShareImage({ score = 0, best = 0, grid = null, bea
         ctx.lineWidth = 2;
         ctx.strokeStyle = "rgba(255,255,255,0.45)";
         ctx.stroke();
-        // 2x2 LEGO studs
+        // 2x2 studs
         const sr = cellSz * 0.13;
         drawStud(ctx, cx + cellSz * 0.30, cy + cellSz * 0.30, sr, base);
         drawStud(ctx, cx + cellSz * 0.70, cy + cellSz * 0.30, sr, base);

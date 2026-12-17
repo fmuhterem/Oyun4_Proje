@@ -172,6 +172,9 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   /* Tabs (auto-fit clean 2 rows when 7 shop tabs are shown — zero cramped/cut-off labels!) */
   .brick-tabs { display:grid; grid-template-columns:repeat(4,1fr); gap:5px; margin:8px 0; }
   .brick-tabs.tabs-2 { grid-template-columns:1fr 1fr; gap:8px; }
+  #shopTabs { display:flex; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; -webkit-overflow-scrolling:touch; }
+  #shopTabs::-webkit-scrollbar { display:none; }
+  #shopTabs .brick-tab { flex:0 0 auto; max-width:44vw; white-space:normal; overflow:visible; overflow-wrap:anywhere; text-overflow:clip; }
   .brick-tab {
     font-family:inherit; font-weight:900; font-size:clamp(9px, 2.2vw, 10.5px); padding:8px 3px;
     border-radius:11px; border:2px solid #483d7a; border-bottom:4px solid #130e2b;
@@ -259,6 +262,7 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   }
   .home-bottom { width:100%; max-width:360px; margin:0 auto; display:flex; flex-direction:column; gap:10px; }
   .btn-play-giant { width:100%; padding:15px 18px; font-size:clamp(19px, 5.5vw, 22px); letter-spacing:.8px; border-radius:16px; border-bottom-width:6px; }
+  .btn-play-secondary { align-self:center; width:min(72%,260px); padding:9px 14px; font-size:clamp(13px,3.8vw,15px); letter-spacing:.2px; border-bottom-width:4px; }
   .mode-switch { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
   .mode-pill {
     font-family:inherit; font-weight:900; font-size:clamp(11.5px, 3.2vw, 13.5px); padding:9px 4px; border-radius:12px;
@@ -272,6 +276,9 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     color:#fff; border-color:#B5D2FF; border-bottom-color:#0D40A6;
     text-shadow:0 1.5px 0 rgba(0,0,0,.45);
   }
+  .mode-desc { display:none; margin-top:-4px; padding:7px 10px; border-radius:10px; background:rgba(20,15,48,.72);
+    color:#e4defb; font-size:12px; font-weight:700; line-height:1.35; text-align:center; }
+  .mode-desc.show { display:block; }
   .home-icon-row { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
   /* Right-Edge Static Toy-Brick Rewarded Ad Offer Toast (Thumb-Height, Multi-Color, Zero Wobble, Top-Right Close!) */
   #adOfferToast {
@@ -360,9 +367,10 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   #boosterDock { position:fixed; inset:0; pointer-events:none; z-index:20; }
   .boost-btn {
     position:fixed; transform:translate(-50%,-50%); pointer-events:auto;
+    min-width:44px; min-height:44px; touch-action:manipulation;
     border-radius:12px; border:2px solid rgba(255,255,255,.6); border-bottom:5px solid rgba(0,0,0,.48);
     display:flex; align-items:center; justify-content:center;
-    font-size:21px; cursor:pointer; color:#fff;
+    font-size:clamp(19px,5vw,22px); cursor:pointer; color:#fff;
     text-shadow:0 2px 2px rgba(0,0,0,.45);
     box-shadow:inset 0 2px 0 rgba(255,255,255,.52), 0 4px 10px rgba(0,0,0,.38);
     transition:transform .07s ease-out, opacity .1s ease-out;
@@ -391,14 +399,14 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     transform:translate(-50%, calc(-50% - 4px)) scale(1.08);
   }
   .boost-badge {
-    position:absolute; top:-7px; right:-6px; min-width:20px; height:19px; padding:0 4px;
-    border-radius:7px; background:linear-gradient(180deg,#FFE04A,#FFC800); color:#2b1500;
-    font-size:11.5px; font-weight:900; display:flex; align-items:center; justify-content:center;
+    position:absolute; top:-6px; right:-6px; min-width:17px; height:17px; padding:0 3px;
+    border-radius:6px; background:linear-gradient(180deg,#FFE04A,#FFC800); color:#2b1500;
+    font-size:10px; font-weight:900; display:flex; align-items:center; justify-content:center;
     border:2px solid #FFF8C8; border-bottom:3px solid #A87A00;
   }
   .boost-badge.plus {
     background:linear-gradient(180deg,#3CD68B,#17B26A); color:#fff;
-    border-color:#A8F5CE; border-bottom-color:#0A6B3E; font-size:13px;
+    border-color:#A8F5CE; border-bottom-color:#0A6B3E; font-size:11.5px;
   }
 
   /* ---------- Booster Mode Guidance Ribbon & Space Offer Ribbon ---------- */
@@ -411,7 +419,7 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     background:linear-gradient(180deg,#5293FF,#1E6FFF); color:#fff;
     border:2px solid #B5D2FF; border-bottom:4px solid #0D40A6;
     font-weight:900; font-size:12.5px; text-shadow:0 1.5px 0 rgba(0,0,0,.45);
-    pointer-events:auto;
+    pointer-events:none;
   }
   #boosterRibbon.show { display:flex; }
 
@@ -603,7 +611,7 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   #evoTrack { width:84px; height:8px; border-radius:6px; background:#0F0B26; overflow:hidden; }
   #evoFill { width:100%; height:100%; transform:scaleX(0); transform-origin:left center; background:#17B26A; }
   #comboBanner { position:fixed; top:22%; left:50%; transform:translate(-50%,-50%) scale(.7);
-    z-index:45; pointer-events:none; opacity:0; font-size:32px; font-weight:900; color:#FFC800;
+    z-index:45; pointer-events:none; opacity:0; font-size:clamp(40px, 10vw, 56px); font-weight:900; color:#FFC800;
     text-shadow:0 3px 0 #7A2E00; transition:transform .18s ease-out, opacity .18s ease-out; }
   #comboBanner.show { opacity:1; transform:translate(-50%,-50%) scale(1.06); }
   .score-pop { position:fixed; left:0; top:0; z-index:44; pointer-events:none; opacity:0;
@@ -612,6 +620,7 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
     background:#181238; color:#fff; border:2px solid #FFC800; border-bottom:4px solid #A87A00;
     padding:9px 15px; border-radius:12px; font-weight:900; font-size:13px;
     opacity:0; pointer-events:none; transition:opacity .18s; z-index:120; max-width:90vw; text-align:center; }
+  #toast.compact { padding:6px 10px; border-radius:10px; font-size:11.5px; max-width:78vw; }
   #dangerVignette { position:fixed; inset:0; pointer-events:none; z-index:5; opacity:0;
     box-shadow:inset 0 0 60px rgba(229,37,42,.58); transition:opacity .25s ease; }
   #dangerVignette.show { opacity:1; }
@@ -737,10 +746,9 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   .tog-btn { display:flex; flex-direction:column; align-items:center; gap:4px; padding:10px 4px;
     border-radius:12px; border:2px solid #A8F5CE; border-bottom:4px solid #0A6B3E;
     background:linear-gradient(180deg, #3CD68B, #17B26A); color:#fff; font-weight:900; font-size:11.5px; cursor:pointer; }
-  .tog-btn.off { border-color:#8698CC; border-bottom-color:#181E36; background:linear-gradient(180deg,#495782,#2D3659); opacity:.78; }
+  .tog-btn.off { border-color:#8698CC; border-bottom-color:#181E36; background:linear-gradient(180deg,#495782,#2D3659); opacity:1; }
   .tog-btn .ic { font-size:19px; }
-  .quit-confirm { display:none; margin-top:10px; padding:11px; border-radius:14px; background:#2E1328; border:2px solid #E5252A; }
-  .quit-confirm.show { display:block; }
+  .quit-confirm { padding:11px; border-radius:14px; background:#2E1328; border:2px solid #E5252A; }
 
   #langRow, #pauseLangRow {
     display:grid; grid-template-columns:repeat(auto-fill, minmax(104px, 1fr)); gap:6px;
@@ -749,7 +757,18 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   }
   .vol-row { display:flex; align-items:center; gap:8px; background:#231C4D; border:2px solid #4A4085;
     border-radius:12px; padding:8px 10px; font-weight:900; font-size:12.5px; color:#fff; }
-  .vol-row input[type="range"] { flex:1; accent-color:#FFC800; height:6px; cursor:pointer; }
+  .vol-row input[type="range"] { flex:1; min-width:80px; accent-color:#FFC800; height:28px; cursor:pointer;
+    touch-action:pan-x; -webkit-appearance:none; appearance:none; background:transparent; }
+  .vol-row input[type="range"]::-webkit-slider-runnable-track { height:8px; border-radius:8px; background:#14102F; }
+  .vol-row input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance:none; width:22px; height:22px; margin-top:-7px; border-radius:50%;
+    background:#FFE04A; border:2px solid #FFF5B0; box-shadow:0 2px 4px rgba(0,0,0,.45);
+  }
+  .vol-row input[type="range"]::-moz-range-track { height:8px; border-radius:8px; background:#14102F; }
+  .vol-row input[type="range"]::-moz-range-thumb {
+    width:20px; height:20px; border-radius:50%; background:#FFE04A;
+    border:2px solid #FFF5B0; box-shadow:0 2px 4px rgba(0,0,0,.45);
+  }
   .lang {
     display:inline-flex; align-items:center; justify-content:flex-start; gap:6px;
     padding:7px 7px; border-radius:10px; border:2px solid #4A4085; border-bottom:3px solid #100C26;
@@ -911,7 +930,6 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
 <!-- Item 3: Single-Line Active Booster Guidance ONLY -->
 <div id="boosterRibbon">
   <span id="boosterRibbonTxt"></span>
-  <button class="brick-btn brick-red small studs-2" id="btnRibbonCancel" style="padding:4px 10px">✕</button>
 </div>
 
 <!-- Ethical Space-Tight Non-Blocking Top Ribbon -->
@@ -996,6 +1014,7 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
       <button class="mode-pill" id="btnModeLevels">🎯 Bölüm</button>
       <button class="mode-pill" id="btnModeEvo">🥚 Evrim</button>
     </div>
+    <div class="mode-desc" id="modeEvoDesc" aria-live="polite"></div>
     <div class="home-icon-row">
       <button class="brick-btn brick-orange small studs-2 home-icon-btn" id="btnShop"><span class="ic">🛒</span><span id="lblMenuShop">Mağaza</span></button>
       <button class="brick-btn brick-yellow small studs-2 home-icon-btn" id="btnDailyHome"><span class="daily-dot" id="dailyDot"></span><span class="ic">🎁</span><span id="lblMenuDaily">Günlük</span></button>
@@ -1159,7 +1178,7 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
   <div class="panel royal" style="max-width:min(95vw,440px)">
     <button class="brick-btn brick-red brick-close-btn" id="btnDailyClose">✕</button>
     <h1 id="dailyTitle">Günlük Ödüller</h1>
-    <div class="chip" id="dailyVoucherChip" style="margin:4px auto">🎟️ 0/3</div>
+    <div class="chip" id="dailyVoucherChip" style="margin:4px auto;max-width:100%;white-space:normal">🎟️ Blok görünümü kuponu: 0/3</div>
     <div class="brick-tabs" id="dailyTabs" style="grid-template-columns:repeat(3,1fr)"></div>
     <div id="dailyStreakView"></div>
     <div id="dailyWheelView" style="display:none">
@@ -1170,6 +1189,7 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
       </div>
       <div class="wheel-odds-box" id="wheelOddsBox"></div>
       <div id="wheelTimer" style="font-size:12px;font-weight:900;color:#FFE04A;margin:4px 0 8px"></div>
+      <div id="wheelSpinCount" style="font-size:11px;font-weight:800;color:#d4cef2;margin:-4px 0 8px"></div>
       <button class="brick-btn brick-green studs-3" id="btnWheelSpin" style="width:100%">🎡 Ücretsiz Çevir</button>
     </div>
     <div id="dailyQuestsView" style="display:none"></div>
@@ -1218,6 +1238,7 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
       <div class="vol-row"><span>🔊</span><span id="lblSetSfx" style="min-width:48px;text-align:start">Ses</span><input type="range" id="rngSfx" min="0" max="100" value="85" /><span id="valSfx" style="min-width:34px;text-align:end">85%</span></div>
       <div class="vol-row"><span>🎵</span><span id="lblSetMusic" style="min-width:48px;text-align:start">Müzik</span><input type="range" id="rngMusic" min="0" max="100" value="55" /><span id="valMusic" style="min-width:34px;text-align:end">55%</span></div>
       <div style="text-align:start;font-size:12px;font-weight:900;color:#FFE04A;margin-top:2px" id="lblHouseName">🏰 Ejderha Evi Adı</div>
+      <div id="houseNameHelp" style="text-align:start;font-size:11px;font-weight:700;color:#d4cef2;line-height:1.35;margin-top:-5px"></div>
       <div class="house-input-row">
         <input type="text" id="inpHouseName" maxlength="14" autocomplete="off" spellcheck="false" placeholder="Ejderha Evi" />
         <button class="brick-btn brick-green small studs-2" id="btnSaveHouseName" style="flex-shrink:0">Kaydet</button>
@@ -1250,7 +1271,12 @@ window.addEventListener("unhandledrejection", e => { window.__errs.push("rej:"+S
       <button class="brick-btn brick-green studs-3" id="btnResume" style="flex:1">▶ Devam Et</button>
       <button class="brick-btn brick-red studs-2" id="btnQuitAsk" style="flex:1">🚪 Çık</button>
     </div>
-    <div class="quit-confirm" id="quitConfirmBox">
+  </div>
+</div>
+
+<div class="overlay" id="quitConfirmOverlay">
+  <div class="panel royal" style="max-width:min(92vw,360px)">
+    <div class="quit-confirm">
       <div id="quitWarnTxt" style="margin-bottom:8px;font-weight:800;font-size:13px">Mevcut oyundan çıkmak istiyor musun?</div>
       <div class="row" style="margin-top:0">
         <button class="brick-btn brick-green small studs-2" id="btnQuitStay" style="flex:1">Kal</button>

@@ -8,7 +8,6 @@
   },
   "plugins": {
     "AdMob": {
-      "androidAppId": "ca-app-pub-1981864744211677~8649640342",
       "iosAppId": "ca-app-pub-3940256099942544~1458002511"
     }
   }

@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:hardwareAccelerated="true"
@@ -48,13 +48,13 @@
             </intent-filter>
         </receiver>
 
-        <!-- Production AdMob App ID (ca-app-pub-1981864744211677~8649640342) -->
+        <!-- Debug and release App IDs are supplied by their Gradle build types. -->
         <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="ca-app-pub-1981864744211677~8649640342" />
+            android:value="${admobAppId}" />
     </application>
 
-    <!-- Minimal required permissions ONLY -->
+    <!-- Network, ads, scheduled notifications, and in-game haptics. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="com.google.android.gms.permission.AD_ID" />

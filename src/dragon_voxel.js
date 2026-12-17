@@ -1,4 +1,4 @@
-// Procedural Voxel LEGO Dragon (32x32x32 analytic ellipsoid/capsule voxelizer + face culling + top-only 10-seg studs).
+// Procedural voxel dragon (32x32x32 analytic ellipsoid/capsule voxelizer + face culling + top-only 10-segment studs).
 // 5 merged vertex-colored limb meshes sharing 1 MeshStandardMaterial -> 5 draw calls (< 8), ~8k triangles (< 15k)!
 import * as THREE from "three";
 
@@ -30,7 +30,7 @@ function inCapsule(x, y, z, ax, ay, az, bx, by, bz, r){
   return distSegSq(x, y, z, ax, ay, az, bx, by, bz) <= r * r;
 }
 
-// Build ONE face-culled, vertex-colored BufferGeometry with top-only 10-segment LEGO studs from a voxel map
+// Build one face-culled, vertex-colored BufferGeometry with top-only 10-segment studs from a voxel map.
 const _tmpCol = new THREE.Color();
 const STUD_SEGS = 10;
 const STUD_COS = Float32Array.from({ length: STUD_SEGS + 1 }, (_, i) => Math.cos((i / STUD_SEGS) * Math.PI * 2));
@@ -42,7 +42,7 @@ function buildLimbGeo(voxels, pivotX, pivotY, pivotZ, voxelSize, addStuds = true
   const norm = [];
   const col = [];
   const s = voxelSize;
-  const hs = s * 0.492; // tiny chamfer seam between LEGO bricks
+  const hs = s * 0.492; // tiny chamfer seam between toy bricks
 
   const pushTri = (ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz, r, g, b) => {
     pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
@@ -73,7 +73,7 @@ function buildLimbGeo(voxels, pivotX, pivotY, pivotZ, voxelSize, addStuds = true
       pushQuad(x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, 0, 1, 0,
         Math.min(1, cr * sh), Math.min(1, cg * sh), Math.min(1, cb * sh));
 
-      // Top-only 10-segment LEGO stud (open bottom, shaded collar & bright top!)
+      // Top-only 10-segment stud (open bottom, shaded collar and bright top).
       if (addStuds && v.stud !== false) {
         const sr = s * 0.28;
         const shgt = s * 0.19;
@@ -281,7 +281,7 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
   mouthAnchor.position.set(0, 2.8 * V, 7.6 * V);
   head.add(mouthAnchor);
 
-  // Item 5b: Pre-built lightweight vertex-color LEGO Accessories (share `mat` -> 0 extra materials, 0-1 draw call!)
+  // Item 5b: Pre-built lightweight vertex-color accessories (share `mat` -> 0 extra materials, 0-1 draw call).
   function buildAccMesh(kind){
     const vox = new Map();
     const put = (x, y, z, hex) => vox.set(`${x},${y},${z}`, { x, y, z, hex, stud: false });
@@ -349,7 +349,7 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
   scene.add(grabMesh);
   let clawAnim = null;
 
-  // Cute LEGO Dragon Egg (shown ONLY in Evolution Mode Stage 0 -> hatches into Baby Dragon!)
+  // Cute dragon egg (shown only in Evolution Mode Stage 0, then hatches into the young dragon).
   const eggGrp = new THREE.Group();
   const eggMat = new THREE.MeshPhongMaterial({ color: 0xffc845, shininess: 140, specular: 0xffffff, emissive: 0x3b1e00, emissiveIntensity: 0.25 });
   const eggShell = new THREE.Mesh(new THREE.SphereGeometry(0.62, 12, 10), eggMat);
@@ -514,6 +514,26 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
     fGeo.attributes.position.needsUpdate = true;
   }
 
+  function emitCheerFire(rocketPool, intensity = 1){
+    if (!rocketPool) return;
+    getMouthPose(_mouthW);
+    const fCols = (breathTheme && breathTheme.flameCols) || [0xffd84a, 0xff8a00, 0xfff0a0];
+    const count = Math.min(10, 4 + Math.ceil(intensity) * 2);
+    for (let k = 0; k < count; k++) {
+      rocketPool.emitFlame(
+        _mouthW.x + (Math.random() - 0.5) * 0.24,
+        _mouthW.y + (Math.random() - 0.5) * 0.14,
+        _mouthW.z + (Math.random() - 0.5) * 0.18,
+        (Math.random() - 0.5) * 0.45,
+        1.9 + Math.random() * 1.1,
+        0.2 + Math.random() * 0.45,
+        0.58,
+        0.22 + Math.random() * 0.08,
+        fCols[k % fCols.length]
+      );
+    }
+  }
+
   return {
     group: root,
     head,
@@ -625,6 +645,20 @@ export function createVoxelDragon(scene, bodyHex = COL.body){
         return;
       }
       if (!flight && !fireAnim && !clawAnim) hopT = 0.56;
+    },
+    celebrateWithFire(rocketPool, intensity = 1){
+      const cheer = () => {
+        if (!flight && !fireAnim && !clawAnim) hopT = 0.56;
+        emitCheerFire(rocketPool, intensity);
+      };
+      if (fsmState === "IN_HOUSE" || fsmState === "ENTERING") {
+        flight = null;
+        exitHouse(cheer);
+      } else if (fsmState === "EXITING") {
+        exitHouse(cheer);
+      } else {
+        cheer();
+      }
     },
     // Item 8: Joyful Perfect Clear celebration — exits house if inside, big victory jump + fire show!
     celebratePerfect(rocketPool){

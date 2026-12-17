@@ -1,52 +1,56 @@
-# Third-Party Licenses & Asset Attribution — EmberBrick 3D
+# Third-Party Licenses and Asset Credits
 
-This document lists all third-party libraries, plugins, fonts, audio, and visual assets used in **EmberBrick 3D**.
+Inventory for the current Drakoblock Android/web project. Versions below are the installed versions resolved from `package-lock.json` or the Android Gradle files. Recheck transitive licenses when dependencies change.
 
----
+## JavaScript and build dependencies
 
-## 1. Runtime & Build Libraries (NPM / Android)
-
-| Package | Version | License | Purpose |
+| Library | Version | License | Use |
 | --- | --- | --- | --- |
-| `three` | `^0.187.0` | MIT | 3D WebGL scene, geometry, materials & rendering |
-| `gsap` | `^3.15.1` | Standard "No Charge" GSAP License *(review commercial terms if selling paid add-ons/templates; free for standard mobile games)* | UI/3D animation tweening |
-| `postprocessing` | `^6.39.6` | Zlib | Optional desktop post-processing pipeline |
-| `@capacitor/core` | `^9.2.0` | MIT | Web-to-Android bridge runtime |
-| `@capacitor/android` | `^9.2.0` | MIT | Android native WebView host & FileProvider |
-| `@capacitor/preferences` | `^7.0.4` | MIT | Local key-value save storage |
-| `@capacitor/filesystem` | `^9.0.0` | MIT | Temporary Cache write for score share image |
-| `@capacitor/share` | `^9.0.2` | MIT | Native Android Share Sheet integration |
-| `@capacitor-community/admob` | `^9.0.1` | MIT | Google AdMob & UMP consent plugin |
-| `@capacitor-firebase/analytics` | `^9.0.0` | MIT | Firebase Analytics Capacitor wrapper |
-| `@capacitor-firebase/crashlytics` | `^9.0.0` | MIT | Firebase Crashlytics Capacitor wrapper |
-| `@capacitor-firebase/remote-config` | `^9.0.0` | MIT | Firebase Remote Config Capacitor wrapper |
-| `firebase` | `^13.5.0` | Apache-2.0 | Firebase JS SDK |
-| `cordova-plugin-purchase` | `^13.20.1` | MIT | Direct Google Play Billing IAP integration |
-| `@opentelemetry/api` | `^1.10.0` | Apache-2.0 | Telemetry API dependency |
-| `vite` *(dev only)* | `^8.4.3` | MIT | Production bundler |
-| `javascript-obfuscator` *(dev only)* | latest | BSD-2-Clause | Build-time JS obfuscation |
+| Three.js (`three`) | 0.187.0 | MIT | WebGL rendering, geometry, and materials |
+| GSAP (`gsap`) | 3.15.1 | Standard “No Charge” license | Animation; confirm the license covers this game's monetization |
+| `postprocessing` | 6.39.6 | Zlib | Optional desktop post-processing |
+| Capacitor Core / Android | 9.2.0 | MIT | Hybrid runtime and Android WebView bridge |
+| Capacitor Filesystem | 9.0.0 | MIT | Temporary share-image storage |
+| Capacitor Preferences | 7.0.4 | MIT | Local save storage |
+| Capacitor Share | 9.0.2 | MIT | Native share sheet |
+| Capacitor Community AdMob | 9.0.1 | MIT | AdMob and UMP bridge |
+| Capacitor Firebase Analytics | 9.0.0 | Apache-2.0 | Firebase Analytics bridge |
+| Capacitor Firebase Crashlytics | 9.0.0 | Apache-2.0 | Firebase Crashlytics bridge |
+| Capacitor Firebase Remote Config | 9.0.0 | Apache-2.0 | Firebase Remote Config bridge |
+| `cordova-plugin-purchase` | 13.20.1 | MIT | Google Play Billing purchases |
+| Vite | 8.4.3 | MIT | Build tool |
+| Capacitor CLI | 9.2.0 | MIT | Native project synchronization |
+| `javascript-obfuscator` | 5.12.0 | BSD-2-Clause | Build-time JavaScript transformation |
 
-> **Note on GSAP:** GreenSock's Standard License (now free under Webflow for most commercial apps/games that do not charge end-users a fee to access a GSAP-powered tool/builder) should be verified against your specific monetization model before store release.
+### Android libraries
 
----
+| Library | Version | License |
+| --- | --- | --- |
+| Google Mobile Ads Next-Gen SDK | 1.2.1 | Google SDK terms |
+| Google User Messaging Platform | 4.0.0 | Google SDK terms |
+| Firebase Analytics | 24.0.0 | Apache-2.0 |
+| Firebase Crashlytics | 21.1.1 | Apache-2.0 |
+| Firebase Remote Config | 24.0.2 | Apache-2.0 |
+| Google Play Services Measurement | 24.0.0 | Android SDK License |
+| Google Play Billing Client | 9.0.0 | Android SDK License |
+| AndroidX AppCompat | 1.8.0 | Apache-2.0 |
+| AndroidX CoordinatorLayout | 1.3.0 | Apache-2.0 |
+| AndroidX Core | 1.19.1 | Apache-2.0 |
+| AndroidX Core SplashScreen | 1.2.0 | Apache-2.0 |
+| AndroidX WorkManager | 2.7.0 | Apache-2.0 |
+| WebView Native UI Engine (AdMob plugin dependency) | 1.2.1 | Zlib |
 
-## 2. Audio & Sound Effects (`src/audio.js`)
-- **100% Procedurally Synthesized via Web Audio API** (oscillators, filtered noise envelopes, synthesized chimes/explosions).
-- **Zero third-party `.mp3`, `.wav`, or `.ogg` audio files** are bundled in the app.
+## Fonts, audio, and visual assets
 
----
+- **Fonts:** Uses operating-system font stacks (`system-ui`, `Segoe UI`, Noto language fallbacks, and `sans-serif`). No font files are bundled.
+- **Audio:** Sound effects and music are synthesized by `src/audio.js` with the Web Audio API. No third-party audio recordings are bundled. `public/assets/audio/sounds.json` is not referenced by app code and appears unused.
+- **In-game 3D graphics:** Board, pieces, dragon, house, and effects are generated procedurally in project source with Three.js; no third-party model files are loaded.
+- **App icon:** `public/app-icon.png` is generated by `make_icon.mjs`; Android launcher variants are project resources derived from this art.
+- **Notification images:** `android/app/src/main/res/drawable-nodpi/notif_combo_blast.jpg`, `notif_dragon_fire.jpg`, and `notif_egg_evolve.jpg` are 800×450 bundled assets. The publisher reports that they were AI-generated, but the repository contains no generator/model, prompt, generation date, source terms, or output provenance, so commercial-use rights cannot be independently verified. AI generation alone does not establish copyright clearance or eliminate trademark/trade-dress risk. The images contain glossy, studded toy-block designs; no wordmarks were visible in the local visual review, but the resemblance to established construction-toy styling remains a release risk. Verify the generator's terms and any reference-image rights, preserve evidence, and obtain legal review or replace/rework the assets before release.
+- **App icon and launcher art:** `public/app-icon.png` is generated by the project's `make_icon.mjs` script rather than being an external image file. It also uses a studded toy-block dragon design. Source code establishes how the icon is rendered, but does not establish rights to the underlying visual style or clear trade-dress concerns.
+- **Backgrounds:** `public/assets/backgrounds/` contains placeholder folders only; no background image files are currently bundled. Theme metadata in `public/assets/themes.json` is used by `src/bgthemes.js`.
+- **Flags:** `src/flags.js` draws inline SVG flag shapes; no external flag image files are bundled.
 
-## 3. 3D Models, Textures & Visual Assets
-- **3D Blocks, Studs, Board, Dragon (`src/dragon_voxel.js`), Dragon House (`src/dragon_house.js`), Particle Atlas (`src/vfx_explosions.js`), Share Card (`src/share_card.js`)**:
-  - 100% procedurally generated in code (analytic SDF voxelizer, `RoundedBoxGeometry`, HTML5 2D `<canvas>` textures).
-  - Zero third-party `.glb`/`.gltf`/`.fbx` models are bundled or loaded at runtime.
-- **App Icon (`public/app-icon.png`, Android mipmaps) & Local Notification Images (`android/app/src/main/res/drawable-nodpi/`)**:
-  - Custom original artwork created for EmberBrick 3D; contains no third-party trademarks or logos.
-- **Language Flag Icons (`src/flags.js`)**:
-  - Original minimal geometric inline SVG shapes (public-domain national flag geometry).
+## Unused direct dependency candidates
 
----
-
-## 4. Fonts
-- Uses **device system fonts** (`system-ui`, `-apple-system`, `Segoe UI`, `Noto Sans Arabic`, `Noto Sans Devanagari`, `Noto Sans JP`, `Noto Sans KR`, `Noto Sans SC`, `sans-serif`) with optional fallback names (`Fredoka`, `Nunito`) if installed on the OS.
-- **Zero third-party `.ttf`/`.woff2` font files** are bundled inside the APK.
+`firebase` (13.5.0) and `@opentelemetry/api` (1.10.0) are declared as direct npm dependencies but are not imported from `src/`. They may be leftovers or required by future work; confirm with `npm ls`/build behavior before removing them. The Firebase Capacitor plugins above are separately used.

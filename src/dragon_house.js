@@ -34,7 +34,7 @@ function createBrickBuilder(){
     // Left (-X)
     pushQuad(x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, -1, 0, 0, r * 0.74, g * 0.74, b * 0.74);
 
-    // Lightweight 6-segment LEGO studs on top
+    // Lightweight 6-segment studs on top.
     if (studCountX > 0 && studCountZ > 0) {
       const segs = 6;
       const sr = Math.min(sx / (studCountX * 2.8), sz / (studCountZ * 2.8), 0.085);
@@ -108,7 +108,7 @@ function buildLairGeo(){
   b.addBox(-1.26, 0.42, 0.22, 0.32, 0.52, 0.62, STONE_B, 1, 1);
   b.addBox( 1.26, 0.42, 0.22, 0.32, 0.52, 0.62, STONE_B, 1, 1);
 
-  // Pointed brick turret roof (stepped LEGO spire + gold trim)
+  // Pointed brick turret roof (stepped spire and gold trim).
   b.addBox(0, 1.44, 0.02, 2.28, 0.16, 1.28, ROOF_TRIM, 0, 0);
   b.addBox(0, 1.62, 0.00, 1.92, 0.22, 1.06, ROOF_MAIN, 3, 2);
   b.addBox(0, 1.82, -0.02, 1.38, 0.20, 0.80, ROOF_MAIN, 2, 1);
@@ -190,7 +190,7 @@ export function createDragonHouse(scene, boardY, boardZ, halfBoard){
   const signGeo = new THREE.PlaneGeometry(2.58, 0.66);
   const signMesh = new THREE.Mesh(signGeo, signMat);
   // Large plaque angled directly toward the gameplay camera so the custom name is crystal-clear & readable!
-  signMesh.position.set(0, 1.86, 0.86);
+  signMesh.position.set(0, 2.05, 0.86);
   signMesh.rotation.x = -0.68;
   root.add(signMesh);
 
@@ -284,7 +284,7 @@ export function createDragonHouse(scene, boardY, boardZ, halfBoard){
 
   // World-space anchor positions for Dragon State Machine
   const insidePos   = new THREE.Vector3(0, houseY + 0.30, houseZ - 0.18);
-  const entrancePos = new THREE.Vector3(0, houseY + 0.34, houseZ + 0.92);
+  const entrancePos = new THREE.Vector3(0, houseY + 0.34, houseZ + 1.15);
   const roofPos     = new THREE.Vector3(0, houseY + 1.98, houseZ + 0.04);
 
   return {

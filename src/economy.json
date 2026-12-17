@@ -9,7 +9,7 @@
   "boosterAdDailyLimitPerType": 5,
   "freeDailyBoosterCapPerType": 2,
   "rewardedAds": {
-    "featureGrantCount": 3,
+    "featureGrantCount": 1,
     "dailyFeatureCapAllSources": 36,
     "grantDedupeMs": 10000
   },
@@ -132,7 +132,7 @@
     "intervalSec": 300,
     "firstDelaySec": 120,
     "visibleSec": 18,
-    "rewardCount": 3
+    "rewardCount": 1
   },
   "offers": {
     "spaceTightFillRatio": 0.80,
@@ -142,9 +142,5 @@
   "interstitial": {
     "endlessDeathsBetween": 2,
     "cooldownMs": 90000
-  },
-  "earlyGenerous": {
-    "maxGames": 3,
-    "maxPlayMs": 300000
   }
 }

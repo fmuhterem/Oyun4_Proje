@@ -9,7 +9,7 @@ import { FirebaseRemoteConfig } from "@capacitor-firebase/remote-config";
 
 const native = typeof window !== "undefined" && Capacitor.isNativePlatform && Capacitor.isNativePlatform();
 // Debug builds NEVER send telemetry (keeps test data out of production dashboards) — console-only.
-const IS_DEV = typeof import.meta !== "undefined" && import.meta.env && import.meta.env.DEV;
+const IS_DEV = import.meta.env.DEV;
 const COLLECTION_ENABLED = !IS_DEV;
 // Events worth an immediate native send (DebugView-friendly funnel checkpoints)
 const FLUSH_NOW_EVENTS = new Set([
